@@ -8,13 +8,13 @@ import { StudentHistory, ExamTake, StudentDashboard } from "./pages/Student";
 import { ProfileSettings } from "./pages/Profile";
 import { API } from "./config";
 
-// --- 1a. COMPONENT ĐĂNG NHẬP (ĐÃ KHÔI PHỤC QUÊN MẬT KHẨU) ---
+// --- 1a. COMPONENT ĐĂNG NHẬP ---
 function Login({ onLogin, onSwitchRegister }) {
   const [u, setU] = useState(localStorage.getItem("savedUsername") || "");
   const [p, setP] = useState(localStorage.getItem("savedPassword") || "");
   const [rememberMe, setRememberMe] = useState(!!localStorage.getItem("savedUsername"));
   const [loading, setLoading] = useState(false);
-  const [showForgotModal, setShowForgotModal] = useState(false); // ✅ Khôi phục state modal
+  const [showForgotModal, setShowForgotModal] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -22,6 +22,7 @@ function Login({ onLogin, onSwitchRegister }) {
     try {
       const r = await axios.post(`${API}/auth/login`, { username: u, password: p });
       localStorage.setItem("user", JSON.stringify(r.data.user));
+      
       if (rememberMe) {
         localStorage.setItem("savedUsername", u);
         localStorage.setItem("savedPassword", p);
@@ -34,13 +35,15 @@ function Login({ onLogin, onSwitchRegister }) {
       console.error("Login error:", err);
       const serverMessage = err?.response?.data?.error || err?.response?.data?.message || err?.message || "Lỗi không xác định";
       alert(`Đăng nhập thất bại: ${serverMessage}`);
-    } finally { setLoading(false); }
+    } finally { 
+      setLoading(false); 
+    }
   }
 
   return (
     <div className="login-container">
       <form className="login-card" onSubmit={handleSubmit}>
-        <h2>testCICD</h2>
+        <h2>Đăng nhập Hệ thống</h2>
         <input className="login-input" placeholder="Tên đăng nhập hoặc email" value={u} onChange={e => setU(e.target.value)} required />
         <input className="login-input" type="password" placeholder="Mật khẩu" value={p} onChange={e => setP(e.target.value)} required />
 
@@ -49,7 +52,6 @@ function Login({ onLogin, onSwitchRegister }) {
             <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} />
             <span>Ghi nhớ</span>
           </label>
-          {/* ✅ KHÔI PHỤC LINK QUÊN MẬT KHẨU */}
           <span className="forgot-password" onClick={() => setShowForgotModal(true)} style={{ color: '#4f46e5', cursor: 'pointer', fontSize: '13px' }}>
             Quên mật khẩu?
           </span>
@@ -63,7 +65,7 @@ function Login({ onLogin, onSwitchRegister }) {
         </p>
       </form>
 
-      {/* ✅ KHÔI PHỤC GIAO DIỆN MODAL QUÊN MẬT KHẨU */}
+      {/* MODAL QUÊN MẬT KHẨU */}
       {showForgotModal && (
         <div className="custom-modal-overlay">
           <div className="custom-modal-content">
@@ -83,7 +85,7 @@ function Login({ onLogin, onSwitchRegister }) {
   );
 }
 
-// --- 1b. COMPONENT ĐĂNG KÝ (GIỮ NGUYÊN HỌ TÊN) ---
+// --- 1b. COMPONENT ĐĂNG KÝ ---
 function Register({ onSwitch }) {
   const [form, setForm] = useState({ u: "", fn: "", p: "", cp: "", email: "" });
   const [error, setError] = useState("");
@@ -95,8 +97,11 @@ function Register({ onSwitch }) {
       await axios.post(`${API}/auth/register`, {
         username: form.u, password: form.p, email: form.email, full_name: form.fn
       });
-      alert("Đăng ký thành công!"); onSwitch();
-    } catch (err) { setError("Lỗi đăng ký!"); }
+      alert("Đăng ký thành công!"); 
+      onSwitch();
+    } catch (err) { 
+      setError("Lỗi đăng ký! Tên đăng nhập hoặc email có thể đã tồn tại."); 
+    }
   }
 
   return (
@@ -108,7 +113,7 @@ function Register({ onSwitch }) {
         <input className="login-input" type="email" placeholder="Email" onChange={e => setForm({ ...form, email: e.target.value })} required />
         <input className="login-input" type="password" placeholder="Mật khẩu" onChange={e => setForm({ ...form, p: e.target.value })} required />
         <input className="login-input" type="password" placeholder="Xác nhận mật khẩu" onChange={e => setForm({ ...form, cp: e.target.value })} required />
-        {error && <div style={{ color: 'red', marginBottom: 10 }}>{error}</div>}
+        {error && <div style={{ color: 'red', marginBottom: 10, fontSize: '14px' }}>{error}</div>}
         <button type="submit" className="btn-primary login-btn">Đăng ký ngay</button>
         <p style={{ marginTop: '15px', textAlign: 'center' }}>Đã có tài khoản? <span style={{ color: '#4f46e5', cursor: 'pointer', fontWeight: 'bold' }} onClick={onSwitch}>Đăng nhập</span></p>
       </form>
@@ -122,8 +127,12 @@ function App() {
   const [isRegister, setIsRegister] = useState(false);
 
   useEffect(() => {
-    if (token) localStorage.setItem("token", token);
-    else { localStorage.removeItem("token"); localStorage.removeItem("user"); }
+    if (token) {
+      localStorage.setItem("token", token);
+    } else { 
+      localStorage.removeItem("token"); 
+      localStorage.removeItem("user"); 
+    }
   }, [token]);
 
   if (!token) {
@@ -139,19 +148,34 @@ function Main({ token, onLogout }) {
   const [view, setView] = useState("exam_list");
   const [selected, setSelected] = useState(null);
 
-  const fetchExams = () => axios.get(`${API}/exams`).then(r => setExams(r.data));
+  // Thêm try-catch để tránh crash app nếu backend sập
+  const fetchExams = async () => {
+    try {
+      const r = await axios.get(`${API}/exams`);
+      setExams(r.data);
+    } catch (err) {
+      console.error("Lỗi tải danh sách đề thi:", err);
+    }
+  };
 
   useEffect(() => {
     const savedUser = JSON.parse(localStorage.getItem("user") || "{}");
     if (savedUser.full_name) setMe(savedUser);
 
     axios.get(`${API}/auth/me`, { headers: { Authorization: "Bearer " + token } })
-      .then(r => { setMe(r.data); localStorage.setItem("user", JSON.stringify(r.data)); })
-      .catch(onLogout);
+      .then(r => { 
+        setMe(r.data); 
+        localStorage.setItem("user", JSON.stringify(r.data)); 
+      })
+      .catch((err) => {
+        console.error("Lỗi xác thực:", err);
+        onLogout(); // Token hết hạn hoặc không hợp lệ thì đá ra ngoài
+      });
+      
     fetchExams();
   }, [token]);
 
-  if (!me) return <div style={{ padding: '50px', textAlign: 'center' }}>Đang kết nối hệ thống...</div>;
+  if (!me) return <div style={{ padding: '50px', textAlign: 'center', fontSize: '18px' }}>Đang kết nối hệ thống...</div>;
 
   const roles = (me.roles || []).map(r => r.toLowerCase());
   const isStudent = roles.includes("student");
@@ -191,15 +215,12 @@ function Main({ token, onLogout }) {
 
       <div className="modern-content">
         {view === "exam_list" && (
-          <div className="animate-fade-in" style={{ textAlign: 'center', padding: '40px' }}>
-            <div className="welcome-banner" style={{ background: 'linear-gradient(to right, #4facfe 0%, #00f2fe 100%)', color: 'white', padding: '30px', borderRadius: '15px', textAlign: 'center', boxShadow: '0 4px 15px rgba(0,0,0,0.1)' }}>
-         <h1 style={{ margin: 0, fontSize: '32px' }}>🏆 Chào mừng {me.full_name} đến với Hệ thống thi!</h1>
-         <p style={{ fontSize: '18px', marginTop: '10px' }}>Hãy tự tin thể hiện bản lĩnh của mình nhé! (Giao diện màu xanh biển bởi Khánh)</p>
-     </div>
-
-            <p>Hôm nay bạn muốn thực hiện thử thách nào?</p>
+          <div style={{ textAlign: 'center', marginTop: '30px' }}>
+            <h1>Xin chào {me.full_name || me.username}!</h1>
+            <p style={{ color: '#64748b', marginTop: '10px' }}>Hôm nay bạn muốn thực hiện thử thách nào?</p>
           </div>
         )}
+        
         {view === "take_exam" && <StudentDashboard token={token} exams={exams} onTakeExam={setSelected} />}
         {view === "history" && <StudentHistory token={token} exams={exams} />}
         {view === "create_exam" && <TeacherPanel token={token} me={me} refresh={() => { fetchExams(); setView("manage_exams"); }} />}
