@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 280" width="280" height="280" role="img" aria-label="Đa giác đều 12 cạnh A1 A2 ... A12">
+  <rect width="280" height="280" fill="#ffffff"/>
+  <!-- Regular dodecagon (center 140,140, radius 96, A1 at top -90 deg clockwise) -->
+  <polygon
+    points="140,44 188,56.9 223.1,92 236,140 223.1,188 188,223.1 140,236 92,223.1 56.9,188 44,140 56.9,92 92,56.9"
+    fill="#f8fafc"
+    stroke="#1e293b"
+    stroke-width="1.8"
+    stroke-linejoin="round"
+  />
+  <!-- Vertices -->
+  <g fill="#2563eb">
+    <circle cx="140" cy="44" r="3.5"/>
+    <circle cx="188" cy="56.9" r="3.5"/>
+    <circle cx="223.1" cy="92" r="3.5"/>
+    <circle cx="236" cy="140" r="3.5"/>
+    <circle cx="223.1" cy="188" r="3.5"/>
+    <circle cx="188" cy="223.1" r="3.5"/>
+    <circle cx="140" cy="236" r="3.5"/>
+    <circle cx="92" cy="223.1" r="3.5"/>
+    <circle cx="56.9" cy="188" r="3.5"/>
+    <circle cx="44" cy="140" r="3.5"/>
+    <circle cx="56.9" cy="92" r="3.5"/>
+    <circle cx="92" cy="56.9" r="3.5"/>
+  </g>
+  <!-- Labels -->
+  <g font-family="Georgia, 'Times New Roman', serif" font-size="14" fill="#0f172a" text-anchor="middle">
+    <text x="140" y="30"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">1</tspan></text>
+    <text x="200" y="46"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">2</tspan></text>
+    <text x="242" y="88"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">3</tspan></text>
+    <text x="256" y="144"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">4</tspan></text>
+    <text x="242" y="198"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">5</tspan></text>
+    <text x="200" y="242"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">6</tspan></text>
+    <text x="140" y="258"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">7</tspan></text>
+    <text x="80" y="242"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">8</tspan></text>
+    <text x="38" y="198"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">9</tspan></text>
+    <text x="22" y="144"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">10</tspan></text>
+    <text x="36" y="88"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">11</tspan></text>
+    <text x="78" y="46"><tspan font-style="italic">A</tspan><tspan dy="3" font-size="10">12</tspan></text>
+  </g>
+</svg>

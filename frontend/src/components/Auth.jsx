@@ -1,209 +1,544 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { API } from "../config";
+import { GraduationCapIcon, EyeIcon, EyeOffIcon, XIcon } from "./Icons";
+import { useFeedback } from "./Feedback";
+import { useAuth, getHomeRouteByRole, isPathAllowedForRoles } from "../context/AuthContext";
 
-export function Login({ onLogin, onSwitchRegister }) {
+export function Login() {
   const [u, setU] = useState(localStorage.getItem("savedUsername") || "");
-  const [p, setP] = useState(localStorage.getItem("savedPassword") || "");
+  const [p, setP] = useState("");
   const [rememberMe, setRememberMe] = useState(!!localStorage.getItem("savedUsername"));
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotNotice, setForgotNotice] = useState("");
+  const userRef = useRef(null);
+
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { completeLogin } = useAuth();
+  const { toast } = useFeedback();
 
   async function handleSubmit(e) {
     e.preventDefault();
+    setError("");
+    if (!u.trim() || !p) {
+      setError("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.");
+      userRef.current?.focus();
+      return;
+    }
+
     setLoading(true);
     try {
-      const r = await axios.post(`${API}/auth/login`, { username: u, password: p });
+      const r = await axios.post(`${API}/auth/login`, { username: u.trim(), password: p });
+      const loggedUser = r.data?.user;
+
       if (rememberMe) {
-        localStorage.setItem("savedUsername", u);
-        localStorage.setItem("savedPassword", p);
+        localStorage.setItem("savedUsername", u.trim());
       } else {
         localStorage.removeItem("savedUsername");
-        localStorage.removeItem("savedPassword");
       }
-      onLogin(r.data.access_token);
+      localStorage.removeItem("savedPassword");
+
+      completeLogin(r.data.access_token, loggedUser);
+
+      const requestedPath = location.state?.from;
+      const targetRoute =
+        requestedPath && isPathAllowedForRoles(requestedPath, loggedUser?.roles)
+          ? requestedPath
+          : getHomeRouteByRole(loggedUser?.roles);
+
+      navigate(targetRoute, { replace: true });
     } catch (err) {
-      alert("Đăng nhập thất bại! Kiểm tra lại tài khoản hoặc mật khẩu.");
+      const serverMessage =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        "Sai tên đăng nhập hoặc mật khẩu. Vui lòng kiểm tra lại.";
+      setError(serverMessage);
+      toast.error(serverMessage);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleForgotSubmit(e) {
+    e.preventDefault();
+    if (!forgotEmail.trim()) {
+      setForgotNotice("Vui lòng nhập địa chỉ email đã đăng ký với nhà trường.");
+      return;
+    }
+    setForgotNotice(
+      "Chưa kết nối máy chủ gửi thư tự động. Học sinh vui lòng báo giáo viên chủ nhiệm hoặc quản trị nhà trường để cấp lại mật khẩu."
+    );
+  }
+
+  return (
+    <main className="auth-shell">
+      <div className="surface-card auth-panel">
+        <div className="auth-header">
+          <div className="row-wrap">
+            <span className="brand-mark">
+              <GraduationCapIcon size={18} />
+            </span>
+            <span className="brand-text">Hệ thống Thi THPT 2018</span>
+          </div>
+          <h1>Đăng nhập hệ thống</h1>
+          <p className="page-sub">
+            Hệ thống tự động nhận diện vai trò và chuyển bạn về đúng phân khu: Học sinh (/student), Giáo viên (/teacher) hoặc Quản trị (/admin).
+          </p>
+        </div>
+
+        <form className="stack-md" onSubmit={handleSubmit} noValidate>
+          <div className="field">
+            <label className="field-label" htmlFor="login-username">
+              Tên đăng nhập hoặc email
+            </label>
+            <input
+              ref={userRef}
+              id="login-username"
+              name="username"
+              type="text"
+              autoComplete="username"
+              className="field-input"
+              placeholder="Nhập mã học sinh, giáo viên hoặc quản trị"
+              value={u}
+              onChange={(e) => setU(e.target.value)}
+              aria-invalid={error ? "true" : undefined}
+              required
+            />
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="login-password">
+              Mật khẩu
+            </label>
+            <div className="field-control">
+              <input
+                id="login-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                className="field-input has-trailing-btn"
+                placeholder="Nhập mật khẩu"
+                value={p}
+                onChange={(e) => setP(e.target.value)}
+                aria-invalid={error ? "true" : undefined}
+                required
+              />
+              <button
+                type="button"
+                className="btn-icon field-trailing-btn"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+              >
+                {showPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="auth-row">
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+              />
+              <span>Ghi nhớ tài khoản</span>
+            </label>
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => {
+                setForgotNotice("");
+                setShowForgotModal(true);
+              }}
+            >
+              Quên mật khẩu?
+            </button>
+          </div>
+
+          {error ? (
+            <div className="field-error" role="alert">
+              {error}
+            </div>
+          ) : null}
+
+          <button
+            type="submit"
+            className="btn btn-primary btn-block"
+            disabled={loading}
+            aria-busy={loading ? "true" : undefined}
+          >
+            {loading ? "Đang đăng nhập…" : "Đăng nhập vào cổng"}
+          </button>
+        </form>
+
+        <div className="auth-foot">
+          Chưa có tài khoản?{" "}
+          <Link to="/register" className="text-action">
+            Đăng ký Học sinh / Giáo viên
+          </Link>
+        </div>
+      </div>
+
+      {showForgotModal ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forgot-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowForgotModal(false);
+          }}
+        >
+          <div className="modal-panel modal-panel-sm">
+            <div className="modal-head">
+              <h2 id="forgot-modal-title">Cấp lại mật khẩu</h2>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setShowForgotModal(false)}
+                aria-label="Đóng hộp thoại"
+              >
+                <XIcon size={18} />
+              </button>
+            </div>
+            <form
+              className="modal-scroll"
+              data-endpoint=""
+              onSubmit={handleForgotSubmit}
+              noValidate
+            >
+              <p className="page-sub">
+                Nhập email đã đăng ký tài khoản để kiểm tra phương thức cấp lại mật khẩu.
+              </p>
+              <div className="field">
+                <label className="field-label" htmlFor="forgot-email">
+                  Địa chỉ email
+                </label>
+                <input
+                  id="forgot-email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  className="field-input"
+                  placeholder="hocsinh@thpt.edu.vn"
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <p className="field-help" aria-live="polite">
+                {forgotNotice}
+              </p>
+              <div className="confirm-dialog-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowForgotModal(false)}
+                >
+                  Đóng
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Kiểm tra
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+    </main>
+  );
+}
+
+export function Register() {
+  const [accountType, setAccountType] = useState("student");
+  const [form, setForm] = useState({
+    u: "",
+    fn: "",
+    cls: "",
+    p: "",
+    cp: "",
+    email: "",
+    inviteCode: ""
+  });
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const navigate = useNavigate();
+  const { toast } = useFeedback();
+
+  const isTeacherReg = accountType === "teacher";
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError("");
+
+    if (!form.u.trim() || !form.fn.trim() || !form.email.trim() || !form.p) {
+      setError("Vui lòng điền đầy đủ họ tên, tên đăng nhập, email và mật khẩu.");
+      return;
+    }
+
+    if (form.p.length < 6) {
+      setError("Mật khẩu cần tối thiểu 6 ký tự.");
+      return;
+    }
+
+    if (form.p !== form.cp) {
+      setError("Mật khẩu xác nhận không khớp với mật khẩu đã nhập.");
+      return;
+    }
+
+    if (isTeacherReg && !form.inviteCode.trim()) {
+      setError("Vui lòng nhập Mã mời giáo viên do nhà trường cấp.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const endpoint = isTeacherReg
+        ? `${API}/auth/register-teacher`
+        : `${API}/auth/register`;
+
+      await axios.post(endpoint, {
+        username: form.u.trim(),
+        password: form.p,
+        email: form.email.trim(),
+        full_name: form.fn.trim(),
+        class_name: form.cls.trim() || null,
+        ...(isTeacherReg ? { invite_code: form.inviteCode.trim() } : {})
+      });
+      toast.success(
+        isTeacherReg
+          ? "Đăng ký tài khoản Giáo viên thành công. Vui lòng đăng nhập."
+          : "Đăng ký tài khoản Học sinh thành công. Vui lòng đăng nhập."
+      );
+      navigate("/login", { replace: true });
+    } catch (err) {
+      const msg =
+        err?.response?.data?.error ||
+        "Không thể đăng ký. Tên đăng nhập hoặc email đã được sử dụng.";
+      setError(msg);
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="login-container">
-      <form className="login-card" onSubmit={handleSubmit}>
-        <div style={{ marginBottom: '30px' }}>
-          <h2 style={{ margin: '0 0 10px 0', color: '#1e293b', fontSize: '28px' }}>CICD</h2>
-          <p style={{ margin: 0, color: '#64748b', fontSize: '15px' }}>Đăng nhập để tiếp tục hệ thống.</p>
+    <main className="auth-shell">
+      <div className="surface-card auth-panel">
+        <div className="auth-header">
+          <div className="row-wrap">
+            <span className="brand-mark">
+              <GraduationCapIcon size={18} />
+            </span>
+            <span className="brand-text">Hệ thống Thi THPT 2018</span>
+          </div>
+          <h1>{isTeacherReg ? "Đăng ký Giáo viên bộ môn" : "Đăng ký Học sinh THPT"}</h1>
+          <p className="page-sub">
+            {isTeacherReg
+              ? "Sử dụng Mã mời nhà trường để kích hoạt quyền truy cập Cổng Giáo viên (/teacher)."
+              : "Tạo tài khoản Học sinh để tham gia luyện đề và kiểm tra tại Cổng Học sinh (/student)."}
+          </p>
         </div>
 
-        <input className="login-input" placeholder="Tên đăng nhập" value={u} onChange={e => setU(e.target.value)} required />
-        <div style={{ position: 'relative' }}>
-          <input
-            className="login-input"
-            type={showPassword ? "text" : "password"}
-            placeholder="Mật khẩu"
-            value={p}
-            onChange={e => setP(e.target.value)}
-            required
-            style={{ paddingRight: '40px' }}
-          />
-          <span
-            onClick={() => setShowPassword((v) => !v)}
-            style={{
-              position: 'absolute',
-              right: 10,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              cursor: 'pointer',
-              color: '#64748b',
-              fontSize: 18,
-              userSelect: 'none',
+        <div className="segmented" role="tablist" aria-label="Chọn đối tượng đăng ký">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isTeacherReg}
+            className={`seg-btn ${!isTeacherReg ? "is-active" : ""}`}
+            onClick={() => {
+              setAccountType("student");
+              setError("");
             }}
-            title={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
           >
-            {showPassword ? '👁️' : '🙈'}
-          </span>
+            Học sinh THPT
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isTeacherReg}
+            className={`seg-btn ${isTeacherReg ? "is-active" : ""}`}
+            onClick={() => {
+              setAccountType("teacher");
+              setError("");
+            }}
+          >
+            Giáo viên (Mã mời)
+          </button>
         </div>
 
-        <div className="login-options">
-          <label className="remember-me">
+        <form className="stack-md" onSubmit={handleSubmit} noValidate>
+          <div className="split-equal">
+            <div className="field">
+              <label className="field-label" htmlFor="reg-fullname">
+                {isTeacherReg ? "Họ và tên giáo viên" : "Họ và tên học sinh"}
+              </label>
+              <input
+                id="reg-fullname"
+                name="full_name"
+                type="text"
+                autoComplete="name"
+                className="field-input"
+                placeholder={isTeacherReg ? "Ví dụ: Nguyễn Minh Anh" : "Ví dụ: Trần Minh Khôi"}
+                value={form.fn}
+                onChange={(e) => setForm({ ...form, fn: e.target.value })}
+                required
+              />
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="reg-classname">
+                {isTeacherReg ? "Tổ chuyên môn" : "Lớp (Khối 10/11/12)"}
+              </label>
+              <input
+                id="reg-classname"
+                name="class_name"
+                type="text"
+                className="field-input"
+                placeholder={isTeacherReg ? "Ví dụ: Tổ Toán - Tin" : "Ví dụ: 12A1"}
+                value={form.cls}
+                onChange={(e) => setForm({ ...form, cls: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="reg-username">
+              Tên đăng nhập
+            </label>
             <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
+              id="reg-username"
+              name="username"
+              type="text"
+              autoComplete="username"
+              className="field-input"
+              placeholder={isTeacherReg ? "Ví dụ: gvtoan01" : "Mã học sinh hoặc tên viết liền"}
+              value={form.u}
+              onChange={(e) => setForm({ ...form, u: e.target.value })}
+              required
             />
-            <span>Ghi nhớ đăng nhập</span>
-          </label>
-          <span className="forgot-password" onClick={() => setShowForgotModal(true)}>
-            Quên mật khẩu?
-          </span>
-        </div>
+          </div>
 
-        <button type="submit" className="btn-primary login-btn" disabled={loading}>
-          {loading ? "Đang xử lý..." : "Đăng nhập"}
-        </button>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-email">
+              Email
+            </label>
+            <input
+              id="reg-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              className="field-input"
+              placeholder={isTeacherReg ? "giaovien@thpt.edu.vn" : "hocsinh@thpt.edu.vn"}
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              required
+            />
+          </div>
 
-        <p style={{ marginTop: '25px', textAlign: 'center', color: '#64748b', fontSize: '14px' }}>
-          Chưa có tài khoản? <span style={{ color: '#4f46e5', cursor: 'pointer', fontWeight: 'bold' }} onClick={onSwitchRegister}>Tạo tài khoản</span>
-        </p>
-      </form>
+          {isTeacherReg ? (
+            <div className="field">
+              <label className="field-label" htmlFor="reg-invite">
+                Mã mời giáo viên (do nhà trường cấp)
+              </label>
+              <input
+                id="reg-invite"
+                name="invite_code"
+                type="text"
+                className="field-input"
+                placeholder="Nhập mã mời nhà trường"
+                value={form.inviteCode}
+                onChange={(e) => setForm({ ...form, inviteCode: e.target.value })}
+                required
+              />
+            </div>
+          ) : null}
 
-      {showForgotModal && (
-        <div className="custom-modal-overlay">
-          <div className="custom-modal-content">
-            <h3 style={{ margin: '0 0 10px 0', color: '#1e293b', fontSize: '20px' }}>Khôi phục mật khẩu</h3>
-            <p style={{ color: '#64748b', fontSize: '14px', marginBottom: '20px', lineHeight: '1.5' }}>
-              Vui lòng nhập địa chỉ email liên kết với tài khoản của bạn. Chúng tôi sẽ gửi hướng dẫn đặt lại mật khẩu.
-            </p>
-            <input className="login-input" type="email" placeholder="Nhập email của bạn..." style={{ marginBottom: '20px' }} />
-            <div style={{ display: 'flex', gap: '10px' }}>
+          <div className="field">
+            <label className="field-label" htmlFor="reg-password">
+              Mật khẩu
+            </label>
+            <div className="field-control">
+              <input
+                id="reg-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                className="field-input has-trailing-btn"
+                placeholder="Tối thiểu 6 ký tự"
+                value={form.p}
+                onChange={(e) => setForm({ ...form, p: e.target.value })}
+                required
+              />
               <button
-                className="btn-primary"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  alert("Hệ thống đã ghi nhận yêu cầu. Vui lòng kiểm tra hộp thư đến!");
-                  setShowForgotModal(false);
-                }}
+                type="button"
+                className="btn-icon field-trailing-btn"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
               >
-                Gửi yêu cầu
-              </button>
-              <button className="btn-outline" style={{ flex: 1 }} onClick={() => setShowForgotModal(false)}>
-                Hủy bỏ
+                {showPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
               </button>
             </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
-export function Register({ onSwitch }) {
-  const [u, setU] = useState("");
-  const [p, setP] = useState("");
-  const [confirmP, setConfirmP] = useState("");
-  const [email, setEmail] = useState("");
-  const [error, setError] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+          <div className="field">
+            <label className="field-label" htmlFor="reg-confirm">
+              Xác nhận mật khẩu
+            </label>
+            <div className="field-control">
+              <input
+                id="reg-confirm"
+                name="confirm_password"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                className="field-input has-trailing-btn"
+                placeholder="Nhập lại mật khẩu"
+                value={form.cp}
+                onChange={(e) => setForm({ ...form, cp: e.target.value })}
+                aria-invalid={error && form.p !== form.cp ? "true" : undefined}
+                required
+              />
+              <button
+                type="button"
+                className="btn-icon field-trailing-btn"
+                onClick={() => setShowConfirmPassword((v) => !v)}
+                aria-label={showConfirmPassword ? "Ẩn mật khẩu xác nhận" : "Hiện mật khẩu xác nhận"}
+              >
+                {showConfirmPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+              </button>
+            </div>
+          </div>
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setError("");
-    if (p !== confirmP) {
-      setError("Mật khẩu xác nhận không khớp!");
-      return;
-    }
-    try {
-      await axios.post(`${API}/auth/register`, { username: u, password: p, email: email });
-      alert("Đăng ký thành công!"); onSwitch();
-    } catch (err) { setError("Lỗi đăng ký!"); }
-  }
+          {error ? (
+            <div className="field-error" role="alert">
+              {error}
+            </div>
+          ) : null}
 
-  return (
-    <div className="login-container">
-      <form className="login-card" onSubmit={handleSubmit}>
-        <h2>Tạo tài khoản mới</h2>
-        <input className="login-input" placeholder="Username" value={u} onChange={e => setU(e.target.value)} required />
-        <input className="login-input" type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required />
-        <div style={{ position: 'relative', marginBottom: 10 }}>
-          <input
-            className="login-input"
-            type={showPassword ? "text" : "password"}
-            placeholder="Password"
-            value={p}
-            onChange={e => setP(e.target.value)}
-            required
-            style={{ paddingRight: '40px' }}
-          />
-          <span
-            onClick={() => setShowPassword(v => !v)}
-            style={{
-              position: 'absolute',
-              right: 10,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              cursor: 'pointer',
-              color: '#64748b',
-              fontSize: 18,
-              userSelect: 'none',
-            }}
+          <button
+            type="submit"
+            className="btn btn-primary btn-block"
+            disabled={loading}
+            aria-busy={loading ? "true" : undefined}
           >
-            {showPassword ? '👁️' : '🙈'}
-          </span>
+            {loading ? "Đang tạo tài khoản…" : "Hoàn tất đăng ký"}
+          </button>
+        </form>
+
+        <div className="auth-foot">
+          Đã có tài khoản?{" "}
+          <Link to="/login" className="text-action">
+            Quay lại đăng nhập
+          </Link>
         </div>
-        <div style={{ position: 'relative', marginBottom: 10 }}>
-          <input
-            className="login-input"
-            type={showConfirmPassword ? "text" : "password"}
-            placeholder="Xác nhận mật khẩu"
-            value={confirmP}
-            onChange={e => setConfirmP(e.target.value)}
-            required
-            style={{ paddingRight: '40px' }}
-          />
-          <span
-            onClick={() => setShowConfirmPassword(v => !v)}
-            style={{
-              position: 'absolute',
-              right: 10,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              cursor: 'pointer',
-              color: '#64748b',
-              fontSize: 18,
-              userSelect: 'none',
-            }}
-          >
-            {showConfirmPassword ? '👁️' : '🙈'}
-          </span>
-        </div>
-        {error && <div style={{ color: 'red', marginBottom: 10, fontSize: 14 }}>{error}</div>}
-        <button type="submit" className="btn-primary login-btn">Đăng ký ngay</button>
-        <p style={{ marginTop: '15px', textAlign: 'center' }}>Đã có tài khoản? <span style={{ color: '#4f46e5', cursor: 'pointer', fontWeight: 'bold' }} onClick={onSwitch}>Đăng nhập</span></p>
-      </form>
-    </div>
+      </div>
+    </main>
   );
 }

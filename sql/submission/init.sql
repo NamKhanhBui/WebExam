@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS submissions (
     
     duration_seconds INT DEFAULT 0, 
     metadata JSONB DEFAULT '{}', 
+    violation_count INT DEFAULT 0,
+    violations JSONB DEFAULT '[]'::jsonb,
+    auto_submitted_reason TEXT NULL,
     status TEXT DEFAULT 'submitted', -- submitted, grading, completed
     created_at TIMESTAMP DEFAULT now()
 );

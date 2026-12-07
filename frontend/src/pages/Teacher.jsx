@@ -3,378 +3,2267 @@ import axios from "axios";
 import { API } from "../config";
 import * as mammoth from "mammoth";
 import * as XLSX from "xlsx";
+import {
+  ArrowLeftIcon,
+  DownloadIcon,
+  RefreshCwIcon,
+  BarChartIcon,
+  EditIcon,
+  TrashIcon,
+  ShuffleIcon,
+  SaveIcon,
+  UploadIcon,
+  SearchIcon,
+  CheckCircleIcon,
+  PlusCircleIcon,
+  DatabaseIcon,
+  FolderIcon,
+  ClockIcon,
+  XIcon,
+  ShieldIcon
+} from "../components/Icons";
+import {
+  useFeedback,
+  EmptyState,
+  ErrorState,
+  TableSkeleton
+} from "../components/Feedback";
+import { MathText } from "../components/MathText";
+import { QuestionMedia } from "../components/QuestionMedia";
+import {
+  GRADE_LEVELS,
+  getGradeLabel,
+  THPT_SUBJECTS,
+  QUESTION_TYPES,
+  getQuestionTypeMeta,
+  GDPT_2018_PRESETS,
+  sanitizeShortAnswer,
+  isValidShortAnswerFormat,
+  SAMPLE_THPT_2018_QUESTIONS
+} from "../constants/thpt2018";
 
-// --- 1. COMPONENT THỐNG KÊ (Họ tên thực & Excel & CÓ NÚT CHẤM LẠI) ---
+function examStructureLabel(ex) {
+  const parts = [];
+  if (Number(ex.mc_count) > 0) parts.push(`P.I: ${ex.mc_count}`);
+  if (Number(ex.tf_count) > 0) parts.push(`P.II: ${ex.tf_count}`);
+  if (Number(ex.sa_count) > 0) parts.push(`P.III: ${ex.sa_count}`);
+  if (parts.length > 0) return parts.join(", ");
+  if (Number(ex.total_questions) > 0) return `${ex.total_questions} câu`;
+  return "Chưa có câu hỏi";
+}
+
+const ALLOWED_IMAGE_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+  "image/svg+xml"
+]);
+
+function readImageFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error("Chưa chọn tệp hình ảnh."));
+    if (!ALLOWED_IMAGE_MIME.has(file.type)) {
+      return reject(new Error("Chỉ hỗ trợ ảnh PNG, JPG, WEBP, GIF hoặc SVG."));
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      return reject(new Error("Ảnh vượt quá dung lượng tối đa 2MB."));
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Không thể đọc tệp hình ảnh."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function extractClipboardImage(event) {
+  const items = event?.clipboardData?.items;
+  if (!items) return null;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind === "file" && it.type && it.type.startsWith("image/")) {
+      return it.getAsFile();
+    }
+  }
+  return null;
+}
+
+function questionNeedsImage(q) {
+  const note = q?.imageNote || q?.image_note;
+  const img = q?.imageUrl || q?.image_url;
+  const svg = q?.svgCode || q?.svg_code;
+  return Boolean(note && !img && !svg);
+}
+
+// --- 1. THỐNG KÊ KẾT QUẢ & CHẤM LẠI ---
 export function ExamStats({ token, examId, onClose }) {
   const [st, setSt] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loadingStats, setLoadingStats] = useState(true);
+  const [regrading, setRegrading] = useState(false);
+  const [error, setError] = useState("");
   const [usersInfo, setUsersInfo] = useState({});
+  const [violationsMap, setViolationsMap] = useState({});
+  const { toast, confirm } = useFeedback();
 
   const loadStats = async () => {
+    setLoadingStats(true);
+    setError("");
     try {
-      const resStats = await axios.get(`${API}/results/exam/${examId}`, { headers: { Authorization: "Bearer " + token } });
+      const resStats = await axios.get(`${API}/results/exam/${examId}`, {
+        headers: { Authorization: "Bearer " + token }
+      });
       setSt(resStats.data);
 
       try {
-        const authUsersRes = await axios.get(`${API}/auth/users`, { headers: { Authorization: "Bearer " + token } });
+        const [authUsersRes, violRes] = await Promise.all([
+          axios.get(`${API}/auth/users`, { headers: { Authorization: "Bearer " + token } }),
+          axios
+            .get(`${API}/submissions/exam/${examId}/violations`, {
+              headers: { Authorization: "Bearer " + token }
+            })
+            .catch(() => ({ data: [] }))
+        ]);
         const infoMap = {};
-        if (authUsersRes.data && Array.isArray(authUsersRes.data)) {
-          authUsersRes.data.forEach(u => {
-            infoMap[u.id] = { username: u.username, fullName: u.full_name || u.username };
+        if (Array.isArray(authUsersRes.data)) {
+          authUsersRes.data.forEach((u) => {
+            infoMap[u.id] = {
+              username: u.username,
+              fullName: u.full_name || u.username,
+              className: u.class_name || ""
+            };
           });
         }
         setUsersInfo(infoMap);
-      } catch (err) { console.error("Lỗi tải thông tin user:", err); }
-    } catch (e) { console.error(e); }
+
+        const vMap = {};
+        if (Array.isArray(violRes.data)) {
+          violRes.data.forEach((v) => {
+            vMap[v.submission_id] = v;
+          });
+        }
+        setViolationsMap(vMap);
+      } catch (err) {
+        console.error("Lỗi tải danh sách học sinh:", err);
+      }
+    } catch {
+      setError("Không thể tải dữ liệu thống kê của đề thi này.");
+    } finally {
+      setLoadingStats(false);
+    }
   };
 
-  useEffect(() => { loadStats(); }, [examId, token]);
+  useEffect(() => {
+    loadStats();
+  }, [examId, token]);
 
-  // ✅ LOGIC VÀ NÚT CHẤM LẠI ĐÃ ĐƯỢC GIỮ NGUYÊN VÀ ĐẢM BẢO HOẠT ĐỘNG
   const handleRegrade = async () => {
-    if (!window.confirm("Hành động này sẽ tính lại điểm cho toàn bộ bài thi dựa trên đáp án mới nhất. Tiếp tục?")) return;
-    setLoading(true);
+    const ok = await confirm({
+      title: "Chấm lại toàn bộ bài nộp?",
+      description:
+        "Hệ thống sẽ chấm lại tất cả bài làm của học sinh theo đáp án mới nhất và thang điểm bậc thang GDPT 2018.",
+      confirmLabel: "Chấm lại ngay",
+      cancelLabel: "Hủy"
+    });
+    if (!ok) return;
+
+    setRegrading(true);
     try {
-      await axios.post(`${API}/submissions/regrade/${examId}`, {}, { headers: { Authorization: "Bearer " + token } });
-      alert("✅ Đã gửi yêu cầu chấm lại hệ thống!");
-      setTimeout(() => { loadStats(); setLoading(false); }, 2000);
-    } catch { alert("Lỗi khi gửi yêu cầu chấm lại!"); setLoading(false); }
+      await axios.post(
+        `${API}/submissions/regrade/${examId}`,
+        {},
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      toast.success("Đã gửi yêu cầu chấm lại toàn bộ bài nộp.");
+      setTimeout(() => {
+        loadStats();
+        setRegrading(false);
+      }, 2000);
+    } catch {
+      toast.error("Không thể gửi yêu cầu chấm lại.");
+      setRegrading(false);
+    }
   };
 
   const handleExportExcel = () => {
-    if (!st?.details?.length) return alert("Không có dữ liệu!");
+    if (!st?.details?.length) {
+      toast.warning("Chưa có dữ liệu điểm để xuất tệp Excel.");
+      return;
+    }
     const dataToExport = st.details.map((d, index) => {
       const uInfo = usersInfo[d.user_id] || {};
       return {
-        "STT": index + 1,
-        "Họ và Tên": uInfo.fullName || `Thí sinh ${d.user_id.slice(0, 5)}`,
-        "Số Câu Đúng": `${d.correct_count}/${d.total_questions}`,
-        "Điểm Số": d.score,
-        "Ngày Nộp": new Date(d.created_at).toLocaleString('vi-VN')
+        STT: index + 1,
+        "Họ và Tên": uInfo.fullName || `Học sinh ${d.user_id.slice(0, 5)}`,
+        "Lớp": uInfo.className || "",
+        "Đúng trọn câu": `${d.correct_count}/${d.total_questions}`,
+        "Điểm thang 10": d.score,
+        "Thời gian nộp": new Date(d.created_at).toLocaleString("vi-VN")
       };
     });
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "ThongKeDiem");
-    XLSX.writeFile(workbook, `KetQua_De_${examId.slice(0, 5)}.xlsx`);
+    XLSX.utils.book_append_sheet(workbook, worksheet, "BangDiemTHPT");
+    XLSX.writeFile(workbook, `BangDiem_THPT_${examId.slice(0, 5)}.xlsx`);
   };
 
-  if (!st) return <div style={{ padding: '20px', textAlign: 'center' }}>Đang tải...</div>;
+  const details = st?.details || [];
+  const summary = st?.stats || {};
+
   return (
-    <div className="animate-fade-in">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-        <h2 style={{ margin: 0, fontSize: '20px' }}>📊 Thống kê kết quả đề thi (Đã test CI/CD)</h2>
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button className="btn-primary" style={{ background: '#10b981' }} onClick={handleExportExcel}>📥 Xuất Excel</button>
-          {/* ✅ NÚT CHẤM LẠI HIỂN THỊ RÕ RÀNG Ở ĐÂY */}
-          <button className="btn-primary" style={{ background: '#f59e0b' }} onClick={handleRegrade} disabled={loading}>
-            {loading ? "⌛ Đang chấm..." : "🔄 Chấm lại"}
+    <div className="stack-lg">
+      <div className="page-head">
+        <div className="page-head-copy">
+          <h1>Bảng điểm & thống kê đề thi</h1>
+          <p className="page-sub">
+            Theo dõi điểm thang 10 theo chuẩn GDPT 2018, xuất bảng điểm Excel cho lớp hoặc kích hoạt chấm lại.
+          </p>
+        </div>
+
+        <div className="page-actions">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
+            <ArrowLeftIcon size={16} />
+            <span>Quay lại kho đề</span>
           </button>
-          <button className="btn-outline" onClick={onClose}>⬅ Quay lại</button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleRegrade}
+            disabled={regrading}
+          >
+            <RefreshCwIcon size={16} />
+            <span>{regrading ? "Đang chấm lại…" : "Chấm lại"}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleExportExcel}
+            disabled={details.length === 0}
+          >
+            <DownloadIcon size={16} />
+            <span>Xuất Excel</span>
+          </button>
         </div>
       </div>
-      <table className="history-table" style={{ width: '100%' }}>
-        <thead>
-          <tr>
-            <th>THÍ SINH</th>
-            <th style={{ textAlign: 'center' }}>ĐÚNG</th>
-            <th style={{ textAlign: 'center' }}>ĐIỂM</th>
-            <th style={{ textAlign: 'right' }}>NGÀY NỘP</th>
-          </tr>
-        </thead>
-        <tbody>
-          {st.details.map(d => {
-            const uInfo = usersInfo[d.user_id] || {};
-            return (
-              <tr key={d.id}>
-                <td><strong>{uInfo.fullName}</strong></td>
-                <td style={{ textAlign: 'center' }}>{d.correct_count}/{d.total_questions}</td>
-                <td style={{ textAlign: 'center' }}><b style={{ color: '#4f46e5' }}>{d.score}đ</b></td>
-                <td style={{ textAlign: 'right', color: '#94a3b8', fontSize: '12px' }}>{new Date(d.created_at).toLocaleString('vi-VN')}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+
+      {loadingStats ? (
+        <TableSkeleton rows={5} cols={5} />
+      ) : error ? (
+        <ErrorState message={error} onRetry={loadStats} />
+      ) : (
+        <>
+          <section aria-label="Tổng hợp điểm lớp" className="stat-strip">
+            <div className="stat-cell">
+              <span className="stat-label">Tổng bài nộp</span>
+              <strong className="stat-value">{summary.total ?? details.length}</strong>
+              <span className="stat-note">Học sinh đã hoàn thành</span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-label">Điểm trung bình</span>
+              <strong className="stat-value">{summary.avg ?? "—"}</strong>
+              <span className="stat-note">Thang điểm 10</span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-label">Điểm cao nhất</span>
+              <strong className="stat-value">{summary.max ?? "—"}</strong>
+              <span className="stat-note">Kết quả cao nhất</span>
+            </div>
+            <div className="stat-cell">
+              <span className="stat-label">Điểm thấp nhất</span>
+              <strong className="stat-value">{summary.min ?? "—"}</strong>
+              <span className="stat-note">Kết quả thấp nhất</span>
+            </div>
+          </section>
+
+          {details.length === 0 ? (
+            <EmptyState
+              icon={<BarChartIcon size={24} />}
+              title="Chưa có học sinh nào nộp bài"
+              description="Bảng điểm chi tiết sẽ tự động cập nhật ngay khi có học sinh hoàn thành đề thi này."
+            />
+          ) : (
+            <div className="surface-card table-wrapper">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Học sinh</th>
+                    <th>Lớp</th>
+                    <th className="cell-center">Đúng trọn câu</th>
+                    <th className="cell-center">Điểm số</th>
+                    <th className="cell-center">Vi phạm</th>
+                    <th className="cell-end">Thời gian nộp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {details.map((d) => {
+                    const uInfo = usersInfo[d.user_id] || {};
+                    const vInfo = violationsMap[d.submission_id];
+                    const vCount = vInfo?.violation_count || 0;
+                    const name = uInfo.fullName || `Học sinh ${d.user_id.slice(0, 6)}`;
+                    return (
+                      <tr key={d.id}>
+                        <td>
+                          <strong>{name}</strong>
+                          {uInfo.username ? (
+                            <div className="page-sub">{uInfo.username}</div>
+                          ) : null}
+                        </td>
+                        <td>{uInfo.className || "—"}</td>
+                        <td className="cell-center cell-num">
+                          {d.correct_count}/{d.total_questions}
+                        </td>
+                        <td className="cell-center cell-num">
+                          <span className="tag tag-accent">{d.score} điểm</span>
+                        </td>
+                        <td className="cell-center">
+                          {vCount > 0 ? (
+                            <span
+                              className={`tag num ${
+                                vInfo?.auto_submitted_reason === "violation_limit"
+                                  ? "tag-danger"
+                                  : "tag-warning"
+                              }`}
+                            >
+                              {vCount} lần
+                              {vInfo?.auto_submitted_reason === "violation_limit" ? " (Tự thu bài)" : ""}
+                            </span>
+                          ) : (
+                            <span className="page-sub num">0</span>
+                          )}
+                        </td>
+                        <td className="cell-end cell-num">
+                          {new Date(d.created_at).toLocaleString("vi-VN")}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
 
-// --- 2. CHỈNH SỬA CÂU HỎI TRONG ĐỀ (AUTO-SAVE) ---
+// --- 2. CHỈNH SỬA CÂU HỎI TRONG ĐỀ (3 DẠNG GDPT 2018, AUTO-SAVE) ---
 export function ExamQuestionEditor({ token, examId, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [saveNotice, setSaveNotice] = useState("");
+  const [activePasteQId, setActivePasteQId] = useState(null);
+  const [onlyMissingImg, setOnlyMissingImg] = useState(false);
+  const { toast } = useFeedback();
 
   const fetchFullExam = () => {
-    axios.get(`${API}/exams/internal/${examId}/answers`, { headers: { Authorization: "Bearer " + token } })
-      .then(r => setData(r.data));
+    setError("");
+    axios
+      .get(`${API}/exams/internal/${examId}/answers`, {
+        headers: { Authorization: "Bearer " + token }
+      })
+      .then((r) => setData(r.data))
+      .catch(() => setError("Không thể tải danh sách câu hỏi của đề thi."));
   };
 
-  useEffect(() => { fetchFullExam(); }, [examId]);
+  useEffect(() => {
+    fetchFullExam();
+  }, [examId]);
+
+  const markSaved = () => {
+    const now = new Date();
+    setSaveNotice(
+      `Đã lưu tự động lúc ${String(now.getHours()).padStart(2, "0")}:${String(
+        now.getMinutes()
+      ).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`
+    );
+  };
 
   const handleUpdateText = async (url, text) => {
-    try { await axios.put(url, { text }, { headers: { Authorization: "Bearer " + token } }); } catch { console.error("Lỗi tự động lưu!"); }
+    try {
+      await axios.put(url, { text }, { headers: { Authorization: "Bearer " + token } });
+      markSaved();
+    } catch {
+      toast.error("Không thể lưu nội dung vừa chỉnh sửa.");
+    }
   };
+
+  const handleUpdateExplanation = async (qId, explanation) => {
+    try {
+      await axios.put(
+        `${API}/exams/questions/${qId}`,
+        { explanation },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      markSaved();
+    } catch {
+      toast.error("Không thể lưu lời giải chi tiết.");
+    }
+  };
+
+  const handleUpdateImage = async (qId, file, fromClipboard = false) => {
+    try {
+      const dataUrl = await readImageFileAsDataUrl(file);
+      setLoading(true);
+      await axios.patch(
+        `${API}/exams/questions/${qId}/image`,
+        { imageUrl: dataUrl },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      markSaved();
+      toast.success(
+        fromClipboard
+          ? "Đã dán ảnh từ clipboard (Ctrl + V) vào câu hỏi."
+          : "Đã chèn hình vẽ vào câu hỏi."
+      );
+      fetchFullExam();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || err?.message || "Không thể lưu hình vẽ.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRemoveImage = async (qId) => {
+    setLoading(true);
+    try {
+      await axios.patch(
+        `${API}/exams/questions/${qId}/image`,
+        { imageUrl: null, svgCode: null },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      markSaved();
+      toast.info("Đã xóa hình vẽ khỏi câu hỏi.");
+      fetchFullExam();
+    } catch {
+      toast.error("Không thể xóa hình vẽ.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdateAntiCheat = async (enabled, maxVal) => {
+    const safeMax = Math.max(1, Math.min(20, Number(maxVal) || 3));
+    setLoading(true);
+    try {
+      const r = await axios.patch(
+        `${API}/exams/${examId}/anti-cheat`,
+        { anti_cheat_enabled: Boolean(enabled), max_violations: safeMax },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              exam: {
+                ...prev.exam,
+                anti_cheat_enabled: r.data.exam.anti_cheat_enabled,
+                max_violations: r.data.exam.max_violations
+              }
+            }
+          : prev
+      );
+      markSaved();
+      toast.success(
+        enabled
+          ? `Đã bật chống gian lận (tối đa ${safeMax} lần vi phạm).`
+          : "Đã tắt chế độ chống gian lận cho đề thi này."
+      );
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Không thể cập nhật cài đặt chống gian lận.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activePasteQId) return undefined;
+    const onWindowPaste = (e) => {
+      const imgFile = extractClipboardImage(e);
+      if (!imgFile) return;
+      e.preventDefault();
+      handleUpdateImage(activePasteQId, imgFile, true);
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [activePasteQId, token, examId]);
 
   const updateCorrectAnswer = async (qId, code) => {
     setLoading(true);
     try {
-      await axios.patch(`${API}/exams/questions/${qId}/correct-option`, { correctOptionCode: code }, { headers: { Authorization: "Bearer " + token } });
+      await axios.patch(
+        `${API}/exams/questions/${qId}/correct-option`,
+        { correctOptionCode: code },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      markSaved();
       fetchFullExam();
-    } catch { alert("Lỗi khi sửa đáp án!"); } finally { setLoading(false); }
+    } catch {
+      toast.error("Không thể cập nhật đáp án đúng.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  if (!data) return <div style={{ padding: '20px', textAlign: 'center' }}>Đang tải đề...</div>;
-
-  return (
-    <div className="animate-fade-in">
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px' }}>
-        <h3>📝 Sửa đề: {data.exam?.title}</h3>
-        <button className="btn-outline" onClick={onClose}>Quay lại</button>
-      </div>
-      <div style={{ maxHeight: '70vh', overflowY: 'auto' }}>
-        {data.questions.map((q, i) => (
-          <div key={q.id} className="card" style={{ padding: '15px', marginBottom: '15px', borderLeft: '4px solid #4f46e5' }}>
-            <textarea className="login-input" defaultValue={q.text} onBlur={(e) => handleUpdateText(`${API}/exams/questions/${q.id}`, e.target.value)} style={{ width: '100%', height: '50px' }} />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              {q.options.map(opt => (
-                <div key={opt.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', background: opt.is_correct ? '#f0fdf4' : '#f8fafc', padding: '10px', borderRadius: '6px' }}>
-                  <input type="radio" name={`q-${q.id}`} checked={opt.is_correct} onChange={() => updateCorrectAnswer(q.id, opt.code)} disabled={loading} />
-                  <input className="login-input" style={{ border: 'none', background: 'transparent', margin: 0 }} defaultValue={opt.text} onBlur={(e) => handleUpdateText(`${API}/exams/options/${opt.id}`, e.target.value)} />
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// --- 3. QUẢN LÝ ĐỀ THI (KHÓA QUYỀN SỬA CHO ADMIN) ---
-export function ExamManager({ token, me }) {
-  const [exams, setExams] = useState([]);
-  const [view, setView] = useState('list');
-  const [id, setId] = useState(null);
-
-  const load = () => axios.get(`${API}/exams`, { headers: { Authorization: "Bearer " + token } }).then(r => setExams(r.data));
-  useEffect(() => { load(); }, [token]);
-
-  // ✅ Kiểm tra quyền Admin
-  const isAdmin = me.roles?.some(r => r.toLowerCase() === 'admin');
-
-  return (
-    <div className="card" style={{ padding: '20px' }}>
-      {view === 'stats' ? <ExamStats token={token} examId={id} onClose={() => setView('list')} /> :
-        view === 'edit' ? <ExamQuestionEditor token={token} examId={id} onClose={() => setView('list')} /> :
-          <table className="history-table" style={{ width: '100%' }}>
-            <thead><tr><th>TÊN ĐỀ</th><th>MÔN</th><th style={{ textAlign: 'center' }}>HÀNH ĐỘNG</th></tr></thead>
-            <tbody>
-              {exams.map(ex => (
-                <tr key={ex.id}>
-                  <td><strong>{ex.title}</strong></td><td>{ex.subject}</td>
-                  <td style={{ textAlign: 'center' }}>
-                    <div style={{ display: 'flex', gap: '5px', justifyContent: 'center' }}>
-                      <button className="btn-primary" style={{ background: '#10b981', padding: '5px 10px' }} onClick={() => { setId(ex.id); setView('stats'); }}>📊 Thống kê</button>
-
-                      {/* ✅ CHỈ GIÁO VIÊN MỚI THẤY NÚT SỬA */}
-                      {!isAdmin && (
-                        <button className="btn-primary" style={{ background: '#3b82f6', padding: '5px 10px' }} onClick={() => { setId(ex.id); setView('edit'); }}>✏️ Sửa câu</button>
-                      )}
-
-                      <button className="btn-primary" style={{ background: '#ef4444', padding: '5px 10px' }} onClick={async () => { if (window.confirm("Xóa đề?")) { await axios.delete(`${API}/exams/${ex.id}`, { headers: { Authorization: "Bearer " + token } }); load(); } }}>🗑️ Xóa</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-      }
-    </div>
-  );
-}
-
-// --- 4. TẠO ĐỀ THI (CÓ SETUP THỜI GIAN & CHỌN NGẪU NHIÊN) ---
-export function TeacherPanel({ token, me, refresh }) {
-  const [form, setForm] = useState({ title: "", subject: "", duration: 60 });
-  const [subjects, setSubjects] = useState([]);
-  const [bank, setBank] = useState([]);
-  const [selected, setSelected] = useState([]);
-  const [rand, setRand] = useState(5);
-
-  useEffect(() => { axios.get(`${API}/exams/banks/list/subjects`, { headers: { Authorization: "Bearer " + token } }).then(r => setSubjects(r.data)); }, [token]);
-  useEffect(() => { if (form.subject) axios.get(`${API}/exams/banks/subject/${form.subject}`, { headers: { Authorization: "Bearer " + token } }).then(r => setBank(r.data)); }, [form.subject]);
-
-  const handleSave = async () => {
-    if (!form.title || !form.subject || !selected.length) return alert("Thiếu thông tin hoặc chưa chọn câu hỏi!");
+  const updateTrueFalseOption = async (optId, isCorrect) => {
+    setLoading(true);
     try {
-      const res = await axios.post(`${API}/exams`, { ...form, created_by: me.id }, { headers: { Authorization: "Bearer " + token } });
-      const qs = bank.filter(q => selected.includes(q.id));
-      await axios.post(`${API}/exams/${res.data.id}/questions-batch`, { questions: qs }, { headers: { Authorization: "Bearer " + token } });
-      alert("Tạo đề thành công!"); refresh();
-    } catch { alert("Lỗi khi lưu đề!"); }
+      await axios.patch(
+        `${API}/exams/options/${optId}/correct`,
+        { is_correct: isCorrect },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      markSaved();
+      fetchFullExam();
+    } catch {
+      toast.error("Không thể cập nhật đáp án Đúng/Sai.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const updateShortAnswer = async (qId, rawValue) => {
+    const clean = sanitizeShortAnswer(rawValue);
+    if (!isValidShortAnswerFormat(clean)) {
+      toast.warning("Đáp số Phần III phải là số hợp lệ, tối đa 4 ký tự (VD: -2,5).");
+      return;
+    }
+    setLoading(true);
+    try {
+      await axios.patch(
+        `${API}/exams/questions/${qId}/short-answer`,
+        { short_answer: clean },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      markSaved();
+      fetchFullExam();
+    } catch {
+      toast.error("Không thể lưu đáp số trả lời ngắn.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <div className="card" style={{ padding: '20px' }}>
-      <h3>🚀 Soạn đề thi mới (Test Auto Deploy CI/CD)</h3>
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '15px', alignItems: 'center' }}>
-        <input className="login-input" style={{ flex: 2, margin: 0 }} placeholder="Tên đề thi" value={form.title || ""} onChange={e => setForm({ ...form, title: e.target.value })} />
-        <select className="login-input" style={{ flex: 1, margin: 0 }} value={form.subject || ""} onChange={e => setForm({ ...form, subject: e.target.value })}>
-          <option value="">-- Chọn môn --</option>
-          {subjects.map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
-
-        {/* ✅ Ô SETUP THỜI GIAN LÀM BÀI ĐÃ ĐƯỢC PHỤC HỒI TẠI ĐÂY */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-          <input type="number" className="login-input" style={{ width: '80px', margin: 0, textAlign: 'center' }} value={form.duration} onChange={e => setForm({ ...form, duration: e.target.value })} />
-          <span style={{ fontSize: '13px', color: '#666', whiteSpace: 'nowrap' }}>phút</span>
+    <div className="stack-lg">
+      <div className="page-head">
+        <div className="page-head-copy">
+          <h1>Chỉnh sửa đề: {data?.exam?.title || "Đang tải…"}</h1>
+          <p className="page-sub">
+            Chỉnh sửa câu hỏi cả 3 phần. Mọi thay đổi đáp án sẽ tự động lưu và chấm lại bài đã nộp.
+          </p>
         </div>
 
-        <button className="btn-primary" style={{ margin: 0, whiteSpace: 'nowrap' }} onClick={handleSave}>Lưu đề</button>
+        <div className="page-actions">
+          {saveNotice ? <span className="tag tag-success">{saveNotice}</span> : null}
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <ArrowLeftIcon size={16} />
+            <span>Quay lại kho đề</span>
+          </button>
+        </div>
       </div>
 
-      {form.subject && (
-        <div style={{ background: '#f8fafc', padding: '15px', borderRadius: '10px' }}>
-          <div style={{ marginBottom: '10px' }}>
-            🎲 Lấy ngẫu nhiên <input type="number" style={{ width: '50px' }} value={rand} onChange={e => setRand(e.target.value)} /> câu
-            <button className="btn-outline" onClick={() => setSelected(bank.sort(() => 0.5 - Math.random()).slice(0, rand).map(q => q.id))} style={{ marginLeft: '10px', padding: '5px 15px' }}>Thực hiện</button>
-          </div>
-          <div style={{ maxHeight: '300px', overflowY: 'auto', marginTop: '10px' }}>
-            {bank.map(q => (
-              <label key={q.id} style={{ display: 'block', padding: '8px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }}>
-                <input type="checkbox" checked={selected.includes(q.id)} onChange={() => setSelected(prev => prev.includes(q.id) ? prev.filter(i => i !== q.id) : [...prev, q.id])} />
-                <span style={{ marginLeft: '8px' }}>{q.text}</span>
+      {error ? (
+        <ErrorState message={error} onRetry={fetchFullExam} />
+      ) : !data ? (
+        <TableSkeleton rows={4} cols={2} />
+      ) : (
+        <div className="stack-md">
+          <section className="surface-card anti-cheat-bar" aria-label="Cài đặt chống gian lận">
+            <div className="stack-sm">
+              <div className="row-wrap">
+                <ShieldIcon size={16} />
+                <strong>Chế độ giám sát chống gian lận</strong>
+                <span className={`tag ${data.exam.anti_cheat_enabled ? "tag-warning" : ""}`}>
+                  {data.exam.anti_cheat_enabled ? "Đang bật" : "Đang tắt"}
+                </span>
+              </div>
+              <span className="page-sub">
+                Giám sát chuyển tab, thoát toàn màn hình, copy/paste, chuột phải và mở DevTools; tự động thu bài khi vượt giới hạn.
+              </span>
+            </div>
+            <div className="row-wrap">
+              <label className="anti-cheat-toggle">
+                <input
+                  type="checkbox"
+                  checked={Boolean(data.exam.anti_cheat_enabled)}
+                  disabled={loading}
+                  onChange={(e) =>
+                    handleUpdateAntiCheat(e.target.checked, data.exam.max_violations || 3)
+                  }
+                />
+                <span>Bật chống gian lận</span>
               </label>
-            ))}
-          </div>
+              <label className="row-wrap">
+                <span className="field-label">Vi phạm tối đa:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  className="field-input num"
+                  style={{ width: "76px" }}
+                  defaultValue={data.exam.max_violations || 3}
+                  disabled={loading}
+                  onBlur={(e) =>
+                    handleUpdateAntiCheat(Boolean(data.exam.anti_cheat_enabled), e.target.value)
+                  }
+                />
+              </label>
+            </div>
+          </section>
+          {(() => {
+            const missingCount = data.questions.filter(questionNeedsImage).length;
+            if (missingCount === 0) return null;
+            return (
+              <div className="well row-wrap">
+                <span className="tag tag-warning">Cần bổ sung hình: {missingCount} câu</span>
+                <div className="segmented" role="group" aria-label="Lọc câu hỏi theo trạng thái hình">
+                  <button
+                    type="button"
+                    className={`seg-btn ${!onlyMissingImg ? "is-active" : ""}`}
+                    onClick={() => setOnlyMissingImg(false)}
+                  >
+                    Tất cả ({data.questions.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${onlyMissingImg ? "is-active" : ""}`}
+                    onClick={() => setOnlyMissingImg(true)}
+                  >
+                    Cần bổ sung hình ({missingCount})
+                  </button>
+                </div>
+                <span className="page-sub">
+                  Bấm vào câu hỏi rồi nhấn Ctrl + V để dán ảnh trực tiếp từ clipboard.
+                </span>
+              </div>
+            );
+          })()}
+          {data.questions.map((q, i) => {
+            const needsImg = questionNeedsImage(q);
+            if (onlyMissingImg && !needsImg) return null;
+            const typeMeta = getQuestionTypeMeta(q.question_type);
+            const hasMedia = Boolean(q.imageUrl || q.image_url || q.svgCode || q.svg_code);
+            const isPasteActive = activePasteQId === q.id;
+            const noteText = q.imageNote || q.image_note || "";
+            return (
+              <section
+                key={q.id}
+                className="surface-card stack-sm"
+                onClick={() => setActivePasteQId(q.id)}
+              >
+                <div className="row-wrap">
+                  <span className="question-number">Câu {i + 1}</span>
+                  <span className="tag tag-accent">{typeMeta.partLabel}: {typeMeta.shortLabel}</span>
+                  {needsImg ? <span className="tag tag-warning">Cần bổ sung hình</span> : null}
+                  {q.svgCode && !(q.imageUrl || q.image_url) ? (
+                    <span className="tag">SVG tự động</span>
+                  ) : null}
+                </div>
+                <div className="field">
+                  <label className="sr-only" htmlFor={`edit-q-${q.id}`}>
+                    Nội dung câu {i + 1}
+                  </label>
+                  <textarea
+                    id={`edit-q-${q.id}`}
+                    className="field-textarea"
+                    defaultValue={q.text}
+                    onBlur={(e) => handleUpdateText(`${API}/exams/questions/${q.id}`, e.target.value)}
+                  />
+                  {/[$\\]/.test(q.text || "") ? (
+                    <div className="math-preview-box">
+                      <span className="page-sub">Xem trước công thức:</span>
+                      <MathText text={q.text} />
+                    </div>
+                  ) : null}
+                </div>
+
+                <div
+                  className={`question-image-editor ${isPasteActive ? "is-paste-active" : ""}`}
+                  tabIndex={0}
+                  onFocus={() => setActivePasteQId(q.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActivePasteQId(q.id);
+                  }}
+                >
+                  <div className="question-image-actions">
+                    <span className="field-label">
+                      Hình vẽ / ảnh minh họa
+                      {isPasteActive ? " (Đang chọn: nhấn Ctrl + V để dán ảnh)" : ""}
+                    </span>
+                    <div className="row-wrap">
+                      <label className="btn btn-secondary btn-sm">
+                        <UploadIcon size={15} />
+                        <span>{hasMedia ? "Thay hình vẽ" : "Chèn hình vẽ"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                          hidden
+                          disabled={loading}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) handleUpdateImage(q.id, f, false);
+                          }}
+                        />
+                      </label>
+                      {hasMedia ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={loading}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveImage(q.id);
+                          }}
+                        >
+                          <TrashIcon size={15} />
+                          <span>Xóa hình</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  {noteText ? (
+                    <div className="image-note-hint">
+                      <strong>Ghi chú hình từ PDF (chỉ Admin/GV thấy):</strong> {noteText}
+                    </div>
+                  ) : null}
+                  {hasMedia ? (
+                    <QuestionMedia question={q} alt={`Hình minh họa Câu ${i + 1}`} />
+                  ) : (
+                    <span className="page-sub">
+                      Chưa có hình minh họa. Bấm vào khung này và nhấn Ctrl + V để dán ảnh chụp màn hình, hoặc chọn tệp PNG/JPG/WEBP/SVG (tối đa 2MB).
+                    </span>
+                  )}
+                </div>
+
+                {q.question_type === "short_answer" ? (
+                  <div className="sa-sheet">
+                    <div className="sa-input-wrap">
+                      <label className="field-label" htmlFor={`edit-sa-${q.id}`}>
+                        Đáp số chuẩn (tối đa 4 ký tự, lưu khi rời ô)
+                      </label>
+                      <input
+                        id={`edit-sa-${q.id}`}
+                        type="text"
+                        inputMode="decimal"
+                        maxLength={4}
+                        className="field-input num"
+                        defaultValue={q.short_answer || ""}
+                        disabled={loading}
+                        onBlur={(e) => updateShortAnswer(q.id, e.target.value)}
+                      />
+                    </div>
+                  </div>
+                ) : q.question_type === "true_false" ? (
+                  <div className="tf-list">
+                    {(q.options || []).map((opt) => (
+                      <div key={opt.id} className="tf-row">
+                        <div className="tf-statement">
+                          <span className="option-keycap">{opt.code}</span>
+                          <input
+                            type="text"
+                            className="field-input"
+                            aria-label={`Nội dung ý ${opt.code}`}
+                            defaultValue={opt.text}
+                            onBlur={(e) => handleUpdateText(`${API}/exams/options/${opt.id}`, e.target.value)}
+                          />
+                        </div>
+                        <div className="tf-controls">
+                          <button
+                            type="button"
+                            className={`tf-choice ${opt.is_correct ? "is-true-selected" : ""}`}
+                            disabled={loading}
+                            onClick={() => updateTrueFalseOption(opt.id, true)}
+                          >
+                            Đúng
+                          </button>
+                          <button
+                            type="button"
+                            className={`tf-choice ${!opt.is_correct ? "is-false-selected" : ""}`}
+                            disabled={loading}
+                            onClick={() => updateTrueFalseOption(opt.id, false)}
+                          >
+                            Sai
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="split-equal">
+                    {(q.options || []).map((opt) => (
+                      <div
+                        key={opt.id}
+                        className={`option-row option-review ${opt.is_correct ? "is-correct" : ""}`}
+                      >
+                        <input
+                          type="radio"
+                          name={`correct-q-${q.id}`}
+                          checked={!!opt.is_correct}
+                          onChange={() => updateCorrectAnswer(q.id, opt.code)}
+                          disabled={loading}
+                          aria-label={`Đặt phương án ${opt.code} làm đáp án đúng`}
+                        />
+                        <span className="option-keycap">{opt.code}</span>
+                        <input
+                          type="text"
+                          className="field-input"
+                          aria-label={`Nội dung phương án ${opt.code}`}
+                          defaultValue={opt.text}
+                          onBlur={(e) => handleUpdateText(`${API}/exams/options/${opt.id}`, e.target.value)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="field">
+                  <label className="field-label" htmlFor={`edit-exp-${q.id}`}>
+                    Lời giải chi tiết (hiển thị khi học sinh xem lại bài, hỗ trợ LaTeX)
+                  </label>
+                  <textarea
+                    id={`edit-exp-${q.id}`}
+                    className="field-textarea"
+                    defaultValue={q.explanation || ""}
+                    placeholder="Nhập lời giải chi tiết cho câu hỏi này…"
+                    onBlur={(e) => handleUpdateExplanation(q.id, e.target.value)}
+                  />
+                  {q.explanation ? (
+                    <div className="math-preview-box">
+                      <span className="page-sub">Xem trước lời giải:</span>
+                      <MathText text={q.explanation} />
+                    </div>
+                  ) : null}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
     </div>
   );
 }
 
-// --- 5. NGÂN HÀNG CÂU HỎI (FIX TRIỆT ĐỂ LỖI IMPORT WORD VÀ DÍNH CHỮ) ---
+// --- 3. QUẢN LÝ KHO ĐỀ BỘ MÔN ---
+export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit }) {
+  const [exams, setExams] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [gradeFilter, setGradeFilter] = useState("all");
+  const [view, setView] = useState("list");
+  const [id, setId] = useState(null);
+  const { toast, confirm } = useFeedback();
+
+  const load = () => {
+    setLoading(true);
+    setError("");
+    axios
+      .get(`${API}/exams`, { headers: { Authorization: "Bearer " + token } })
+      .then((r) => setExams(Array.isArray(r.data) ? r.data : []))
+      .catch(() => setError("Không thể tải danh sách kho đề thi."))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+  }, [token]);
+
+  const isAdmin = me.roles?.some((r) => r.toLowerCase() === "admin");
+
+  const handleDeleteExam = async (exam) => {
+    const ok = await confirm({
+      title: "Xóa đề thi khỏi kho?",
+      description: `Đề thi "${exam.title}" và toàn bộ câu hỏi trong đề này sẽ bị xóa vĩnh viễn.`,
+      confirmLabel: "Xóa đề thi",
+      cancelLabel: "Hủy",
+      variant: "danger"
+    });
+    if (!ok) return;
+
+    try {
+      await axios.delete(`${API}/exams/${exam.id}`, {
+        headers: { Authorization: "Bearer " + token }
+      });
+      toast.success("Đã xóa đề thi.");
+      load();
+      if (onExamsChanged) onExamsChanged();
+    } catch {
+      toast.error("Không thể xóa đề thi này.");
+    }
+  };
+
+  if (view === "stats") {
+    return <ExamStats token={token} examId={id} onClose={() => setView('list')} />;
+  }
+  if (view === "edit") {
+    return <ExamQuestionEditor token={token} examId={id} onClose={() => setView('list')} />;
+  }
+
+  const filtered = exams.filter((ex) => {
+    if (gradeFilter !== "all" && String(ex.grade_level || "12") !== gradeFilter) return false;
+    const kw = search.trim().toLowerCase();
+    if (!kw) return true;
+    return (
+      (ex.title && ex.title.toLowerCase().includes(kw)) ||
+      (ex.subject && ex.subject.toLowerCase().includes(kw))
+    );
+  });
+
+  return (
+    <div className="stack-lg">
+      <div className="page-head">
+        <div className="page-head-copy">
+          <h1>{isAdmin ? "Kho đề toàn trường" : "Kho đề bộ môn THPT"}</h1>
+          <p className="page-sub">
+            {isAdmin
+              ? "Kiểm duyệt đề thi các bộ môn, dán ảnh Ctrl + V, cấu hình chống gian lận và tra cứu bảng điểm."
+              : "Quản lý đề kiểm tra theo khối lớp 10, 11, 12 và ôn thi TN THPT, xem bảng điểm hoặc điều chỉnh đáp án."}
+          </p>
+        </div>
+
+        <div className="page-actions">
+          <button type="button" className="btn btn-secondary" onClick={load}>
+            <RefreshCwIcon size={16} />
+            <span>Làm mới</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="filter-bar">
+        <div className="field-control filter-bar-search">
+          <span className="field-leading-icon">
+            <SearchIcon size={18} />
+          </span>
+          <input
+            type="search"
+            aria-label="Tìm đề thi trong kho"
+            placeholder="Lọc theo tên đề thi hoặc môn học…"
+            className="field-input has-leading-icon"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        <div className="segmented" role="group" aria-label="Lọc theo khối lớp">
+          <button
+            type="button"
+            className={`seg-btn ${gradeFilter === "all" ? "is-active" : ""}`}
+            onClick={() => setGradeFilter("all")}
+          >
+            Tất cả khối
+          </button>
+          {GRADE_LEVELS.map((g) => (
+            <button
+              key={g.value}
+              type="button"
+              className={`seg-btn ${gradeFilter === g.value ? "is-active" : ""}`}
+              onClick={() => setGradeFilter(g.value)}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading ? (
+        <TableSkeleton rows={5} cols={5} />
+      ) : error ? (
+        <ErrorState message={error} onRetry={load} />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={<FolderIcon size={24} />}
+          title="Chưa có đề thi phù hợp"
+          description="Kho đề đang trống hoặc không có đề khớp với bộ lọc khối và từ khóa."
+        />
+      ) : (
+        <div className="surface-card table-wrapper">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Tên đề thi</th>
+                <th>Khối & Môn</th>
+                <th>Cấu trúc 2018</th>
+                <th>Thời gian</th>
+                <th className="cell-end">Hành động</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((ex) => (
+                <tr key={ex.id}>
+                  <td>
+                    <strong>{ex.title}</strong>
+                  </td>
+                  <td>
+                    <div className="row-wrap">
+                      <span className="tag tag-accent">{getGradeLabel(ex.grade_level)}</span>
+                      <span className="tag">{ex.subject || "Toán"}</span>
+                      {ex.anti_cheat_enabled ? (
+                        <span className="tag tag-warning num">
+                          Giám sát ({ex.max_violations || 3} lần)
+                        </span>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td className="cell-num">{examStructureLabel(ex)}</td>
+                  <td className="cell-num">
+                    <span className="row-wrap">
+                      <ClockIcon size={14} />
+                      <span>{ex.duration} phút</span>
+                    </span>
+                  </td>
+                  <td className="cell-end">
+                    <div className="cell-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          onOpenStats ? onOpenStats(ex.id) : (setId(ex.id), setView("stats"))
+                        }
+                      >
+                        <BarChartIcon size={14} />
+                        <span>Bảng điểm</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          onOpenEdit ? onOpenEdit(ex.id) : (setId(ex.id), setView("edit"))
+                        }
+                      >
+                        <EditIcon size={14} />
+                        <span>Sửa & cài đặt</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => handleDeleteExam(ex)}
+                      >
+                        <TrashIcon size={14} />
+                        <span>Xóa</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// --- 4. RA ĐỀ THI CHUẨN MA TRẬN GDPT 2018 ---
+export function TeacherPanel({ token, me, refresh }) {
+  const [form, setForm] = useState({
+    title: "",
+    subject: "",
+    grade_level: "12",
+    duration: 50,
+    anti_cheat_enabled: false,
+    max_violations: 3
+  });
+  const [subjects, setSubjects] = useState([]);
+  const [bank, setBank] = useState([]);
+  const [loadingBank, setLoadingBank] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [selected, setSelected] = useState([]);
+  const [rand, setRand] = useState(12);
+  const [randTf, setRandTf] = useState(4);
+  const [randSa, setRandSa] = useState(6);
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [bankFilter, setBankFilter] = useState("");
+  const { toast } = useFeedback();
+
+  useEffect(() => {
+    axios
+      .get(`${API}/exams/banks/list/subjects`, {
+        headers: { Authorization: "Bearer " + token }
+      })
+      .then((r) => setSubjects(Array.isArray(r.data) ? r.data : []))
+      .catch(() => console.error("Không tải được danh sách môn học"));
+  }, [token]);
+
+  useEffect(() => {
+    if (!form.subject) {
+      setBank([]);
+      setSelected([]);
+      return;
+    }
+    setLoadingBank(true);
+    setSelected([]);
+    axios
+      .get(`${API}/exams/banks/subject/${encodeURIComponent(form.subject)}`, {
+        headers: { Authorization: "Bearer " + token }
+      })
+      .then((r) => setBank(Array.isArray(r.data) ? r.data : []))
+      .catch(() => toast.error("Không tải được câu hỏi của môn học này."))
+      .finally(() => setLoadingBank(false));
+  }, [form.subject, token]);
+
+  const applyPreset = (presetId) => {
+    const preset = GDPT_2018_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setForm((prev) => ({ ...prev, duration: preset.duration }));
+    setRand(preset.mc);
+    setRandTf(preset.tf);
+    setRandSa(preset.sa);
+    toast.info(`Đã áp dụng ma trận: ${preset.mc} câu P.I, ${preset.tf} câu P.II, ${preset.sa} câu P.III.`);
+  };
+
+  const handleRandomMatrixPick = () => {
+    const shuffle = (arr) => [...arr].sort(() => 0.5 - Math.random());
+    const mcPool = shuffle(bank.filter((q) => (q.question_type || "multiple_choice") === "multiple_choice"));
+    const tfPool = shuffle(bank.filter((q) => q.question_type === "true_false"));
+    const saPool = shuffle(bank.filter((q) => q.question_type === "short_answer"));
+
+    const picked = [
+      ...mcPool.slice(0, Math.max(0, Number(rand) || 0)),
+      ...tfPool.slice(0, Math.max(0, Number(randTf) || 0)),
+      ...saPool.slice(0, Math.max(0, Number(randSa) || 0))
+    ].map((q) => q.id);
+
+    setSelected(picked);
+    toast.info(`Đã bốc ngẫu nhiên ${picked.length} câu hỏi theo ma trận 3 phần.`);
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!form.title.trim() || !form.subject || selected.length === 0) {
+      toast.warning("Vui lòng nhập tên đề, chọn môn học và chọn ít nhất 1 câu hỏi.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await axios.post(
+        `${API}/exams`,
+        {
+          ...form,
+          title: form.title.trim(),
+          duration: Number(form.duration) || 50,
+          created_by: me.id
+        },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      const qs = bank.filter((q) => selected.includes(q.id));
+      await axios.post(
+        `${API}/exams/${res.data.id}/questions-batch`,
+        { questions: qs },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      toast.success("Đã tạo và phát hành đề thi chuẩn GDPT 2018.");
+      refresh();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Có lỗi khi lưu đề thi mới.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const selectedQs = bank.filter((q) => selected.includes(q.id));
+  const selMc = selectedQs.filter((q) => (q.question_type || "multiple_choice") === "multiple_choice").length;
+  const selTf = selectedQs.filter((q) => q.question_type === "true_false").length;
+  const selSa = selectedQs.filter((q) => q.question_type === "short_answer").length;
+
+  const visibleBank = bank.filter((q) => {
+    const qType = q.question_type || "multiple_choice";
+    if (typeFilter !== "all" && qType !== typeFilter) return false;
+    if (!bankFilter.trim()) return true;
+    return q.text?.toLowerCase().includes(bankFilter.trim().toLowerCase());
+  });
+
+  return (
+    <form className="stack-lg" onSubmit={handleSave}>
+      <div className="page-head">
+        <div className="page-head-copy">
+          <h1>Ra đề chuẩn GDPT 2018</h1>
+          <p className="page-sub">
+            Thiết lập khối lớp, thời gian và bốc câu hỏi theo 3 phần (4 lựa chọn, Đúng/Sai, Trả lời ngắn).
+          </p>
+        </div>
+
+        <div className="page-actions">
+          <span className="tag tag-accent num">
+            Đã chọn: {selMc} P.I, {selTf} P.II, {selSa} P.III
+          </span>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={saving}
+            aria-busy={saving ? "true" : undefined}
+          >
+            <SaveIcon size={16} />
+            <span>{saving ? "Đang phát hành…" : "Phát hành đề thi"}</span>
+          </button>
+        </div>
+      </div>
+
+      <section className="surface-card stack-md" aria-label="Thông tin đề thi THPT">
+        <div className="auth-row">
+          <h2>Thông tin chung & ma trận Bộ GD&ĐT</h2>
+          <select
+            className="field-select"
+            style={{ width: "auto" }}
+            aria-label="Áp dụng cấu trúc đề mẫu Bộ GD&ĐT"
+            defaultValue=""
+            onChange={(e) => {
+              if (e.target.value) applyPreset(e.target.value);
+            }}
+          >
+            <option value="">Chọn cấu trúc đề mẫu…</option>
+            {GDPT_2018_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="split-2">
+          <div className="field">
+            <label className="field-label" htmlFor="exam-title-input">
+              Tên đề kiểm tra / luyện thi
+            </label>
+            <input
+              id="exam-title-input"
+              type="text"
+              className="field-input"
+              placeholder="Ví dụ: Đề thi thử Tốt nghiệp THPT 2026 môn Toán - Đề số 01"
+              value={form.title}
+              onChange={e => setForm({ ...form, title: e.target.value })}
+              required
+            />
+          </div>
+
+          <div className="split-equal">
+            <div className="field">
+              <label className="field-label" htmlFor="exam-grade-select">
+                Khối lớp
+              </label>
+              <select
+                id="exam-grade-select"
+                className="field-select"
+                value={form.grade_level}
+                onChange={(e) => setForm({ ...form, grade_level: e.target.value })}
+              >
+                {GRADE_LEVELS.map((g) => (
+                  <option key={g.value} value={g.value}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="exam-subject-select">
+                Môn học
+              </label>
+              <select
+                id="exam-subject-select"
+                className="field-select"
+                value={form.subject}
+                onChange={e => setForm({ ...form, subject: e.target.value })}
+                required
+              >
+                <option value="">Chọn môn…</option>
+                {subjects.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="row-wrap">
+          <div className="field" style={{ width: "140px" }}>
+            <label className="field-label" htmlFor="exam-duration-input">
+              Thời gian (phút)
+            </label>
+            <input
+              id="exam-duration-input"
+              type="number"
+              min={1}
+              max={180}
+              className="field-input num"
+              value={form.duration}
+              onChange={e => setForm({ ...form, duration: e.target.value })}
+              required
+            />
+          </div>
+        </div>
+
+        <div className="well anti-cheat-bar">
+          <label className="anti-cheat-toggle">
+            <input
+              type="checkbox"
+              checked={Boolean(form.anti_cheat_enabled)}
+              onChange={(e) => setForm({ ...form, anti_cheat_enabled: e.target.checked })}
+            />
+            <span>Bật chế độ chống gian lận (Fullscreen, chặn chuyển tab, copy/paste, chuột phải, DevTools)</span>
+          </label>
+          <label className="row-wrap">
+            <span className="field-label">Số lần vi phạm tối đa:</span>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              className="field-input num"
+              style={{ width: "76px" }}
+              value={form.max_violations}
+              disabled={!form.anti_cheat_enabled}
+              onChange={(e) => setForm({ ...form, max_violations: Number(e.target.value) || 3 })}
+            />
+          </label>
+        </div>
+      </section>
+
+      {!form.subject ? (
+        <EmptyState
+          icon={<DatabaseIcon size={24} />}
+          title="Chọn môn học để tải ngân hàng câu hỏi"
+          description="Câu hỏi 3 phần thuộc môn học đã chọn sẽ hiển thị tại đây để bạn chọn thủ công hoặc bốc ngẫu nhiên."
+        />
+      ) : loadingBank ? (
+        <TableSkeleton rows={5} cols={2} />
+      ) : bank.length === 0 ? (
+        <EmptyState
+          icon={<PlusCircleIcon size={24} />}
+          title="Môn học này chưa có câu hỏi"
+          description="Hãy mở mục Ngân hàng câu hỏi để thêm câu hỏi hoặc nạp bộ đề mẫu chuẩn 2018."
+        />
+      ) : (
+        <section className="surface-card stack-md" aria-label="Chọn câu hỏi theo 3 phần">
+          <div className="well row-wrap">
+            <span className="field-label">Bốc ngẫu nhiên theo ma trận:</span>
+            <label className="row-wrap">
+              <span className="page-sub">P.I</span>
+              <input
+                type="number"
+                min={0}
+                className="field-input num"
+                style={{ width: "68px" }}
+                aria-label="Số câu Phần I"
+                value={rand}
+                onChange={e => setRand(e.target.value)}
+              />
+            </label>
+            <label className="row-wrap">
+              <span className="page-sub">P.II</span>
+              <input
+                type="number"
+                min={0}
+                className="field-input num"
+                style={{ width: "68px" }}
+                aria-label="Số câu Phần II"
+                value={randTf}
+                onChange={(e) => setRandTf(e.target.value)}
+              />
+            </label>
+            <label className="row-wrap">
+              <span className="page-sub">P.III</span>
+              <input
+                type="number"
+                min={0}
+                className="field-input num"
+                style={{ width: "68px" }}
+                aria-label="Số câu Phần III"
+                value={randSa}
+                onChange={(e) => setRandSa(e.target.value)}
+              />
+            </label>
+            <button type="button" className="btn btn-secondary" onClick={handleRandomMatrixPick}>
+              <ShuffleIcon size={16} />
+              <span>Bốc câu hỏi</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() =>
+                setSelected(selected.length === bank.length ? [] : bank.map((q) => q.id))
+              }
+            >
+              {selected.length === bank.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+            </button>
+          </div>
+
+          <div className="filter-bar">
+            <div className="field-control filter-bar-search">
+              <span className="field-leading-icon">
+                <SearchIcon size={18} />
+              </span>
+              <input
+                type="search"
+                aria-label="Lọc câu hỏi trong ngân hàng"
+                className="field-input has-leading-icon"
+                placeholder="Tìm nội dung câu hỏi…"
+                value={bankFilter}
+                onChange={(e) => setBankFilter(e.target.value)}
+              />
+            </div>
+
+            <div className="segmented" role="group" aria-label="Lọc theo dạng câu hỏi">
+              <button
+                type="button"
+                className={`seg-btn ${typeFilter === "all" ? "is-active" : ""}`}
+                onClick={() => setTypeFilter("all")}
+              >
+                Tất cả ({bank.length})
+              </button>
+              {QUESTION_TYPES.map((t) => {
+                const cnt = bank.filter((q) => (q.question_type || "multiple_choice") === t.value).length;
+                return (
+                  <button
+                    key={t.value}
+                    type="button"
+                    className={`seg-btn ${typeFilter === t.value ? "is-active" : ""}`}
+                    onClick={() => setTypeFilter(t.value)}
+                  >
+                    {t.partLabel} ({cnt})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="scroll-box ruled-list">
+            {visibleBank.map((q, idx) => {
+              const checked = selected.includes(q.id);
+              const meta = getQuestionTypeMeta(q.question_type);
+              return (
+                <label key={q.id} className="ruled-item check-label">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => setSelected(prev => prev.includes(q.id) ? prev.filter(i => i !== q.id) : [...prev, q.id])}
+                  />
+                  <span>
+                    <span className="tag">{meta.partLabel}</span>{" "}
+                    <strong className="num">Câu {idx + 1}:</strong>{" "}
+                    <MathText text={q.text} />
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </form>
+  );
+}
+
+// --- 5. NGÂN HÀNG CÂU HỎI 3 DẠNG GDPT 2018 & IMPORT WORD ---
 export function QuestionBankManager({ token }) {
   const [subjects, setSubjects] = useState([]);
   const [selectedSub, setSelectedSub] = useState("");
+  const [gradeLevel, setGradeLevel] = useState("12");
+  const [questionType, setQuestionType] = useState("multiple_choice");
   const [questions, setQuestions] = useState([]);
+  const [loadingQs, setLoadingQs] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [qText, setQText] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [svgCode, setSvgCode] = useState("");
+  const [imageNote, setImageNote] = useState("");
   const [opts, setOpts] = useState(["", "", "", ""]);
   const [correct, setCorrect] = useState(0);
+  const [tfCorrects, setTfCorrects] = useState([true, false, true, false]);
+  const [shortAnswer, setShortAnswer] = useState("");
   const [newSub, setNewSub] = useState("");
   const [editId, setEditId] = useState(null);
+  const [listTypeFilter, setListTypeFilter] = useState("all");
+  const [filterText, setFilterText] = useState("");
+  const { toast, confirm } = useFeedback();
 
-  const loadQs = (s) => axios.get(`${API}/exams/banks/subject/${s}`, { headers: { Authorization: "Bearer " + token } }).then(r => setQuestions(r.data));
-  const loadSubs = () => axios.get(`${API}/exams/banks/list/subjects`, { headers: { Authorization: "Bearer " + token } }).then(r => setSubjects(r.data));
+  const loadQs = (s) => {
+    if (!s) return;
+    setLoadingQs(true);
+    axios
+      .get(`${API}/exams/banks/subject/${encodeURIComponent(s)}`, {
+        headers: { Authorization: "Bearer " + token }
+      })
+      .then((r) => setQuestions(Array.isArray(r.data) ? r.data : []))
+      .catch(() => toast.error("Không thể tải ngân hàng câu hỏi."))
+      .finally(() => setLoadingQs(false));
+  };
 
-  useEffect(() => { loadSubs(); }, []);
-  useEffect(() => { if (selectedSub) loadQs(selectedSub); }, [selectedSub]);
+  const loadSubs = () =>
+    axios
+      .get(`${API}/exams/banks/list/subjects`, {
+        headers: { Authorization: "Bearer " + token }
+      })
+      .then((r) => {
+        const list = Array.isArray(r.data) ? r.data : [];
+        setSubjects(list);
+        if (!selectedSub && list.length > 0) setSelectedSub(list[0]);
+      })
+      .catch(() => console.error("Không tải được danh mục môn"));
 
+  useEffect(() => {
+    loadSubs();
+  }, []);
+
+  useEffect(() => {
+    if (selectedSub) loadQs(selectedSub);
+  }, [selectedSub]);
+
+  // Bộ đọc tệp Word (.docx) hỗ trợ đủ 3 phần GDPT 2018
   const parseWord = async (file) => {
     const arrayBuffer = await file.arrayBuffer();
     const result = await mammoth.extractRawText({ arrayBuffer });
-    
-    // Tách các đáp án bị dính trên cùng 1 dòng (ví dụ " A. " hoặc " B) ") xuống dòng mới
-    let rawContent = result.value.replace(/\s+([A-D][\.\)]\s+)/g, '\n$1');
+    const rawContent = result.value
+      .replace(/\s+([A-D][\.\)]\s+)/g, "\n$1")
+      .replace(/\s+(\*?[a-d][\.\)]\s+)/g, "\n$1");
 
-    const lines = rawContent.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    const parsed = []; let current = null;
+    const lines = rawContent
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
 
-    lines.forEach(line => {
-      // 1. Nhận diện tiêu đề câu hỏi
-      if (line.match(/^(Câu\s*\d+:|Question\s*\d+:|^\d+\.)/i)) {
-        if (current) parsed.push(current);
-        let text = line.replace(/^(Câu\s*\d+:|Question\s*\d+:|^\d+\.)\s*/i, '');
-        current = { text, options: [] };
+    const parsed = [];
+    let current = null;
+    let activePart = "multiple_choice";
+
+    const flushCurrent = () => {
+      if (!current) return;
+      if (current.question_type === "short_answer" && current.short_answer) {
+        parsed.push(current);
+      } else if (current.question_type === "true_false" && current.options.length === 4) {
+        parsed.push(current);
+      } else if (current.question_type === "multiple_choice" && current.options.length >= 2) {
+        parsed.push(current);
       }
-      // 2. Nhận diện các Option A, B, C, D
-      else if (current && line.match(/^[A-D][\.\)]/)) {
-        current.options.push({ code: line[0].toUpperCase(), text: line.substring(2).trim(), is_correct: false });
+      current = null;
+    };
+
+    lines.forEach((line) => {
+      if (/^PHẦN\s*I\b/i.test(line)) {
+        flushCurrent();
+        activePart = "multiple_choice";
+        return;
       }
-      // 3. Nhận diện dòng "Đáp án: X" để set đúng
-      else if (current && line.match(/^Đáp án:\s*([A-D])/i)) {
-        const match = line.match(/^Đáp án:\s*([A-D])/i);
-        const correctLetter = match[1].toUpperCase();
-        current.options = current.options.map(o => ({ ...o, is_correct: o.code === correctLetter }));
+      if (/^PHẦN\s*II\b/i.test(line)) {
+        flushCurrent();
+        activePart = "true_false";
+        return;
+      }
+      if (/^PHẦN\s*III\b/i.test(line)) {
+        flushCurrent();
+        activePart = "short_answer";
+        return;
+      }
+
+      if (/^(Câu\s*\d+[:.]|Question\s*\d+[:.]|^\d+\.)/i.test(line)) {
+        flushCurrent();
+        const text = line.replace(/^(Câu\s*\d+[:.]|Question\s*\d+[:.]|^\d+\.)\s*/i, "");
+        current = { question_type: activePart, text, options: [], short_answer: "" };
+      } else if (current && /^(\*?)([a-d])[\.\)]\s+/i.test(line) && (activePart === "true_false" || /^[a-d][\.\)]/.test(line.replace(/^\*/, "")))) {
+        const m = line.match(/^(\*?)([a-d])[\.\)]\s+(.*)$/);
+        if (m) {
+          current.question_type = "true_false";
+          let stmtText = m[3].trim();
+          let isTrue = m[1] === "*";
+          if (/\[\s*Đúng\s*\]|\(\s*Đúng\s*\)|-\s*Đúng$/i.test(stmtText)) {
+            isTrue = true;
+            stmtText = stmtText.replace(/\s*(\[\s*Đúng\s*\]|\(\s*Đúng\s*\)|-\s*Đúng)$/i, "").trim();
+          } else if (/\[\s*Sai\s*\]|\(\s*Sai\s*\)|-\s*Sai$/i.test(stmtText)) {
+            isTrue = false;
+            stmtText = stmtText.replace(/\s*(\[\s*Sai\s*\]|\(\s*Sai\s*\)|-\s*Sai)$/i, "").trim();
+          }
+          current.options.push({ code: m[2].toLowerCase(), text: stmtText, is_correct: isTrue });
+        }
+      } else if (current && /^[A-D][\.\)]/.test(line)) {
+        current.question_type = "multiple_choice";
+        current.options.push({
+          code: line[0].toUpperCase(),
+          text: line.substring(2).trim(),
+          is_correct: false
+        });
+      } else if (current && /^Đáp án:\s*(.+)$/i.test(line)) {
+        const ansVal = line.replace(/^Đáp án:\s*/i, "").trim();
+        if (current.question_type === "short_answer" || (current.options.length === 0 && isValidShortAnswerFormat(sanitizeShortAnswer(ansVal)))) {
+          current.question_type = "short_answer";
+          current.short_answer = sanitizeShortAnswer(ansVal);
+        } else if (current.question_type === "true_false") {
+          const flags = ansVal.match(/[ĐDSFT]/gi) || [];
+          current.options = current.options.map((o, idx) => ({
+            ...o,
+            is_correct: flags[idx] ? /^[ĐT]/i.test(flags[idx]) : o.is_correct
+          }));
+        } else {
+          const letter = ansVal[0]?.toUpperCase();
+          current.options = current.options.map((o) => ({ ...o, is_correct: o.code === letter }));
+        }
       }
     });
-    if (current) parsed.push(current);
+    flushCurrent();
     return parsed;
   };
 
   const handleImport = async (e) => {
-    const sub = newSub || selectedSub;
-    if (!sub || !e.target.files[0]) return alert("Vui lòng chọn môn và file!");
-    const qs = await parseWord(e.target.files[0]);
-    if (!qs.length) return alert("Không tìm thấy câu hỏi hợp lệ!");
-    await axios.post(`${API}/exams/banks-batch`, { subject: sub, questions: qs }, { headers: { Authorization: "Bearer " + token } });
-    alert("✅ Import thành công!"); loadQs(sub);
-    e.target.value = "";
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const sub = newSub.trim() || selectedSub;
+    if (!sub) {
+      toast.warning("Vui lòng chọn môn học có sẵn hoặc nhập tên môn trước khi nhập tệp Word.");
+      e.target.value = "";
+      return;
+    }
+
+    try {
+      const qs = await parseWord(file);
+      if (!qs.length) {
+        toast.warning("Không tìm thấy câu hỏi đúng định dạng GDPT 2018 trong tệp .docx.");
+        e.target.value = "";
+        return;
+      }
+      await axios.post(
+        `${API}/exams/banks-batch`,
+        { subject: sub, grade_level: gradeLevel, questions: qs },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      toast.success(`Đã nhập ${qs.length} câu hỏi vào ngân hàng môn ${sub}.`);
+      await loadSubs();
+      setSelectedSub(sub);
+      setNewSub("");
+      loadQs(sub);
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Lỗi khi đọc hoặc lưu tệp Word.");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handleSeedSample = async () => {
+    const sub = newSub.trim() || selectedSub || "Toán";
+    try {
+      await axios.post(
+        `${API}/exams/banks-batch`,
+        { subject: sub, grade_level: gradeLevel, questions: SAMPLE_THPT_2018_QUESTIONS },
+        { headers: { Authorization: "Bearer " + token } }
+      );
+      toast.success(`Đã nạp ${SAMPLE_THPT_2018_QUESTIONS.length} câu hỏi mẫu đủ 3 phần vào môn ${sub}.`);
+      await loadSubs();
+      setSelectedSub(sub);
+      setNewSub("");
+      loadQs(sub);
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Không thể nạp câu hỏi mẫu.");
+    }
   };
 
   const startEdit = (q) => {
-    setEditId(q.id); setQText(q.text);
-    setOpts(q.options?.map(o => o.text) || ["", "", "", ""]);
-    setCorrect(q.options?.findIndex(o => o.is_correct) ?? 0);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const qType = q.question_type || "multiple_choice";
+    setEditId(q.id);
+    setQuestionType(qType);
+    setGradeLevel(q.grade_level || "12");
+    setQText(q.text);
+    setImageUrl(q.imageUrl || q.image_url || "");
+    setSvgCode(q.svgCode || q.svg_code || "");
+    setImageNote(q.imageNote || q.image_note || "");
+    if (qType === "short_answer") {
+      setShortAnswer(q.short_answer || "");
+      setOpts(["", "", "", ""]);
+    } else if (qType === "true_false") {
+      setOpts(["", "", "", ""].map((_, idx) => q.options?.[idx]?.text || ""));
+      setTfCorrects([0, 1, 2, 3].map((idx) => Boolean(q.options?.[idx]?.is_correct)));
+    } else {
+      setOpts(["", "", "", ""].map((_, idx) => q.options?.[idx]?.text || ""));
+      const cIdx = q.options?.findIndex((o) => o.is_correct);
+      setCorrect(cIdx >= 0 ? cIdx : 0);
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleSave = async () => {
-    const sub = newSub || selectedSub;
-    if (!sub || !qText) return alert("Thiếu thông tin!");
-    const payload = { subject: sub, text: qText, options: opts.map((t, i) => ({ text: t, code: String.fromCharCode(65 + i), is_correct: i === correct })) };
-    try {
-      if (editId) await axios.put(`${API}/exams/banks/${editId}`, payload, { headers: { Authorization: "Bearer " + token } });
-      else await axios.post(`${API}/exams/banks`, payload, { headers: { Authorization: "Bearer " + token } });
-      alert("Đã lưu!"); setEditId(null); setQText(""); setOpts(["", "", "", ""]); loadQs(sub);
-    } catch { alert("Lỗi!"); }
+  const resetForm = () => {
+    setEditId(null);
+    setQText("");
+    setImageUrl("");
+    setSvgCode("");
+    setImageNote("");
+    setOpts(["", "", "", ""]);
+    setCorrect(0);
+    setTfCorrects([true, false, true, false]);
+    setShortAnswer("");
   };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    const sub = newSub.trim() || selectedSub;
+    if (!sub || !qText.trim()) {
+      toast.warning("Vui lòng chọn môn học và nhập nội dung câu hỏi.");
+      return;
+    }
+
+    let payload;
+    if (questionType === "short_answer") {
+      const cleanAns = sanitizeShortAnswer(shortAnswer);
+      if (!isValidShortAnswerFormat(cleanAns)) {
+        toast.warning("Đáp số Phần III phải là số hợp lệ, tối đa 4 ký tự (VD: -2,5 hoặc 2026).");
+        return;
+      }
+      payload = {
+        subject: sub,
+        grade_level: gradeLevel,
+        question_type: "short_answer",
+        short_answer: cleanAns,
+        imageUrl: imageUrl || null,
+        svgCode: svgCode || null,
+        imageNote: imageNote.trim() || null,
+        text: qText.trim(),
+        options: []
+      };
+    } else if (questionType === "true_false") {
+      if (opts.some((t) => !t.trim())) {
+        toast.warning("Vui lòng nhập đầy đủ 4 mệnh đề a, b, c, d.");
+        return;
+      }
+      const codes = ["a", "b", "c", "d"];
+      payload = {
+        subject: sub,
+        grade_level: gradeLevel,
+        question_type: "true_false",
+        imageUrl: imageUrl || null,
+        svgCode: svgCode || null,
+        imageNote: imageNote.trim() || null,
+        text: qText.trim(),
+        options: opts.map((t, i) => ({
+          code: codes[i],
+          text: t.trim(),
+          is_correct: Boolean(tfCorrects[i])
+        }))
+      };
+    } else {
+      if (opts.some((t) => !t.trim())) {
+        toast.warning("Vui lòng nhập đầy đủ 4 phương án A, B, C, D.");
+        return;
+      }
+      payload = {
+        subject: sub,
+        grade_level: gradeLevel,
+        question_type: "multiple_choice",
+        imageUrl: imageUrl || null,
+        svgCode: svgCode || null,
+        imageNote: imageNote.trim() || null,
+        text: qText.trim(),
+        options: opts.map((t, i) => ({
+          text: t.trim(),
+          code: String.fromCharCode(65 + i),
+          is_correct: i === correct
+        }))
+      };
+    }
+
+    setSaving(true);
+    try {
+      if (editId) {
+        await axios.put(`${API}/exams/banks/${editId}`, payload, {
+          headers: { Authorization: "Bearer " + token }
+        });
+        toast.success("Đã cập nhật câu hỏi.");
+      } else {
+        await axios.post(`${API}/exams/banks`, payload, {
+          headers: { Authorization: "Bearer " + token }
+        });
+        toast.success("Đã thêm câu hỏi vào ngân hàng.");
+      }
+      resetForm();
+      await loadSubs();
+      setSelectedSub(sub);
+      setNewSub("");
+      loadQs(sub);
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Không thể lưu câu hỏi.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteQuestion = async (qId) => {
+    const ok = await confirm({
+      title: "Xóa câu hỏi khỏi ngân hàng?",
+      description: "Câu hỏi này sẽ bị xóa vĩnh viễn khỏi ngân hàng của môn học.",
+      confirmLabel: "Xóa câu hỏi",
+      cancelLabel: "Hủy",
+      variant: "danger"
+    });
+    if (!ok) return;
+
+    try {
+      await axios.delete(`${API}/exams/banks/${qId}`, {
+        headers: { Authorization: "Bearer " + token }
+      });
+      toast.success("Đã xóa câu hỏi.");
+      loadQs(selectedSub);
+    } catch {
+      toast.error("Lỗi khi xóa câu hỏi.");
+    }
+  };
+
+  const allSubjectChoices = Array.from(new Set([...THPT_SUBJECTS, ...subjects]));
+  const filteredQuestions = questions.filter((q) => {
+    const qt = q.question_type || "multiple_choice";
+    if (listTypeFilter !== "all" && qt !== listTypeFilter) return false;
+    if (!filterText.trim()) return true;
+    return q.text?.toLowerCase().includes(filterText.trim().toLowerCase());
+  });
+
+  const saPreviewChars = String(shortAnswer || "").split("");
 
   return (
-    <div style={{ display: 'flex', gap: '20px' }}>
-      <div className="card" style={{ flex: 1, padding: '20px', background: '#fff', border: editId ? '2px solid #fbbf24' : '1px solid #eee' }}>
-        <h3>{editId ? "📝 Sửa câu hỏi" : "➕ Thêm mới"}</h3>
-
-        {/* Phần chọn môn và nhập môn mới */}
-        <div style={{ display: 'flex', gap: '5px', marginBottom: '10px' }}>
-          <select className="login-input" style={{ flex: 1, margin: 0 }} value={selectedSub} onChange={e => setSelectedSub(e.target.value)}>
-            <option value="">-- Môn --</option>
-            {subjects.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-          <input className="login-input" style={{ flex: 1, margin: 0 }} placeholder="Môn mới" value={newSub} onChange={e => setNewSub(e.target.value)} />
+    <div className="stack-lg">
+      <div className="page-head">
+        <div className="page-head-copy">
+          <h1>Ngân hàng câu hỏi GDPT 2018</h1>
+          <p className="page-sub">
+            Soạn thảo và quản lý câu hỏi theo 3 định dạng chuẩn Bộ GD&ĐT (4 lựa chọn, Đúng/Sai 4 ý, Trả lời ngắn điền đáp số).
+          </p>
         </div>
 
-        <textarea className="login-input" placeholder="Nội dung" value={qText} onChange={e => setQText(e.target.value)} style={{ height: '80px' }} />
-        {opts.map((t, i) => (
-          <div key={i} style={{ display: 'flex', gap: '5px', marginBottom: '5px', alignItems: 'center' }}>
-            <input type="radio" checked={correct === i} onChange={() => setCorrect(i)} />
-            <input className="login-input" style={{ margin: 0, flex: 1 }} value={t} onChange={e => { const n = [...opts]; n[i] = e.target.value; setOpts(n); }} />
-          </div>
-        ))}
-        <button className="btn-primary" style={{ width: '100%', marginTop: '10px' }} onClick={handleSave}>💾 Lưu câu hỏi</button>
-        {editId && <button className="btn-outline" style={{ width: '100%', marginTop: '5px' }} onClick={() => { setEditId(null); setQText(""); setOpts(["", "", "", ""]); }}>Hủy sửa</button>}
-
-        <div style={{ marginTop: '20px', border: '1px dashed #3b82f6', padding: '15px', textAlign: 'center', borderRadius: '8px' }}>
-          <p style={{ color: '#3b82f6', fontWeight: 'bold' }}>📄 Import Word (.docx)</p>
-          <input type="file" accept=".docx" onChange={handleImport} />
+        <div className="page-actions">
+          <button type="button" className="btn btn-secondary" onClick={handleSeedSample}>
+            <PlusCircleIcon size={16} />
+            <span>Nạp bộ câu hỏi mẫu 2018</span>
+          </button>
         </div>
       </div>
 
-      <div className="card" style={{ flex: 1.5, padding: '20px', maxHeight: '75vh', overflowY: 'auto' }}>
-        <h3>Ngân hàng: {selectedSub}</h3>
-        {questions.map((q, idx) => (
-          <div key={q.id} style={{ marginBottom: '15px', padding: '15px', background: '#f8fafc', borderRadius: '10px', position: 'relative', border: '1px solid #eee' }}>
-            <div style={{ position: 'absolute', top: '10px', right: '10px', display: 'flex', gap: '5px' }}>
-              <button onClick={() => startEdit(q)} style={{ background: '#dbeafe', color: '#3b82f6', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer' }}>✏️</button>
-              <button onClick={async () => { if (window.confirm("Xóa?")) { await axios.delete(`${API}/exams/banks/${q.id}`, { headers: { Authorization: "Bearer " + token } }); loadQs(selectedSub); } }} style={{ background: '#fee2e2', color: '#ef4444', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer' }}>🗑️</button>
-            </div>
-            <p><strong>Câu {idx + 1}:</strong> {q.text}</p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', fontSize: '13px' }}>
-              {q.options?.map(o => <span key={o.id} style={{ color: o.is_correct ? '#10b981' : '#64748b', fontWeight: o.is_correct ? 'bold' : 'normal' }}>{o.code}. {o.text} {o.is_correct && '✅'}</span>)}
-            </div>
+      <div className="split-2">
+        {/* CỘT TRÁI: BIỂU MẪU SOẠN CÂU HỎI 3 DẠNG */}
+        <section className="surface-card stack-md" aria-label="Biểu mẫu soạn câu hỏi">
+          <div className="auth-row">
+            <h2>{editId ? "Chỉnh sửa câu hỏi" : "Thêm câu hỏi mới"}</h2>
+            {editId ? <span className="tag tag-warning">Đang sửa</span> : null}
           </div>
-        ))}
+
+          <div className="segmented" role="tablist" aria-label="Chọn dạng thức câu hỏi">
+            {QUESTION_TYPES.map((t) => (
+              <button
+                key={t.value}
+                type="button"
+                role="tab"
+                aria-selected={questionType === t.value}
+                className={`seg-btn ${questionType === t.value ? "is-active" : ""}`}
+                onClick={() => setQuestionType(t.value)}
+              >
+                {t.partLabel}
+              </button>
+            ))}
+          </div>
+
+          <form className="stack-md" onSubmit={handleSave}>
+            <div className="split-equal">
+              <div className="field">
+                <label className="field-label" htmlFor="bank-subject-select">
+                  Môn học THPT
+                </label>
+                <select
+                  id="bank-subject-select"
+                  className="field-select"
+                  value={selectedSub}
+                  onChange={e => setSelectedSub(e.target.value)}
+                >
+                  <option value="">Chọn môn…</option>
+                  {allSubjectChoices.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="bank-grade-select">
+                  Khối lớp
+                </label>
+                <select
+                  id="bank-grade-select"
+                  className="field-select"
+                  value={gradeLevel}
+                  onChange={(e) => setGradeLevel(e.target.value)}
+                >
+                  {GRADE_LEVELS.map((g) => (
+                    <option key={g.value} value={g.value}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="bank-new-subject">
+                Hoặc tạo tên môn/chuyên đề riêng (tùy chọn)
+              </label>
+              <input
+                id="bank-new-subject"
+                type="text"
+                className="field-input"
+                placeholder="Để trống nếu dùng môn đã chọn phía trên"
+                value={newSub}
+                onChange={e => setNewSub(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="bank-question-text">
+                {questionType === "true_false"
+                  ? "Đề dẫn chung cho 4 mệnh đề Đúng/Sai"
+                  : "Nội dung câu hỏi"}
+              </label>
+              <textarea
+                id="bank-question-text"
+                className="field-textarea"
+                placeholder="Nhập nội dung câu hỏi (hỗ trợ LaTeX $...$ và $$...$$)…"
+                value={qText}
+                onChange={e => setQText(e.target.value)}
+                required
+              />
+              {/[$\\]/.test(qText) ? (
+                <div className="math-preview-box" aria-live="polite">
+                  <span className="page-sub">Xem trước công thức KaTeX:</span>
+                  <MathText text={qText} />
+                </div>
+              ) : null}
+            </div>
+
+            <div
+              className="question-image-editor"
+              tabIndex={0}
+              onPaste={async (e) => {
+                const imgFile = extractClipboardImage(e);
+                if (!imgFile) return;
+                e.preventDefault();
+                try {
+                  const dataUrl = await readImageFileAsDataUrl(imgFile);
+                  setImageUrl(dataUrl);
+                  toast.success("Đã dán ảnh từ clipboard (Ctrl + V).");
+                } catch (err) {
+                  toast.error(err?.message || "Không thể đọc ảnh từ clipboard.");
+                }
+              }}
+            >
+              <div className="question-image-actions">
+                <span className="field-label">Hình vẽ / ảnh minh họa (bấm vào đây + Ctrl + V để dán)</span>
+                <div className="row-wrap">
+                  <label className="btn btn-secondary btn-sm">
+                    <UploadIcon size={15} />
+                    <span>{imageUrl || svgCode ? "Thay hình vẽ" : "Chèn hình vẽ"}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                      hidden
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        try {
+                          const dataUrl = await readImageFileAsDataUrl(f);
+                          setImageUrl(dataUrl);
+                        } catch (err) {
+                          toast.error(err?.message || "Không thể đọc tệp hình ảnh.");
+                        }
+                      }}
+                    />
+                  </label>
+                  {imageUrl || svgCode ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setImageUrl("");
+                        setSvgCode("");
+                      }}
+                    >
+                      <TrashIcon size={15} />
+                      <span>Xóa hình</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {imageNote ? (
+                <div className="image-note-hint">
+                  <strong>Ghi chú hình từ PDF:</strong> {imageNote}
+                </div>
+              ) : null}
+              <QuestionMedia
+                question={{ imageUrl, svgCode }}
+                alt="Xem trước hình minh họa câu hỏi"
+              />
+            </div>
+
+            {questionType === "short_answer" ? (
+              <div className="sa-sheet">
+                <div className="sa-boxes" aria-hidden="true">
+                  {[0, 1, 2, 3].map((i) => (
+                    <span key={i} className={`sa-cell ${saPreviewChars[i] ? "is-filled" : ""}`}>
+                      {saPreviewChars[i] || ""}
+                    </span>
+                  ))}
+                </div>
+                <div className="sa-input-wrap">
+                  <label className="field-label" htmlFor="bank-sa-input">
+                    Đáp số chuẩn (tối đa 4 ký tự)
+                  </label>
+                  <input
+                    id="bank-sa-input"
+                    type="text"
+                    inputMode="decimal"
+                    className="field-input num"
+                    placeholder="VD: -2,5 hoặc 2026"
+                    value={shortAnswer}
+                    onChange={(e) => setShortAnswer(sanitizeShortAnswer(e.target.value))}
+                    required
+                  />
+                  <span className="field-help">
+                    Chấp nhận dấu âm (-) ở đầu, dấu phẩy/chấm thập phân và chữ số.
+                  </span>
+                </div>
+              </div>
+            ) : questionType === "true_false" ? (
+              <div className="stack-sm">
+                <span className="field-label">
+                  4 mệnh đề a, b, c, d và đáp án Đúng / Sai tương ứng
+                </span>
+                {opts.map((t, i) => {
+                  const letter = ["a", "b", "c", "d"][i];
+                  const isTrue = tfCorrects[i];
+                  return (
+                    <div key={letter} className="row-wrap">
+                      <span className="option-keycap" aria-hidden="true">
+                        {letter}
+                      </span>
+                      <input
+                        type="text"
+                        className="field-input"
+                        style={{ flex: 1 }}
+                        placeholder={`Nội dung mệnh đề ${letter})`}
+                        aria-label={`Mệnh đề ${letter}`}
+                        value={t}
+                        onChange={e => { const n = [...opts]; n[i] = e.target.value; setOpts(n); }}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className={`tf-choice ${isTrue ? "is-true-selected" : "is-false-selected"}`}
+                        onClick={() =>
+                          setTfCorrects((prev) => prev.map((v, idx) => (idx === i ? !v : v)))
+                        }
+                      >
+                        {isTrue ? "Đúng" : "Sai"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="stack-sm">
+                <span className="field-label">
+                  4 phương án A, B, C, D (chọn chấm tròn ở đáp án đúng)
+                </span>
+                {opts.map((t, i) => {
+                  const letter = String.fromCharCode(65 + i);
+                  return (
+                    <div key={letter} className="row-wrap">
+                      <input
+                        type="radio"
+                        name="bank-correct-opt"
+                        checked={correct === i}
+                        onChange={() => setCorrect(i)}
+                        aria-label={`Đặt phương án ${letter} là đáp án đúng`}
+                      />
+                      <span className="option-keycap" aria-hidden="true">
+                        {letter}
+                      </span>
+                      <input
+                        type="text"
+                        className="field-input"
+                        style={{ flex: 1 }}
+                        placeholder={`Nội dung phương án ${letter}`}
+                        aria-label={`Phương án ${letter}`}
+                        value={t}
+                        onChange={e => { const n = [...opts]; n[i] = e.target.value; setOpts(n); }}
+                        required
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="row-wrap">
+              <button type="submit" className="btn btn-primary" disabled={saving}>
+                <SaveIcon size={16} />
+                <span>{saving ? "Đang lưu…" : editId ? "Cập nhật câu hỏi" : "Lưu câu hỏi"}</span>
+              </button>
+              {editId ? (
+                <button type="button" className="btn btn-secondary" onClick={resetForm}>
+                  <XIcon size={16} />
+                  <span>Hủy sửa</span>
+                </button>
+              ) : null}
+            </div>
+          </form>
+
+          <div className="upload-zone">
+            <UploadIcon size={20} />
+            <strong>Nhập nhanh từ tệp Word (.docx) đủ 3 phần</strong>
+            <p className="page-sub">
+              Hỗ trợ tiêu đề PHẦN I (A-D + Đáp án: A), PHẦN II (*a) hoặc a) ... [Đúng]/[Sai]), PHẦN III (Đáp án: -2,5).
+            </p>
+            <label className="btn btn-secondary btn-sm">
+              <span>Chọn tệp .docx</span>
+              <input type="file" accept=".docx" onChange={handleImport} className="sr-only" />
+            </label>
+          </div>
+        </section>
+
+        {/* CỘT PHẢI: DANH SÁCH CÂU HỎI ĐÃ LƯU */}
+        <section className="surface-card stack-md" aria-label="Danh sách câu hỏi đã lưu">
+          <div className="auth-row">
+            <h2>{selectedSub ? `Ngân hàng môn ${selectedSub}` : "Danh sách câu hỏi"}</h2>
+            <span className="tag num">{questions.length} câu</span>
+          </div>
+
+          {selectedSub && questions.length > 0 ? (
+            <div className="stack-sm">
+              <div className="field-control">
+                <span className="field-leading-icon">
+                  <SearchIcon size={18} />
+                </span>
+                <input
+                  type="search"
+                  aria-label="Tìm câu hỏi trong ngân hàng"
+                  className="field-input has-leading-icon"
+                  placeholder="Tìm nhanh nội dung câu hỏi…"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                />
+              </div>
+
+              <div className="segmented" role="group" aria-label="Lọc theo phần">
+                <button
+                  type="button"
+                  className={`seg-btn ${listTypeFilter === "all" ? "is-active" : ""}`}
+                  onClick={() => setListTypeFilter("all")}
+                >
+                  Tất cả
+                </button>
+                {QUESTION_TYPES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    className={`seg-btn ${listTypeFilter === t.value ? "is-active" : ""}`}
+                    onClick={() => setListTypeFilter(t.value)}
+                  >
+                    {t.partLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {!selectedSub ? (
+            <EmptyState
+              icon={<DatabaseIcon size={24} />}
+              title="Chưa chọn môn học"
+              description="Chọn một môn học THPT ở khung bên trái hoặc nhấn Nạp bộ câu hỏi mẫu 2018."
+            />
+          ) : loadingQs ? (
+            <TableSkeleton rows={4} cols={2} />
+          ) : filteredQuestions.length === 0 ? (
+            <EmptyState
+              icon={<DatabaseIcon size={24} />}
+              title="Chưa có câu hỏi phù hợp"
+              description="Hãy thêm câu hỏi mới, nhập tệp Word hoặc đổi bộ lọc phần thi."
+            />
+          ) : (
+            <div className="scroll-box ruled-list">
+              {filteredQuestions.map((q, idx) => {
+                const meta = getQuestionTypeMeta(q.question_type);
+                return (
+                  <article key={q.id} className="ruled-item stack-sm">
+                    <div className="question-head">
+                      <div className="stack-sm">
+                        <div className="row-wrap">
+                          <span className="tag tag-accent">{meta.partLabel}</span>
+                          <span className="tag">{getGradeLabel(q.grade_level)}</span>
+                          {questionNeedsImage(q) ? (
+                            <span className="tag tag-warning">Cần bổ sung hình</span>
+                          ) : null}
+                        </div>
+                        <p className="question-prompt">
+                          <strong className="num">Câu {idx + 1}:</strong>{" "}
+                          <MathText text={q.text} />
+                        </p>
+                      </div>
+                      <div className="row-wrap">
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          onClick={() => startEdit(q)}
+                          aria-label={`Sửa câu ${idx + 1}`}
+                        >
+                          <EditIcon size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          onClick={() => handleDeleteQuestion(q.id)}
+                          aria-label={`Xóa câu ${idx + 1}`}
+                        >
+                          <TrashIcon size={16} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {q.question_type === "short_answer" ? (
+                      <div className="row-wrap">
+                        <span className="page-sub">Đáp số đúng:</span>
+                        <span className="tag tag-success num">{q.short_answer}</span>
+                      </div>
+                    ) : q.question_type === "true_false" ? (
+                      <div className="stack-sm">
+                        {(q.options || []).map((o) => (
+                          <div key={o.id || o.code} className="auth-row">
+                            <span className="page-sub">
+                              <strong>{o.code})</strong> <MathText text={o.text} />
+                            </span>
+                            <span className={`tag ${o.is_correct ? "tag-success" : "tag-danger"}`}>
+                              {o.is_correct ? "Đúng" : "Sai"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="split-equal">
+                        {(q.options || []).map((o) => (
+                          <div
+                            key={o.id || o.code}
+                            className={`row-wrap ${o.is_correct ? "tag tag-success" : "page-sub"}`}
+                          >
+                            {o.is_correct ? <CheckCircleIcon size={14} /> : null}
+                            <span>
+                              <strong>{o.code}.</strong> <MathText text={o.text} />
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

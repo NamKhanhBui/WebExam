@@ -1,0 +1,120 @@
+:root {
+  color-scheme: light;
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.35rem;
+  --text-2xl: 1.625rem;
+  --text-3xl: 2rem;
+  --text-display-s: 1.35rem;
+  --text-display: 1.625rem;
+  --text-section: 1.2rem;
+  --text-title: 1.05rem;
+  --text-lead: 1rem;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  --container: 1360px;
+  --gutter: 32px;
+  --gap-columns: 24px;
+  --section-gap-s: 64px;
+  --section-gap: 96px;
+  --section-gap-l: 120px;
+
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  /* Cobalt neutral & surface ramp */
+  --color-paper: oklch(98.4% 0.005 250);
+  --color-paper-2: oklch(96% 0.008 252);
+  --color-paper-3: oklch(92.8% 0.011 252);
+  --color-surface: oklch(99.6% 0.002 250);
+  --color-ink: oklch(20.5% 0.028 262);
+  --color-ink-2: oklch(36% 0.022 260);
+  --color-muted: oklch(48% 0.018 258);
+  --color-rule: oklch(89.5% 0.009 252);
+  --color-rule-2: oklch(81% 0.014 252);
+  --color-overlay: oklch(20.5% 0.024 262 / 0.45);
+
+  /* Graphite dark surface for code/IDs */
+  --color-graphite: oklch(21% 0.024 262);
+  --color-graphite-2: oklch(26.5% 0.026 262);
+  --color-graphite-ink: oklch(93% 0.01 250);
+  --color-graphite-muted: oklch(69% 0.022 256);
+
+  /* Primary Cobalt signal (#2563EB register in OKLCH) */
+  --color-accent: oklch(52% 0.19 258);
+  --color-accent-2: oklch(76% 0.13 254);
+  --color-accent-wash: oklch(94.8% 0.03 256);
+  --color-accent-ink: oklch(99% 0.004 250);
+  --color-accent-text: oklch(37% 0.16 260);
+  --color-focus: oklch(52% 0.19 258);
+  --color-accent-deep: oklch(45% 0.2 262);
+  --color-accent-edge: oklch(39% 0.16 260);
+
+  /* Tactile keycap tokens */
+  --color-key-face: oklch(99.6% 0.002 250);
+  --color-key-edge: oklch(82% 0.015 254);
+
+  /* Semantic exam question & feedback status ramps (WCAG AA verified) */
+  --color-flag: oklch(64% 0.15 75);
+  --color-flag-wash: oklch(95.8% 0.042 84);
+  --color-flag-border: oklch(74% 0.14 76);
+  --color-flag-ink: oklch(37% 0.095 68);
+
+  --color-success: oklch(48% 0.14 150);
+  --color-success-wash: oklch(95.2% 0.034 152);
+  --color-success-border: oklch(66% 0.13 150);
+  --color-success-ink: oklch(33% 0.09 152);
+
+  --color-error: oklch(50% 0.19 27);
+  --color-error-deep: oklch(43% 0.19 27);
+  --color-error-wash: oklch(95.2% 0.028 25);
+  --color-error-border: oklch(68% 0.15 26);
+  --color-error-ink: oklch(35% 0.13 27);
+
+  --color-star: oklch(66% 0.155 78);
+
+  /* Typography */
+  --font-display: "IBM Plex Sans", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --font-outlier: "JetBrains Mono", ui-monospace, monospace;
+
+  --radius-card: 8px;
+  --radius-input: 6px;
+  --radius-pill: 999px;
+  --rule-hair: 1px;
+
+  --shadow-card: 0 1px 2px oklch(21% 0.028 262 / 0.06);
+  --shadow-key: 0 2px 0 0 var(--color-key-edge), 0 1px 2px oklch(21% 0.028 262 / 0.08);
+  --shadow-key-accent: 0 2px 0 0 var(--color-accent-edge), 0 2px 6px oklch(30% 0.12 260 / 0.25);
+  --shadow-key-press: inset 0 1px 2px oklch(21% 0.028 262 / 0.14);
+  --shadow-modal: 0 12px 28px -6px oklch(21% 0.028 262 / 0.18);
+
+  --tracking-display: -0.02em;
+  --display-weight: 600;
+  --exam-header-h: 72px;
+}

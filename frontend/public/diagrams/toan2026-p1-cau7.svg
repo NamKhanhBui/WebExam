@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 260" width="320" height="260" role="img" aria-label="Hình lập phương ABCD.A'B'C'D'">
+  <rect width="320" height="260" fill="#ffffff"/>
+  <g fill="none" stroke="#1e293b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Hidden edges (dashed) -->
+    <line x1="115" y1="158" x2="65" y2="215" stroke-dasharray="6 5" stroke="#64748b"/>
+    <line x1="115" y1="158" x2="255" y2="158" stroke-dasharray="6 5" stroke="#64748b"/>
+    <line x1="115" y1="158" x2="115" y2="38" stroke-dasharray="6 5" stroke="#64748b"/>
+    <!-- Visible bottom edges -->
+    <line x1="65" y1="215" x2="205" y2="215"/>
+    <line x1="205" y1="215" x2="255" y2="158"/>
+    <!-- Visible vertical edges -->
+    <line x1="65" y1="215" x2="65" y2="95"/>
+    <line x1="205" y1="215" x2="205" y2="95"/>
+    <line x1="255" y1="158" x2="255" y2="38"/>
+    <!-- Visible top face A'B'C'D' -->
+    <polygon points="115,38 65,95 205,95 255,38"/>
+  </g>
+  <g fill="#1e293b">
+    <circle cx="115" cy="158" r="3"/>
+    <circle cx="65" cy="215" r="3"/>
+    <circle cx="205" cy="215" r="3"/>
+    <circle cx="255" cy="158" r="3"/>
+    <circle cx="115" cy="38" r="3"/>
+    <circle cx="65" cy="95" r="3"/>
+    <circle cx="205" cy="95" r="3"/>
+    <circle cx="255" cy="38" r="3"/>
+  </g>
+  <g font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="18" fill="#0f172a">
+    <text x="122" y="152">A</text>
+    <text x="44" y="226">B</text>
+    <text x="208" y="232">C</text>
+    <text x="263" y="164">D</text>
+    <text x="108" y="28">A'</text>
+    <text x="41" y="98">B'</text>
+    <text x="210" y="110">C'</text>
+    <text x="261" y="38">D'</text>
+  </g>
+</svg>

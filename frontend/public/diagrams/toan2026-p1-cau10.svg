@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 210" width="540" height="210" role="img" aria-label="Bảng biến thiên hàm phân thức có tiệm cận đứng x = 1 và tiệm cận ngang y = -2">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e293b"/>
+    </marker>
+  </defs>
+  <rect width="540" height="210" fill="#ffffff"/>
+  <!-- Outer frame and grid -->
+  <g stroke="#1e293b" stroke-width="1.5" fill="none">
+    <rect x="16" y="14" width="508" height="182" rx="2"/>
+    <line x1="88" y1="14" x2="88" y2="196"/>
+    <line x1="16" y1="54" x2="524" y2="54"/>
+    <line x1="16" y1="94" x2="524" y2="94"/>
+    <!-- Double vertical bar at x = 1 for y' and y -->
+    <line x1="303" y1="54" x2="303" y2="196"/>
+    <line x1="309" y1="54" x2="309" y2="196"/>
+    <!-- Monotonicity arrows -->
+    <line x1="138" y1="168" x2="258" y2="114" marker-end="url(#arr)"/>
+    <line x1="354" y1="174" x2="474" y2="120" marker-end="url(#arr)"/>
+  </g>
+  <!-- Labels -->
+  <g font-family="Georgia, 'Times New Roman', serif" font-size="18" fill="#0f172a" text-anchor="middle">
+    <!-- Left header column -->
+    <text x="52" y="40" font-style="italic">x</text>
+    <text x="52" y="80" font-style="italic">y'</text>
+    <text x="52" y="152" font-style="italic">y</text>
+    <!-- x row -->
+    <text x="118" y="40">−∞</text>
+    <text x="306" y="40">1</text>
+    <text x="494" y="40">+∞</text>
+    <!-- y' row -->
+    <text x="198" y="81" font-size="20">+</text>
+    <text x="414" y="81" font-size="20">+</text>
+    <!-- y row limits -->
+    <text x="118" y="182">−2</text>
+    <text x="278" y="114">+∞</text>
+    <text x="334" y="186">−∞</text>
+    <text x="494" y="118">−2</text>
+  </g>
+</svg>

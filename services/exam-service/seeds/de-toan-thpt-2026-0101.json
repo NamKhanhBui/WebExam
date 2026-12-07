@@ -1,0 +1,279 @@
+{
+  "exam": {
+    "title": "Đề thi chính thức Kỳ thi Tốt nghiệp THPT năm 2026 - Môn Toán (Mã đề 0101)",
+    "subject": "Toán",
+    "grade_level": "thpt_qg",
+    "duration": 90,
+    "created_by": "56b6a02f-2fbe-41f1-ae74-69c74587b1e5",
+    "description": "Đề thi chính thức Kỳ thi Tốt nghiệp Trung học phổ thông năm 2026 môn Toán (Mã đề 0101) theo cấu trúc GDPT 2018: 12 câu trắc nghiệm nhiều phương án lựa chọn (Phần I), 4 câu trắc nghiệm đúng sai (Phần II) và 6 câu trắc nghiệm trả lời ngắn (Phần III). Kèm đáp án chính thức và lời giải chi tiết."
+  },
+  "questions": [
+    {
+      "order_index": 1,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Cho cấp số cộng $(u_n)$ có $u_1 = 5$ và công sai $d = -1$. Giá trị của $u_2$ bằng",
+      "options": [
+        { "code": "A", "text": "$4$.", "is_correct": true },
+        { "code": "B", "text": "$-5$.", "is_correct": false },
+        { "code": "C", "text": "$5$.", "is_correct": false },
+        { "code": "D", "text": "$-4$.", "is_correct": false }
+      ],
+      "explanation": "Cấp số cộng $(u_n)$ có số hạng đầu $u_1 = 5$ và công sai $d = -1$.\nGiá trị của $u_2$ được tính theo công thức: $u_2 = u_1 + d = 5 + (-1) = 4$.\nChọn A."
+    },
+    {
+      "order_index": 2,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Cho các hàm số $y = f(x)$ và $y = g(x)$ có đạo hàm trên tập số thực $\\mathbb{R}$ thỏa mãn $f'(x) = x$ và $g'(x) = x^2$. Đạo hàm của hàm số $y = f(x) + g(x)$ là",
+      "options": [
+        { "code": "A", "text": "$3x$.", "is_correct": false },
+        { "code": "B", "text": "$1 + x^2$.", "is_correct": false },
+        { "code": "C", "text": "$x + x^2$.", "is_correct": true },
+        { "code": "D", "text": "$1 + 2x$.", "is_correct": false }
+      ],
+      "explanation": "Đạo hàm của tổng hai hàm số bằng tổng các đạo hàm:\n$$y' = (f(x) + g(x))' = f'(x) + g'(x) = x + x^2.$$\nChọn C."
+    },
+    {
+      "order_index": 3,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Cho $\\int f(x)\\,dx = \\sin x + C$. Phát biểu nào sau đây là đúng?",
+      "options": [
+        { "code": "A", "text": "$\\int [3 + f(x)]\\,dx = 3x + \\cos x + C$.", "is_correct": false },
+        { "code": "B", "text": "$\\int [3 + f(x)]\\,dx = 3x + \\sin x + C$.", "is_correct": true },
+        { "code": "C", "text": "$\\int [3 + f(x)]\\,dx = 3x - \\cos x + C$.", "is_correct": false },
+        { "code": "D", "text": "$\\int [3 + f(x)]\\,dx = 3x - \\sin x + C$.", "is_correct": false }
+      ],
+      "explanation": "Ta có:\n$$\\int [3 + f(x)]\\,dx = \\int 3\\,dx + \\int f(x)\\,dx = 3x + \\sin x + C.$$\nChọn B."
+    },
+    {
+      "order_index": 4,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Nghiệm của phương trình $\\log_3(x - 1) = 1$ là",
+      "options": [
+        { "code": "A", "text": "$x = 2$.", "is_correct": false },
+        { "code": "B", "text": "$x = 3$.", "is_correct": false },
+        { "code": "C", "text": "$x = 5$.", "is_correct": false },
+        { "code": "D", "text": "$x = 4$.", "is_correct": true }
+      ],
+      "explanation": "Điều kiện xác định: $x - 1 > 0 \\Leftrightarrow x > 1$.\nPhương trình tương đương với: $x - 1 = 3^1 \\Leftrightarrow x = 4$ (thỏa mãn điều kiện).\nChọn D."
+    },
+    {
+      "order_index": 5,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Trong không gian với hệ tọa độ $Oxyz$, cho hai điểm $A(1; 5; 1)$ và $B(3; 3; 1)$. Vectơ $\\overrightarrow{AB}$ có tọa độ là",
+      "options": [
+        { "code": "A", "text": "$(2; -2; 0)$.", "is_correct": true },
+        { "code": "B", "text": "$(-2; 2; 0)$.", "is_correct": false },
+        { "code": "C", "text": "$(4; 8; 2)$.", "is_correct": false },
+        { "code": "D", "text": "$(2; 4; 1)$.", "is_correct": false }
+      ],
+      "explanation": "Tọa độ của vectơ $\\overrightarrow{AB}$ được tính bằng tọa độ điểm $B$ trừ tọa độ điểm $A$:\n$$\\overrightarrow{AB} = (3 - 1; 3 - 5; 1 - 1) = (2; -2; 0).$$\nChọn A."
+    },
+    {
+      "order_index": 6,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Cho hai biến cố độc lập $A$ và $B$ có xác suất thỏa mãn $P(A) = 0,5$ và $P(B) = 0,4$. Giá trị của $P(AB)$ bằng",
+      "options": [
+        { "code": "A", "text": "$0,8$.", "is_correct": false },
+        { "code": "B", "text": "$0,1$.", "is_correct": false },
+        { "code": "C", "text": "$0,9$.", "is_correct": false },
+        { "code": "D", "text": "$0,2$.", "is_correct": true }
+      ],
+      "explanation": "Vì hai biến cố $A$ và $B$ độc lập nên ta có công thức nhân xác suất:\n$$P(AB) = P(A) \\cdot P(B) = 0,5 \\cdot 0,4 = 0,2.$$\nChọn D."
+    },
+    {
+      "order_index": 7,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "image_url": "/diagrams/toan2026-p1-cau7.svg",
+      "text": "Cho hình lập phương $ABCD.A'B'C'D'$ (xem hình dưới). Vectơ nào sau đây bằng vectơ $\\overrightarrow{AB}$?",
+      "options": [
+        { "code": "A", "text": "$\\overrightarrow{AA'}$.", "is_correct": false },
+        { "code": "B", "text": "$\\overrightarrow{D'C'}$.", "is_correct": true },
+        { "code": "C", "text": "$\\overrightarrow{CD}$.", "is_correct": false },
+        { "code": "D", "text": "$\\overrightarrow{AD}$.", "is_correct": false }
+      ],
+      "explanation": "Dựa vào hình vẽ hình lập phương $ABCD.A'B'C'D'$, các vectơ bằng với vectơ $\\overrightarrow{AB}$ là các vectơ cùng hướng và cùng độ dài với nó, bao gồm: $\\overrightarrow{DC}$, $\\overrightarrow{A'B'}$ và $\\overrightarrow{D'C'}$.\nDo đó chọn B ($\\overrightarrow{D'C'}$)."
+    },
+    {
+      "order_index": 8,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Cặp số nào sau đây là nghiệm của hệ bất phương trình $\\begin{cases} x + y - 3 < 0 \\\\ x - y + 1 > 0 \\end{cases}$?",
+      "options": [
+        { "code": "A", "text": "$(1; 0)$.", "is_correct": true },
+        { "code": "B", "text": "$(0; 2)$.", "is_correct": false },
+        { "code": "C", "text": "$(-1; 1)$.", "is_correct": false },
+        { "code": "D", "text": "$(1; 2)$.", "is_correct": false }
+      ],
+      "explanation": "Thay tọa độ các điểm vào hệ bất phương trình $\\begin{cases} x + y - 3 < 0 \\\\ x - y + 1 > 0 \\end{cases}$.\nVới cặp số $(1; 0)$:\n$$\\begin{cases} 1 + 0 - 3 = -2 < 0 \\\\ 1 - 0 + 1 = 2 > 0 \\end{cases}$$\n(Thỏa mãn). Chọn A."
+    },
+    {
+      "order_index": 9,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Hàm số $F(x) = 4x^3$ là một nguyên hàm của hàm số nào sau đây?",
+      "options": [
+        { "code": "A", "text": "$f_2(x) = 3x^2$.", "is_correct": false },
+        { "code": "B", "text": "$f_3(x) = 12x^2$.", "is_correct": true },
+        { "code": "C", "text": "$f_1(x) = x^4$.", "is_correct": false },
+        { "code": "D", "text": "$f_4(x) = 4x^4$.", "is_correct": false }
+      ],
+      "explanation": "Hàm số $F(x) = 4x^3$ là một nguyên hàm của hàm số $f(x)$ nếu $F'(x) = f(x)$.\nTa có: $F'(x) = (4x^3)' = 12x^2$. Do đó $F(x)$ là một nguyên hàm của hàm số $f_3(x) = 12x^2$.\nChọn B."
+    },
+    {
+      "order_index": 10,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "image_url": "/diagrams/toan2026-p1-cau10.svg",
+      "text": "Cho hàm số $y = \\frac{ax + b}{cx + d}$ ($c \\neq 0$, $ad - bc \\neq 0$) có bảng biến thiên như hình dưới đây. Đường tiệm cận ngang của đồ thị hàm số đã cho có phương trình là",
+      "options": [
+        { "code": "A", "text": "$y = -2$.", "is_correct": true },
+        { "code": "B", "text": "$x = -2$.", "is_correct": false },
+        { "code": "C", "text": "$x = 1$.", "is_correct": false },
+        { "code": "D", "text": "$y = 1$.", "is_correct": false }
+      ],
+      "explanation": "Dựa vào bảng biến thiên, ta thấy khi $x \\to -\\infty$ hoặc $x \\to +\\infty$ thì $y \\to -2$.\nDo đó, đường tiệm cận ngang của đồ thị hàm số có phương trình là $y = -2$.\nChọn A."
+    },
+    {
+      "order_index": 11,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Cho cấp số nhân $(u_n)$ có số hạng đầu $u_1$ và công bội $q$ với $u_1 \\neq 0$, $q > 1$. Số hạng $u_4$ là",
+      "options": [
+        { "code": "A", "text": "$u_4 = u_1 \\cdot q^3$.", "is_correct": true },
+        { "code": "B", "text": "$u_4 = u_1 \\cdot q^4$.", "is_correct": false },
+        { "code": "C", "text": "$u_4 = u_1 + 3q$.", "is_correct": false },
+        { "code": "D", "text": "$u_4 = u_1 + 4q$.", "is_correct": false }
+      ],
+      "explanation": "Công thức tổng quát của cấp số nhân là $u_n = u_1 \\cdot q^{n - 1}$.\nVới $n = 4$, ta có số hạng $u_4 = u_1 \\cdot q^3$.\nChọn A."
+    },
+    {
+      "order_index": 12,
+      "question_type": "multiple_choice",
+      "points": 0.25,
+      "text": "Khảo sát thời gian (đơn vị: phút) học trực tuyến trong một ngày của $42$ học sinh, người ta thu được mẫu số liệu ghép nhóm như sau:\n$$\\begin{array}{|l|c|c|c|c|c|c|}\\hline \\text{Thời gian học trực tuyến} & [10;20) & [20;30) & [30;40) & [40;50) & [50;60) & [60;70) \\\\ \\hline \\text{Số học sinh} & 4 & 8 & 14 & 7 & 4 & 5 \\\\ \\hline\\end{array}$$\nTrung vị của mẫu số liệu trên thuộc nhóm nào sau đây?",
+      "options": [
+        { "code": "A", "text": "$[30; 40)$.", "is_correct": true },
+        { "code": "B", "text": "$[40; 50)$.", "is_correct": false },
+        { "code": "C", "text": "$[60; 70)$.", "is_correct": false },
+        { "code": "D", "text": "$[50; 60)$.", "is_correct": false }
+      ],
+      "explanation": "Tổng số học sinh là $n = 42$. Vị trí của trung vị là giá trị trung bình của số hạng thứ $21$ và thứ $22$ trong mẫu số liệu đã sắp xếp.\nTần số tích lũy đến nhóm $[10; 20)$ là $4$; đến nhóm $[20; 30)$ là $4 + 8 = 12$; đến nhóm $[30; 40)$ là $12 + 14 = 26$.\nVì $12 < 21 \\le 26$ và $12 < 22 \\le 26$ nên cả hai số hạng này đều thuộc nhóm $[30; 40)$. Vậy trung vị thuộc nhóm $[30; 40)$.\nChọn A."
+    },
+    {
+      "order_index": 13,
+      "question_type": "true_false",
+      "points": 1.0,
+      "text": "Nhằm đưa ra cảnh báo sớm về tình trạng sức khỏe của cư dân, người ta sử dụng một ứng dụng trí tuệ nhân tạo để sàng lọc nguy cơ mắc bệnh dựa trên hồ sơ y tế được lưu trữ. Khi phát hiện nguy cơ mắc bệnh, ứng dụng này sẽ gửi cảnh báo để giúp người dân đi khám bệnh kịp thời. Người ta dùng ứng dụng này để tầm soát nguy cơ mắc một loại bệnh.\nKết quả thu được khi quét thử nghiệm hồ sơ y tế của $10000$ người như sau: Có $1000$ người nhận được cảnh báo và $9000$ người còn lại không nhận được cảnh báo từ ứng dụng. Trong số $1000$ người nhận được cảnh báo thì có $700$ người có bệnh và $300$ người không có bệnh. Trong số $9000$ người không nhận được cảnh báo thì có $100$ người có bệnh và $8900$ người không có bệnh.\nChọn ngẫu nhiên một người trong số $10000$ người nói trên.",
+      "options": [
+        { "code": "a", "text": "Xác suất để người đó không nhận được cảnh báo từ ứng dụng bằng $0,9$.", "is_correct": true },
+        { "code": "b", "text": "Xác suất để người đó không có bệnh, biết rằng người đó không nhận được cảnh báo từ ứng dụng, lớn hơn $0,98$.", "is_correct": true },
+        { "code": "c", "text": "Xác suất để người đó không có bệnh bằng $0,9$.", "is_correct": false },
+        { "code": "d", "text": "Xác suất để người đó không nhận được cảnh báo từ ứng dụng, biết rằng người đó không có bệnh, nhỏ hơn $0,95$.", "is_correct": false }
+      ],
+      "explanation": "Tóm tắt bảng tần số (gọi $D$ là có bệnh, $W$ là nhận cảnh báo):\n$$\\begin{array}{|l|c|c|c|}\\hline & \\text{Nhận cảnh báo } (W) & \\text{Không nhận cảnh báo } (\\overline{W}) & \\text{Tổng số} \\\\ \\hline \\text{Có bệnh } (D) & 700 & 100 & 800 \\\\ \\hline \\text{Không bệnh } (\\overline{D}) & 300 & 8900 & 9200 \\\\ \\hline \\text{Tổng số} & 1000 & 9000 & 10000 \\\\ \\hline\\end{array}$$\na) ĐÚNG: $P(\\overline{W}) = \\frac{9000}{10000} = 0,9$.\nb) ĐÚNG: $P(\\overline{D} \\mid \\overline{W}) = \\frac{8900}{9000} = \\frac{89}{90} \\approx 0,9889 > 0,98$.\nc) SAI: $P(\\overline{D}) = \\frac{9200}{10000} = 0,92 \\neq 0,9$.\nd) SAI: $P(\\overline{W} \\mid \\overline{D}) = \\frac{8900}{9200} = \\frac{89}{92} \\approx 0,9674 > 0,95$."
+    },
+    {
+      "order_index": 14,
+      "question_type": "true_false",
+      "points": 1.0,
+      "text": "Cho hàm số $f(x) = \\frac{1}{3}x^3 - 5x^2 + 9x + 8$.",
+      "options": [
+        { "code": "a", "text": "Hàm số đã cho có đạo hàm là $f'(x) = x^2 - 10x + 9$.", "is_correct": true },
+        { "code": "b", "text": "Phương trình $f'(x) = 0$ có tập nghiệm là $S = \\{1; 9\\}$.", "is_correct": true },
+        { "code": "c", "text": "Hàm số đã cho nghịch biến trên khoảng $(1; 9)$.", "is_correct": true },
+        { "code": "d", "text": "Giá trị cực tiểu của hàm số đã cho bằng $\\frac{37}{3}$.", "is_correct": false }
+      ],
+      "explanation": "a) ĐÚNG: Đạo hàm của hàm số là $f'(x) = x^2 - 10x + 9$.\nb) ĐÚNG: Giải phương trình $f'(x) = 0 \\Leftrightarrow x^2 - 10x + 9 = 0 \\Leftrightarrow x = 1$ hoặc $x = 9$. Vậy tập nghiệm $S = \\{1; 9\\}$.\nc) ĐÚNG: Trong khoảng $(1; 9)$, ta có $f'(x) < 0$ nên hàm số nghịch biến trên khoảng $(1; 9)$.\nd) SAI: Điểm cực tiểu của hàm số đạt tại $x = 9$. Giá trị cực tiểu tương ứng là:\n$$f(9) = \\frac{1}{3}(9)^3 - 5(9)^2 + 9(9) + 8 = 243 - 405 + 81 + 8 = -73.$$\nCòn giá trị $f(1) = \\frac{37}{3}$ là giá trị cực đại của hàm số."
+    },
+    {
+      "order_index": 15,
+      "question_type": "true_false",
+      "points": 1.0,
+      "text": "Một hệ thống pin năng lượng mặt trời gồm các tấm pin được kết nối với một bộ lưu trữ điện. Trong thời gian mặt trời chiếu sáng của một ngày, năng lượng điện thu được từ các tấm pin được lưu trong bộ lưu trữ điện. Gọi $F(t)$ là năng lượng điện ($\\text{kWh}$) lưu trữ được kể từ thời điểm hệ thống bắt đầu hoạt động đến thời điểm $t$, trong đó $t$ là thời gian tính theo giờ ($0 \\le t \\le 12$) và thời điểm hệ thống bắt đầu hoạt động ứng với $t = 0$. Biết rằng $F(0) = 0$.\nTốc độ lưu trữ năng lượng điện ($\\text{kW}$) của hệ thống này là hàm số $f(t) = F'(t)$ với $0 \\le t \\le 12$. Số liệu ghi nhận được ở một ngày cụ thể trong năm cho thấy $f(t) = -0,3t^2 + 3,6t$ với $0 \\le t \\le 12$.",
+      "options": [
+        { "code": "a", "text": "$F(t) = -0,1t^3 + 1,8t^2$ với $0 \\le t \\le 12$.", "is_correct": true },
+        { "code": "b", "text": "Năng lượng điện ($\\text{kWh}$) lưu trữ được kể từ thời điểm $t = a$ đến thời điểm $t = b$ ($0 \\le a < b \\le 12$) là $\\int_a^b f(t)\\,dt$.", "is_correct": true },
+        { "code": "c", "text": "Năng lượng điện lưu trữ được kể từ thời điểm $t = 1$ đến thời điểm $t = 4$ nhỏ hơn $20,6\\;\\text{kWh}$.", "is_correct": false },
+        { "code": "d", "text": "Năng lượng điện lưu trữ được kể từ thời điểm $t = 1$ đến thời điểm $t = 7$ gấp hai lần năng lượng điện lưu trữ được kể từ thời điểm $t = 1$ đến thời điểm $t = 4$.", "is_correct": false }
+      ],
+      "explanation": "a) ĐÚNG: $F(t) = \\int (-0,3t^2 + 3,6t)\\,dt = -0,1t^3 + 1,8t^2 + C$. Vì $F(0) = 0 \\Rightarrow C = 0 \\Rightarrow F(t) = -0,1t^3 + 1,8t^2$.\nb) ĐÚNG: Theo định lý cơ bản của tích phân, năng lượng điện lưu trữ được từ $t = a$ đến $t = b$ bằng $\\int_a^b f(t)\\,dt$.\nc) SAI: Năng lượng tích lũy từ $t = 1$ đến $t = 4$ là:\n$$\\Delta F = F(4) - F(1) = [-0,1(4)^3 + 1,8(4)^2] - [-0,1(1)^3 + 1,8(1)^2] = 22,4 - 1,7 = 20,7\\;\\text{kWh} > 20,6\\;\\text{kWh}.$$\nd) SAI: Năng lượng tích lũy từ $t = 1$ đến $t = 7$ là:\n$$F(7) - F(1) = [-0,1(7)^3 + 1,8(7)^2] - 1,7 = 53,9 - 1,7 = 52,2\\;\\text{kWh}.$$\nTa thấy $\\frac{52,2}{20,7} \\approx 2,52 \\neq 2$ (không gấp hai lần)."
+    },
+    {
+      "order_index": 16,
+      "question_type": "true_false",
+      "points": 1.0,
+      "text": "Trong không gian xét hệ tọa độ $Oxyz$ có một đơn vị dài trên các trục tương ứng với $10$ mét trên thực tế. Một mục tiêu cần được bảo vệ có vị trí ở gốc tọa độ $O$. Người ta thiết lập một vành đai bảo vệ quanh mục tiêu theo một đường tròn tâm $O$ có bán kính bằng $7$ đơn vị (tương ứng $70$ mét trên thực tế) nằm trong mặt phẳng $(Oxy)$. Một máy bay không người lái (được coi như một hạt) bay theo một đường thẳng từ vị trí $M(5; 10; 4)$ đến vị trí $N(14; -2; 4)$. Tại mỗi vị trí của máy bay, khoảng cách từ máy bay đến vành đai bảo vệ là độ dài ngắn nhất của các đoạn thẳng nối từ vị trí đó đến một điểm bất kì trên vành đai.",
+      "options": [
+        { "code": "a", "text": "$\\overrightarrow{MN} = (9; -12; 0)$.", "is_correct": true },
+        { "code": "b", "text": "Phương trình tham số của đường thẳng $MN$ là $\\begin{cases} x = 5 + 3t \\\\ y = 10 - 4t \\\\ z = 0 \\end{cases}$ với $t \\in \\mathbb{R}$.", "is_correct": false },
+        { "code": "c", "text": "Trong quá trình bay từ $M$ đến $N$, khoảng cách ngắn nhất từ máy bay đến vành đai bảo vệ là $50$ mét.", "is_correct": true },
+        { "code": "d", "text": "Trong quá trình bay từ $M$ đến $N$, khoảng cách từ máy bay đến vành đai bảo vệ là ngắn nhất khi máy bay ở vị trí có tọa độ là $(8; 6; 4)$.", "is_correct": true }
+      ],
+      "explanation": "a) ĐÚNG: $\\overrightarrow{MN} = (14 - 5; -2 - 10; 4 - 4) = (9; -12; 0)$.\nb) SAI: Đường thẳng $MN$ đi qua $M(5; 10; 4)$ và có vectơ chỉ phương $\\vec{u} = \\frac{1}{3}\\overrightarrow{MN} = (3; -4; 0)$. Phương trình tham số đúng phải là:\n$$\\begin{cases} x = 5 + 3t \\\\ y = 10 - 4t \\\\ z = 4 \\end{cases}\\;(t \\in \\mathbb{R}).$$\nĐề bài viết $z = 0$ là sai.\nc) ĐÚNG: Gọi $Q(x; y; 4)$ thuộc đoạn $MN$, hình chiếu xuống $(Oxy)$ là $Q'(5 + 3t; 10 - 4t; 0)$. Khoảng cách từ $Q'$ đến gốc $O$ là:\n$$OQ' = \\sqrt{(5 + 3t)^2 + (10 - 4t)^2} = \\sqrt{25t^2 - 50t + 125} = \\sqrt{25(t - 1)^2 + 100} \\ge 10,$$\nđạt giá trị nhỏ nhất tại $t = 1$. Khoảng cách ngắn nhất từ $Q'$ tới đường tròn bán kính $R = 7$ là $10 - 7 = 3$ đơn vị. Khoảng cách ngắn nhất từ máy bay đến vành đai là $d_{\\min} = \\sqrt{3^2 + 4^2} = 5$ đơn vị $= 50$ mét.\nd) ĐÚNG: Thay $t = 1$ vào phương trình đường thẳng ta được tọa độ máy bay lúc này là $(8; 6; 4)$."
+    },
+    {
+      "order_index": 17,
+      "question_type": "short_answer",
+      "points": 0.5,
+      "short_answer": "7,35",
+      "text": "Cho hình lập phương $ABCD.MNPQ$ có cạnh bằng $6$. Gọi $E$ là trung điểm của đoạn thẳng $AB$. Khoảng cách từ điểm $P$ đến mặt phẳng $(MED)$ bằng bao nhiêu (không làm tròn kết quả các phép tính trung gian, chỉ làm tròn kết quả cuối cùng đến hàng phần trăm)?",
+      "options": [],
+      "explanation": "Chọn hệ trục tọa độ $Oxyz$ có gốc trùng với đỉnh $D(0; 0; 0)$, tia $Dx$ trùng $DA$, $Dy$ trùng $DC$, $Dz$ trùng $DQ$. Ta có $A(6; 0; 0)$, $B(6; 6; 0)$, $C(0; 6; 0)$, $M(6; 0; 6)$, $P(0; 6; 6)$ và $E(6; 3; 0)$.\nTa có $\\overrightarrow{DM} = (6; 0; 6)$, $\\overrightarrow{DE} = (6; 3; 0)$. Vectơ pháp tuyến của $(MED)$ là $\\vec{n} = \\frac{1}{18}(\\overrightarrow{DM} \\times \\overrightarrow{DE}) = (-1; 2; 1) \\parallel (1; -2; -1)$.\nPhương trình mặt phẳng $(MED)$ đi qua $D(0; 0; 0)$ là $x - 2y - z = 0$.\nKhoảng cách từ điểm $P(0; 6; 6)$ đến $(MED)$ là:\n$$d(P, (MED)) = \\frac{|0 - 2(6) - 6|}{\\sqrt{1^2 + (-2)^2 + (-1)^2}} = \\frac{18}{\\sqrt{6}} = 3\\sqrt{6} \\approx 7,35.$$\nKết quả: $7,35$."
+    },
+    {
+      "order_index": 18,
+      "question_type": "short_answer",
+      "points": 0.5,
+      "short_answer": "1152",
+      "image_url": "/diagrams/toan2026-p3-cau2.svg",
+      "text": "Trong một trò chơi bạn Bình cần vượt qua một thử thách. Theo yêu cầu của thử thách, Bình cần điền tất cả $15$ số thuộc tập hợp $\\{0; 1; 2; 3; 4; 5; 6; 7; 8; 10; 11; 12; 15; 16; 20\\}$ vào $15$ ô vuông trong hình dưới thỏa mãn đồng thời ba điều kiện sau:\n- Mỗi ô điền đúng một số và mỗi số chỉ được sử dụng một lần;\n- Hiệu hai số ở hai ô bất kì khác nhau trên cùng một hàng không chia hết cho $5$;\n- Hiệu hai số ở hai ô bất kì khác nhau trên cùng một cột không chia hết cho $5$.\nHai cách điền gọi là giống nhau nếu số điền ở mỗi ô tương ứng trong $15$ ô là giống nhau (không tính đến thứ tự điền các số vào $15$ ô vuông). Gọi $H$ là số cách điền khác nhau để bạn Bình vượt qua được thử thách. Giá trị của $\\frac{H}{30}$ bằng bao nhiêu?",
+      "options": [],
+      "explanation": "Phân loại $15$ số theo số dư khi chia cho $5$:\n- Dư $0$: $\\{0; 5; 10; 15; 20\\}$ ($5$ số)\n- Dư $1$: $\\{1; 6; 11; 16\\}$ ($4$ số)\n- Dư $2$: $\\{2; 7; 12\\}$ ($3$ số)\n- Dư $3$: $\\{3; 8\\}$ ($2$ số)\n- Dư $4$: $\\{4\\}$ ($1$ số)\nDo các ô cùng hàng hoặc cùng cột phải có số dư khác nhau khi chia cho $5$, và bảng có dạng bậc thang giảm dần ($5, 4, 3, 2, 1$ ô ở các hàng và cột), cách phân bố vị trí các nhóm số dư là duy nhất.\nSố cách xếp các số thực tế vào các vị trí cố định đó là:\n$$H = 5! \\cdot 4! \\cdot 3! \\cdot 2! \\cdot 1! = 120 \\cdot 24 \\cdot 6 \\cdot 2 \\cdot 1 = 34560.$$\nGiá trị cần tìm là $\\frac{H}{30} = \\frac{34560}{30} = 1152$.\nKết quả: $1152$."
+    },
+    {
+      "order_index": 19,
+      "question_type": "short_answer",
+      "points": 0.5,
+      "short_answer": "5,91",
+      "image_url": "/diagrams/toan2026-p3-cau3.svg",
+      "text": "Để chế tác một hạt cườm, người ta lấy một khối vật thể có dạng một khối tròn xoay được tạo thành khi quay hình phẳng giới hạn bởi trục $Ox$ và nửa trên của elip $\\frac{x^2}{1,5^2} + \\frac{y^2}{1^2} = 1$ (một đơn vị dài trên mỗi trục tọa độ tương ứng với một xăng-ti-mét trong thực tế) quanh trục $Ox$; sau đó khoan dọc theo trục xoay (xem hình dưới). Lỗ khoan có dạng hình trụ với bán kính $0,2\\;\\text{cm}$ và có trục nằm trên trục xoay. Phần còn lại sau khi khoan là hạt cườm, có dạng một khối tròn xoay.\nThể tích của hạt cườm đó bằng bao nhiêu xăng-ti-mét khối (không làm tròn kết quả các phép tính trung gian, chỉ làm tròn kết quả cuối cùng đến hàng phần trăm)?",
+      "options": [],
+      "explanation": "Phương trình nửa trên elip là $y = \\sqrt{1 - \\frac{x^2}{1,5^2}}$. Đường giới hạn lỗ khoan là $y = 0,2$.\nGiao điểm của lỗ khoan và elip:\n$$0,2 = \\sqrt{1 - \\frac{x^2}{2,25}} \\Leftrightarrow 0,04 = 1 - \\frac{x^2}{2,25} \\Leftrightarrow x^2 = 2,16 \\Leftrightarrow x = \\pm\\sqrt{2,16}.$$\nThể tích khối tròn xoay còn lại của hạt cườm:\n$$V = \\pi \\int_{-\\sqrt{2,16}}^{\\sqrt{2,16}} \\left(1 - \\frac{x^2}{2,25} - 0,04\\right)\\,dx = \\pi \\left[0,96x - \\frac{x^3}{6,75}\\right]_{-\\sqrt{2,16}}^{\\sqrt{2,16}} = 1,28\\pi\\sqrt{2,16} \\approx 5,91\\;\\text{cm}^3.$$\nKết quả: $5,91$."
+    },
+    {
+      "order_index": 20,
+      "question_type": "short_answer",
+      "points": 0.5,
+      "short_answer": "1856",
+      "image_url": "/diagrams/toan2026-p3-cau4.svg",
+      "text": "Một khung hình trang trí có dạng một đa giác đều $12$ cạnh $A_1 A_2 \\dots A_{12}$ (xem hình dưới) được gắn cố định trên một trần nhà. Bạn Dũng có $12$ bóng đèn gồm bốn bóng màu đỏ và tám bóng màu xanh, có công suất đôi một khác nhau. Bạn Dũng lắp ngẫu nhiên $12$ bóng đèn trên vào $12$ đỉnh $A_1, A_2, \\dots, A_{12}$ sao cho mỗi đỉnh có đúng một bóng đèn. Gọi $P$ là xác suất để mỗi hình vuông (có bốn đỉnh là các đỉnh của đa giác đã cho) đều có ít nhất một bóng đèn màu đỏ. Giá trị của $3190P$ bằng bao nhiêu?",
+      "options": [],
+      "explanation": "Đa giác đều $12$ đỉnh tạo ra đúng $3$ hình vuông phân biệt không giao nhau về đỉnh, mỗi hình vuông chứa $4$ đỉnh.\nĐể mỗi hình vuông đều có ít nhất $1$ bóng màu đỏ trong tổng số $4$ bóng đỏ, số bóng đỏ phân bố vào $3$ hình vuông phải là một hoán vị của bộ $(2, 1, 1)$.\nSố cách chọn vị trí thuận lợi cho $4$ bóng đỏ là:\n$$N_A = \\binom{3}{1}\\cdot\\binom{4}{2}\\cdot\\binom{4}{1}\\cdot\\binom{4}{1} = 3 \\cdot 6 \\cdot 4 \\cdot 4 = 288.$$\nTổng số cách chọn $4$ vị trí từ $12$ đỉnh là $N_\\Omega = \\binom{12}{4} = 495$.\nXác suất $P = \\frac{288}{495} = \\frac{32}{55}$, suy ra $3190P = 3190 \\cdot \\frac{32}{55} = 1856$.\nKết quả: $1856$."
+    },
+    {
+      "order_index": 21,
+      "question_type": "short_answer",
+      "points": 0.5,
+      "short_answer": "1275",
+      "text": "Một nông trại cung cấp rau quả cho siêu thị A với số liệu bán hàng của bốn ngày trong tuần được ghi lại trong bảng sau:\n$$\\begin{array}{|l|c|c|c|c|}\\hline \\text{Ngày} & \\text{Rau muống (kg)} & \\text{Bí xanh (kg)} & \\text{Cà chua (kg)} & \\text{Tổng số tiền (nghìn đồng)} \\\\ \\hline \\text{Thứ Tư} & 19 & 14 & 10 & 600 \\\\ \\hline \\text{Thứ Năm} & 20 & 12 & 8 & 540 \\\\ \\hline \\text{Thứ Sáu} & 25 & 12 & 7 & 570 \\\\ \\hline \\text{Thứ Bảy} & 50 & 25 & 20 & ? \\\\ \\hline\\end{array}$$\nBiết rằng đơn giá theo ki-lô-gam của mỗi loại rau quả trong bảng trên là không đổi. Tổng số tiền nông trại thu được ở ngày thứ Bảy từ ba loại rau quả trên khi cung cấp cho siêu thị A là bao nhiêu nghìn đồng?",
+      "options": [],
+      "explanation": "Gọi $x, y, z$ lần lượt là đơn giá một kg rau muống, bí xanh và cà chua (đơn vị: nghìn đồng/kg). Dựa vào bảng số liệu, ta có hệ phương trình tuyến tính:\n$$\\begin{cases} 19x + 14y + 10z = 600 \\\\ 20x + 12y + 8z = 540 \\\\ 25x + 12y + 7z = 570 \\end{cases} \\Leftrightarrow x = 10,\\; y = 15,\\; z = 20.$$\nSố tiền thu được của ngày Thứ Bảy là:\n$$T = 50x + 25y + 20z = 50(10) + 25(15) + 20(20) = 500 + 375 + 400 = 1275\\;\\text{(nghìn đồng)}.$$\nKết quả: $1275$."
+    },
+    {
+      "order_index": 22,
+      "question_type": "short_answer",
+      "points": 0.5,
+      "short_answer": "1990",
+      "text": "Một công ty nông sản có công suất chế biến không quá $200$ tấn nguyên liệu một tháng. Nếu công ty chế biến $x$ tấn nguyên liệu trong một tháng ($1 \\le x \\le 200$) thì chi phí sản xuất và doanh thu lần lượt là $C(x) = 0,001x^3 + 30x + 10$ (triệu đồng) và $R(x) = 60x$ (triệu đồng). Lợi nhuận lớn nhất mà công ty đạt được trong một tháng là bao nhiêu triệu đồng?",
+      "options": [],
+      "explanation": "Hàm số biểu diễn lợi nhuận trong một tháng là:\n$$P(x) = R(x) - C(x) = 60x - (0,001x^3 + 30x + 10) = -0,001x^3 + 30x - 10,\\; x \\in [1; 200].$$\nĐạo hàm: $P'(x) = -0,003x^2 + 30$.\nCho $P'(x) = 0 \\Leftrightarrow x^2 = 10000 \\Leftrightarrow x = 100$ (vì $x \\in [1; 200]$).\nTính giá trị: $P(1) \\approx 19,999$; $P(100) = -1000 + 3000 - 10 = 1990$; $P(200) = -8000 + 6000 - 10 = -2010$.\nVậy lợi nhuận lớn nhất đạt được là $1990$ triệu đồng khi chế biến $100$ tấn nguyên liệu.\nKết quả: $1990$."
+    }
+  ]
+}
