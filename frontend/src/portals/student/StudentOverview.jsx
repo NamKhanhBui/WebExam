@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import axios from "axios";
-import { API } from "../../config";
 import { useAuth } from "../../context/AuthContext";
+import { listMySubmissions } from "../../services/firebaseApi";
 import { getGradeLabel } from "../../constants/thpt2018";
 import {
   FileEditIcon,
@@ -28,13 +27,14 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
 
   useEffect(() => {
     let active = true;
+    if (!user?.id) {
+      setLoadingSubs(false);
+      return;
+    }
     setLoadingSubs(true);
-    axios
-      .get(`${API}/submissions/my`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => {
-        if (active) setMySubs(Array.isArray(r.data) ? r.data : []);
+    listMySubmissions(user.id)
+      .then((list) => {
+        if (active) setMySubs(Array.isArray(list) ? list : []);
       })
       .catch(() => {
         if (active) setMySubs([]);
@@ -45,7 +45,7 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [user?.id]);
 
   const displayName = user?.full_name || user?.username || "Học sinh";
   const scoredSubs = mySubs.filter((s) => s.score !== null && s.score !== undefined);

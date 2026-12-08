@@ -1,8 +1,36 @@
 import React, { useState, useEffect } from "react";
-import axios from "axios";
-import { API } from "../config";
-import * as mammoth from "mammoth";
 import * as XLSX from "xlsx";
+import {
+  getExamResultsAndStats,
+  listAllUsers,
+  listExamViolations,
+  regradeExamSubmissions,
+  getExamWithAnswers,
+  updateExamQuestionField,
+  updateExamOptionText,
+  uploadQuestionImageToStorage,
+  uploadBankImageToStorage,
+  removeQuestionMediaFromFirestore,
+  updateExamAntiCheat,
+  setExamCorrectOption,
+  setExamTrueFalseOption,
+  listExams,
+  deleteExam,
+  listBankSubjects,
+  listBankBySubject,
+  createExam,
+  addQuestionsBatchToExam,
+  createBankQuestionsBatch,
+  createBankQuestion,
+  updateBankQuestion,
+  deleteBankQuestion
+} from "../services/firebaseApi";
+import { parseExamFile } from "../utils/examFileExtractor";
+import {
+  ExamUploadDropzone,
+  ImportedQuestionsEditor,
+  ExamFileImportModal
+} from "../components/ExamFileImportModal";
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -52,31 +80,6 @@ function examStructureLabel(ex) {
   return "Chưa có câu hỏi";
 }
 
-const ALLOWED_IMAGE_MIME = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/jpg",
-  "image/webp",
-  "image/gif",
-  "image/svg+xml"
-]);
-
-function readImageFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    if (!file) return reject(new Error("Chưa chọn tệp hình ảnh."));
-    if (!ALLOWED_IMAGE_MIME.has(file.type)) {
-      return reject(new Error("Chỉ hỗ trợ ảnh PNG, JPG, WEBP, GIF hoặc SVG."));
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      return reject(new Error("Ảnh vượt quá dung lượng tối đa 2MB."));
-    }
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("Không thể đọc tệp hình ảnh."));
-    reader.readAsDataURL(file);
-  });
-}
-
 function extractClipboardImage(event) {
   const items = event?.clipboardData?.items;
   if (!items) return null;
@@ -110,23 +113,20 @@ export function ExamStats({ token, examId, onClose }) {
     setLoadingStats(true);
     setError("");
     try {
-      const resStats = await axios.get(`${API}/results/exam/${examId}`, {
-        headers: { Authorization: "Bearer " + token }
+      const statsData = await getExamResultsAndStats(examId);
+      setSt({
+        stats: statsData.stats,
+        details: statsData.submissions
       });
-      setSt(resStats.data);
 
       try {
-        const [authUsersRes, violRes] = await Promise.all([
-          axios.get(`${API}/auth/users`, { headers: { Authorization: "Bearer " + token } }),
-          axios
-            .get(`${API}/submissions/exam/${examId}/violations`, {
-              headers: { Authorization: "Bearer " + token }
-            })
-            .catch(() => ({ data: [] }))
+        const [usersList, violList] = await Promise.all([
+          listAllUsers(),
+          listExamViolations(examId).catch(() => [])
         ]);
         const infoMap = {};
-        if (Array.isArray(authUsersRes.data)) {
-          authUsersRes.data.forEach((u) => {
+        if (Array.isArray(usersList)) {
+          usersList.forEach((u) => {
             infoMap[u.id] = {
               username: u.username,
               fullName: u.full_name || u.username,
@@ -137,9 +137,9 @@ export function ExamStats({ token, examId, onClose }) {
         setUsersInfo(infoMap);
 
         const vMap = {};
-        if (Array.isArray(violRes.data)) {
-          violRes.data.forEach((v) => {
-            vMap[v.submission_id] = v;
+        if (Array.isArray(violList)) {
+          violList.forEach((v) => {
+            vMap[v.id] = v;
           });
         }
         setViolationsMap(vMap);
@@ -147,7 +147,7 @@ export function ExamStats({ token, examId, onClose }) {
         console.error("Lỗi tải danh sách học sinh:", err);
       }
     } catch {
-      setError("Không thể tải dữ liệu thống kê của đề thi này.");
+      setError("Không thể tải dữ liệu thống kê của đề thi này từ Firestore.");
     } finally {
       setLoadingStats(false);
     }
@@ -169,18 +169,12 @@ export function ExamStats({ token, examId, onClose }) {
 
     setRegrading(true);
     try {
-      await axios.post(
-        `${API}/submissions/regrade/${examId}`,
-        {},
-        { headers: { Authorization: "Bearer " + token } }
-      );
-      toast.success("Đã gửi yêu cầu chấm lại toàn bộ bài nộp.");
-      setTimeout(() => {
-        loadStats();
-        setRegrading(false);
-      }, 2000);
+      await regradeExamSubmissions(examId);
+      toast.success("Đã chấm lại toàn bộ bài nộp trên Firestore.");
+      await loadStats();
     } catch {
-      toast.error("Không thể gửi yêu cầu chấm lại.");
+      toast.error("Không thể chấm lại toàn bộ bài nộp.");
+    } finally {
       setRegrading(false);
     }
   };
@@ -359,12 +353,9 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
 
   const fetchFullExam = () => {
     setError("");
-    axios
-      .get(`${API}/exams/internal/${examId}/answers`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => setData(r.data))
-      .catch(() => setError("Không thể tải danh sách câu hỏi của đề thi."));
+    getExamWithAnswers(examId)
+      .then((r) => setData(r))
+      .catch(() => setError("Không thể tải danh sách câu hỏi của đề thi từ Firestore."));
   };
 
   useEffect(() => {
@@ -380,22 +371,27 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
     );
   };
 
-  const handleUpdateText = async (url, text) => {
+  const handleUpdateQuestionText = async (qId, text) => {
     try {
-      await axios.put(url, { text }, { headers: { Authorization: "Bearer " + token } });
+      await updateExamQuestionField(examId, qId, { text });
       markSaved();
     } catch {
-      toast.error("Không thể lưu nội dung vừa chỉnh sửa.");
+      toast.error("Không thể lưu nội dung câu hỏi.");
+    }
+  };
+
+  const handleUpdateOptionText = async (qId, optId, text) => {
+    try {
+      await updateExamOptionText(examId, qId, optId, text);
+      markSaved();
+    } catch {
+      toast.error("Không thể lưu nội dung phương án.");
     }
   };
 
   const handleUpdateExplanation = async (qId, explanation) => {
     try {
-      await axios.put(
-        `${API}/exams/questions/${qId}`,
-        { explanation },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await updateExamQuestionField(examId, qId, { explanation });
       markSaved();
     } catch {
       toast.error("Không thể lưu lời giải chi tiết.");
@@ -404,22 +400,17 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
 
   const handleUpdateImage = async (qId, file, fromClipboard = false) => {
     try {
-      const dataUrl = await readImageFileAsDataUrl(file);
       setLoading(true);
-      await axios.patch(
-        `${API}/exams/questions/${qId}/image`,
-        { imageUrl: dataUrl },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await uploadQuestionImageToStorage(examId, qId, file);
       markSaved();
       toast.success(
         fromClipboard
-          ? "Đã dán ảnh từ clipboard (Ctrl + V) vào câu hỏi."
-          : "Đã chèn hình vẽ vào câu hỏi."
+          ? "Đã dán ảnh từ clipboard (Ctrl + V) lên Firebase Storage."
+          : "Đã tải hình vẽ lên Firebase Storage."
       );
       fetchFullExam();
     } catch (err) {
-      toast.error(err?.response?.data?.error || err?.message || "Không thể lưu hình vẽ.");
+      toast.error(err?.message || "Không thể tải hình vẽ lên Firebase Storage.");
     } finally {
       setLoading(false);
     }
@@ -428,11 +419,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
   const handleRemoveImage = async (qId) => {
     setLoading(true);
     try {
-      await axios.patch(
-        `${API}/exams/questions/${qId}/image`,
-        { imageUrl: null, svgCode: null },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await removeQuestionMediaFromFirestore(examId, qId);
       markSaved();
       toast.info("Đã xóa hình vẽ khỏi câu hỏi.");
       fetchFullExam();
@@ -447,19 +434,15 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
     const safeMax = Math.max(1, Math.min(20, Number(maxVal) || 3));
     setLoading(true);
     try {
-      const r = await axios.patch(
-        `${API}/exams/${examId}/anti-cheat`,
-        { anti_cheat_enabled: Boolean(enabled), max_violations: safeMax },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      const updated = await updateExamAntiCheat(examId, Boolean(enabled), safeMax);
       setData((prev) =>
         prev
           ? {
               ...prev,
               exam: {
                 ...prev.exam,
-                anti_cheat_enabled: r.data.exam.anti_cheat_enabled,
-                max_violations: r.data.exam.max_violations
+                anti_cheat_enabled: updated.anti_cheat_enabled,
+                max_violations: updated.max_violations
               }
             }
           : prev
@@ -471,7 +454,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
           : "Đã tắt chế độ chống gian lận cho đề thi này."
       );
     } catch (err) {
-      toast.error(err?.response?.data?.error || "Không thể cập nhật cài đặt chống gian lận.");
+      toast.error(err?.message || "Không thể cập nhật cài đặt chống gian lận.");
     } finally {
       setLoading(false);
     }
@@ -489,14 +472,10 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
     return () => window.removeEventListener("paste", onWindowPaste);
   }, [activePasteQId, token, examId]);
 
-  const updateCorrectAnswer = async (qId, code) => {
+  const updateCorrectAnswer = async (qId, optId) => {
     setLoading(true);
     try {
-      await axios.patch(
-        `${API}/exams/questions/${qId}/correct-option`,
-        { correctOptionCode: code },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await setExamCorrectOption(examId, qId, optId);
       markSaved();
       fetchFullExam();
     } catch {
@@ -506,14 +485,10 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
     }
   };
 
-  const updateTrueFalseOption = async (optId, isCorrect) => {
+  const updateTrueFalseOption = async (qId, optId, isCorrect) => {
     setLoading(true);
     try {
-      await axios.patch(
-        `${API}/exams/options/${optId}/correct`,
-        { is_correct: isCorrect },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await setExamTrueFalseOption(examId, qId, optId, isCorrect);
       markSaved();
       fetchFullExam();
     } catch {
@@ -531,11 +506,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
     }
     setLoading(true);
     try {
-      await axios.patch(
-        `${API}/exams/questions/${qId}/short-answer`,
-        { short_answer: clean },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await updateExamQuestionField(examId, qId, { short_answer: clean });
       markSaved();
       fetchFullExam();
     } catch {
@@ -669,7 +640,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                     id={`edit-q-${q.id}`}
                     className="field-textarea"
                     defaultValue={q.text}
-                    onBlur={(e) => handleUpdateText(`${API}/exams/questions/${q.id}`, e.target.value)}
+                    onBlur={(e) => handleUpdateQuestionText(q.id, e.target.value)}
                   />
                   {/[$\\]/.test(q.text || "") ? (
                     <div className="math-preview-box">
@@ -768,7 +739,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                             className="field-input"
                             aria-label={`Nội dung ý ${opt.code}`}
                             defaultValue={opt.text}
-                            onBlur={(e) => handleUpdateText(`${API}/exams/options/${opt.id}`, e.target.value)}
+                            onBlur={(e) => handleUpdateOptionText(q.id, opt.id, e.target.value)}
                           />
                         </div>
                         <div className="tf-controls">
@@ -776,7 +747,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                             type="button"
                             className={`tf-choice ${opt.is_correct ? "is-true-selected" : ""}`}
                             disabled={loading}
-                            onClick={() => updateTrueFalseOption(opt.id, true)}
+                            onClick={() => updateTrueFalseOption(q.id, opt.id, true)}
                           >
                             Đúng
                           </button>
@@ -784,7 +755,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                             type="button"
                             className={`tf-choice ${!opt.is_correct ? "is-false-selected" : ""}`}
                             disabled={loading}
-                            onClick={() => updateTrueFalseOption(opt.id, false)}
+                            onClick={() => updateTrueFalseOption(q.id, opt.id, false)}
                           >
                             Sai
                           </button>
@@ -803,7 +774,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                           type="radio"
                           name={`correct-q-${q.id}`}
                           checked={!!opt.is_correct}
-                          onChange={() => updateCorrectAnswer(q.id, opt.code)}
+                          onChange={() => updateCorrectAnswer(q.id, opt.id)}
                           disabled={loading}
                           aria-label={`Đặt phương án ${opt.code} làm đáp án đúng`}
                         />
@@ -813,7 +784,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                           className="field-input"
                           aria-label={`Nội dung phương án ${opt.code}`}
                           defaultValue={opt.text}
-                          onBlur={(e) => handleUpdateText(`${API}/exams/options/${opt.id}`, e.target.value)}
+                          onBlur={(e) => handleUpdateOptionText(q.id, opt.id, e.target.value)}
                         />
                       </div>
                     ))}
@@ -861,10 +832,9 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
   const load = () => {
     setLoading(true);
     setError("");
-    axios
-      .get(`${API}/exams`, { headers: { Authorization: "Bearer " + token } })
-      .then((r) => setExams(Array.isArray(r.data) ? r.data : []))
-      .catch(() => setError("Không thể tải danh sách kho đề thi."))
+    listExams()
+      .then((list) => setExams(Array.isArray(list) ? list : []))
+      .catch(() => setError("Không thể tải danh sách kho đề thi từ Firestore."))
       .finally(() => setLoading(false));
   };
 
@@ -885,9 +855,7 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
     if (!ok) return;
 
     try {
-      await axios.delete(`${API}/exams/${exam.id}`, {
-        headers: { Authorization: "Bearer " + token }
-      });
+      await deleteExam(exam.id);
       toast.success("Đã xóa đề thi.");
       load();
       if (onExamsChanged) onExamsChanged();
@@ -1079,14 +1047,18 @@ export function TeacherPanel({ token, me, refresh }) {
   const [randSa, setRandSa] = useState(6);
   const [typeFilter, setTypeFilter] = useState("all");
   const [bankFilter, setBankFilter] = useState("");
+  const [sourceMode, setSourceMode] = useState("file");
+  const [importedQuestions, setImportedQuestions] = useState([]);
+  const [importedFileName, setImportedFileName] = useState("");
+  const [parsingFile, setParsingFile] = useState(false);
+  const [alsoSaveToBank, setAlsoSaveToBank] = useState(true);
   const { toast } = useFeedback();
 
+  const subjectOptions = Array.from(new Set([...THPT_SUBJECTS, ...subjects]));
+
   useEffect(() => {
-    axios
-      .get(`${API}/exams/banks/list/subjects`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => setSubjects(Array.isArray(r.data) ? r.data : []))
+    listBankSubjects()
+      .then((list) => setSubjects(Array.isArray(list) ? list : []))
       .catch(() => console.error("Không tải được danh sách môn học"));
   }, [token]);
 
@@ -1098,11 +1070,8 @@ export function TeacherPanel({ token, me, refresh }) {
     }
     setLoadingBank(true);
     setSelected([]);
-    axios
-      .get(`${API}/exams/banks/subject/${encodeURIComponent(form.subject)}`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => setBank(Array.isArray(r.data) ? r.data : []))
+    listBankBySubject(form.subject)
+      .then((list) => setBank(Array.isArray(list) ? list : []))
       .catch(() => toast.error("Không tải được câu hỏi của môn học này."))
       .finally(() => setLoadingBank(false));
   }, [form.subject, token]);
@@ -1133,44 +1102,117 @@ export function TeacherPanel({ token, me, refresh }) {
     toast.info(`Đã bốc ngẫu nhiên ${picked.length} câu hỏi theo ma trận 3 phần.`);
   };
 
+  const handleExamFileSelected = async (file) => {
+    setParsingFile(true);
+    try {
+      const result = await parseExamFile(file);
+      if (!result.questions || result.questions.length === 0) {
+        toast.warning("Không tìm thấy câu hỏi đúng cấu trúc trong tệp vừa tải lên.");
+        return;
+      }
+      setImportedQuestions(result.questions);
+      setImportedFileName(result.fileName);
+      if (!form.title.trim()) {
+        const baseTitle = file.name
+          .replace(/\.(docx|pdf)$/i, "")
+          .replace(/[_-]+/g, " ")
+          .trim();
+        if (baseTitle) {
+          setForm((prev) => ({ ...prev, title: baseTitle }));
+        }
+      }
+      const missing = result.stats?.missingAnswers || 0;
+      if (missing > 0) {
+        toast.warning(
+          `Đã bóc tách ${result.questions.length} câu hỏi. Có ${missing} câu chưa rõ đáp án, vui lòng chọn bổ sung ngay bên dưới.`
+        );
+      } else {
+        toast.success(
+          `Đã bóc tách ${result.questions.length} câu hỏi và nhận diện đủ 100% đáp án.`
+        );
+      }
+    } catch (err) {
+      toast.error(err?.message || "Lỗi khi phân tích tệp đề thi.");
+    } finally {
+      setParsingFile(false);
+    }
+  };
+
+  const sanitizeImportedPayload = (list) =>
+    list.map((q) => ({
+      question_type: q.question_type || "multiple_choice",
+      text: (q.text || "").trim(),
+      options: Array.isArray(q.options) ? q.options : [],
+      short_answer: q.question_type === "short_answer" ? sanitizeShortAnswer(q.short_answer || "") : null,
+      explanation: q.explanation || null,
+      svg_code: q.svg_code || null,
+      image_url: q.image_url || null,
+      image_note: q.image_note || null
+    }));
+
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!form.title.trim() || !form.subject || selected.length === 0) {
-      toast.warning("Vui lòng nhập tên đề, chọn môn học và chọn ít nhất 1 câu hỏi.");
+    if (!form.title.trim() || !form.subject) {
+      toast.warning("Vui lòng nhập tên đề thi và chọn môn học.");
+      return;
+    }
+
+    if (sourceMode === "file") {
+      if (importedQuestions.length === 0) {
+        toast.warning("Vui lòng tải lên tệp đề thi (.docx hoặc .pdf) có ít nhất 1 câu hỏi.");
+        return;
+      }
+      const unresolved = importedQuestions.filter(
+        (q) =>
+          !q.answerDetected ||
+          (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer))
+      );
+      if (unresolved.length > 0) {
+        toast.warning(
+          `Còn ${unresolved.length} câu hỏi chưa có đáp án hợp lệ. Vui lòng chọn đáp án bổ sung trước khi phát hành.`
+        );
+        return;
+      }
+    } else if (selected.length === 0) {
+      toast.warning("Vui lòng chọn ít nhất 1 câu hỏi từ ngân hàng đề.");
       return;
     }
 
     setSaving(true);
     try {
-      const res = await axios.post(
-        `${API}/exams`,
-        {
-          ...form,
-          title: form.title.trim(),
-          duration: Number(form.duration) || 50,
-          created_by: me.id
-        },
-        { headers: { Authorization: "Bearer " + token } }
-      );
-      const qs = bank.filter((q) => selected.includes(q.id));
-      await axios.post(
-        `${API}/exams/${res.data.id}/questions-batch`,
-        { questions: qs },
-        { headers: { Authorization: "Bearer " + token } }
-      );
-      toast.success("Đã tạo và phát hành đề thi chuẩn GDPT 2018.");
+      const res = await createExam({
+        ...form,
+        title: form.title.trim(),
+        duration: Number(form.duration) || 50,
+        created_by: me.id
+      });
+      const qs =
+        sourceMode === "file"
+          ? sanitizeImportedPayload(importedQuestions)
+          : bank.filter((q) => selected.includes(q.id));
+
+      await addQuestionsBatchToExam(res.id, qs);
+
+      if (sourceMode === "file" && alsoSaveToBank) {
+        await createBankQuestionsBatch(form.subject, form.grade_level, qs);
+      }
+
+      toast.success("Đã tạo và phát hành đề thi lên Cloud Firestore.");
       refresh();
     } catch (err) {
-      toast.error(err?.response?.data?.error || "Có lỗi khi lưu đề thi mới.");
+      toast.error(err?.message || "Có lỗi khi lưu đề thi mới.");
     } finally {
       setSaving(false);
     }
   };
 
-  const selectedQs = bank.filter((q) => selected.includes(q.id));
-  const selMc = selectedQs.filter((q) => (q.question_type || "multiple_choice") === "multiple_choice").length;
-  const selTf = selectedQs.filter((q) => q.question_type === "true_false").length;
-  const selSa = selectedQs.filter((q) => q.question_type === "short_answer").length;
+  const activeQs =
+    sourceMode === "file"
+      ? importedQuestions
+      : bank.filter((q) => selected.includes(q.id));
+  const selMc = activeQs.filter((q) => (q.question_type || "multiple_choice") === "multiple_choice").length;
+  const selTf = activeQs.filter((q) => q.question_type === "true_false").length;
+  const selSa = activeQs.filter((q) => q.question_type === "short_answer").length;
 
   const visibleBank = bank.filter((q) => {
     const qType = q.question_type || "multiple_choice";
@@ -1185,13 +1227,13 @@ export function TeacherPanel({ token, me, refresh }) {
         <div className="page-head-copy">
           <h1>Ra đề chuẩn GDPT 2018</h1>
           <p className="page-sub">
-            Thiết lập khối lớp, thời gian và bốc câu hỏi theo 3 phần (4 lựa chọn, Đúng/Sai, Trả lời ngắn).
+            Tải đề trực tiếp từ tệp Word (.docx) / PDF (.pdf) hoặc bốc câu hỏi từ ngân hàng theo cấu trúc 3 phần.
           </p>
         </div>
 
         <div className="page-actions">
           <span className="tag tag-accent num">
-            Đã chọn: {selMc} P.I, {selTf} P.II, {selSa} P.III
+            {sourceMode === "file" ? "Từ tệp" : "Đã chọn"}: {selMc} P.I, {selTf} P.II, {selSa} P.III
           </span>
           <button
             type="submit"
@@ -1273,7 +1315,7 @@ export function TeacherPanel({ token, me, refresh }) {
                 required
               >
                 <option value="">Chọn môn…</option>
-                {subjects.map((s) => (
+                {subjectOptions.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -1324,9 +1366,71 @@ export function TeacherPanel({ token, me, refresh }) {
             />
           </label>
         </div>
+        <div className="well anti-cheat-bar">
+          <div className="row-wrap">
+            <span className="field-label">Nguồn câu hỏi đề thi:</span>
+            <div className="segmented" role="group" aria-label="Chọn nguồn câu hỏi tạo đề">
+              <button
+                type="button"
+                className={`seg-btn ${sourceMode === "file" ? "is-active" : ""}`}
+                onClick={() => setSourceMode("file")}
+              >
+                Tải tệp Word / PDF
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${sourceMode === "bank" ? "is-active" : ""}`}
+                onClick={() => setSourceMode("bank")}
+              >
+                Bốc từ ngân hàng
+              </button>
+            </div>
+          </div>
+
+          {sourceMode === "file" ? (
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={alsoSaveToBank}
+                onChange={(e) => setAlsoSaveToBank(e.target.checked)}
+              />
+              <span>Lưu đồng thời bộ câu hỏi vào Ngân hàng môn học</span>
+            </label>
+          ) : null}
+        </div>
       </section>
 
-      {!form.subject ? (
+      {sourceMode === "file" ? (
+        <section className="surface-card stack-md" aria-label="Tải đề thi từ tệp Word hoặc PDF">
+          <div className="auth-row">
+            <div>
+              <h2>Nhập đề trực tiếp từ tệp Word hoặc PDF</h2>
+              <p className="page-sub">
+                Nhận diện tự động dấu *, tô nền highlight, gạch chân, màu chữ, in đậm, dòng Đáp án và Bảng đáp án riêng cuối đề.
+              </p>
+            </div>
+          </div>
+
+          {importedQuestions.length === 0 ? (
+            <ExamUploadDropzone
+              onFileSelected={handleExamFileSelected}
+              loading={parsingFile}
+              label="Kéo thả hoặc chọn tệp đề thi Word (.docx) / PDF (.pdf)"
+              hint="Hỗ trợ đề 3 phần chuẩn GDPT 2018 và mọi kiểu ký hiệu đáp án (*A, highlight, gạch chân, màu đỏ/xanh, bảng đáp án riêng, lời giải chi tiết)."
+            />
+          ) : (
+            <ImportedQuestionsEditor
+              questions={importedQuestions}
+              onChange={setImportedQuestions}
+              fileName={importedFileName}
+              onClear={() => {
+                setImportedQuestions([]);
+                setImportedFileName("");
+              }}
+            />
+          )}
+        </section>
+      ) : !form.subject ? (
         <EmptyState
           icon={<DatabaseIcon size={24} />}
           title="Chọn môn học để tải ngân hàng câu hỏi"
@@ -1481,29 +1585,28 @@ export function QuestionBankManager({ token }) {
   const [editId, setEditId] = useState(null);
   const [listTypeFilter, setListTypeFilter] = useState("all");
   const [filterText, setFilterText] = useState("");
+  const [parsingImport, setParsingImport] = useState(false);
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewFileName, setPreviewFileName] = useState("");
+  const [previewQuestions, setPreviewQuestions] = useState([]);
+  const [savingImport, setSavingImport] = useState(false);
   const { toast, confirm } = useFeedback();
 
   const loadQs = (s) => {
     if (!s) return;
     setLoadingQs(true);
-    axios
-      .get(`${API}/exams/banks/subject/${encodeURIComponent(s)}`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => setQuestions(Array.isArray(r.data) ? r.data : []))
+    listBankBySubject(s)
+      .then((list) => setQuestions(Array.isArray(list) ? list : []))
       .catch(() => toast.error("Không thể tải ngân hàng câu hỏi."))
       .finally(() => setLoadingQs(false));
   };
 
   const loadSubs = () =>
-    axios
-      .get(`${API}/exams/banks/list/subjects`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => {
-        const list = Array.isArray(r.data) ? r.data : [];
-        setSubjects(list);
-        if (!selectedSub && list.length > 0) setSelectedSub(list[0]);
+    listBankSubjects()
+      .then((list) => {
+        const arr = Array.isArray(list) ? list : [];
+        setSubjects(arr);
+        if (!selectedSub && arr.length > 0) setSelectedSub(arr[0]);
       })
       .catch(() => console.error("Không tải được danh mục môn"));
 
@@ -1515,148 +1618,87 @@ export function QuestionBankManager({ token }) {
     if (selectedSub) loadQs(selectedSub);
   }, [selectedSub]);
 
-  // Bộ đọc tệp Word (.docx) hỗ trợ đủ 3 phần GDPT 2018
-  const parseWord = async (file) => {
-    const arrayBuffer = await file.arrayBuffer();
-    const result = await mammoth.extractRawText({ arrayBuffer });
-    const rawContent = result.value
-      .replace(/\s+([A-D][\.\)]\s+)/g, "\n$1")
-      .replace(/\s+(\*?[a-d][\.\)]\s+)/g, "\n$1");
-
-    const lines = rawContent
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
-
-    const parsed = [];
-    let current = null;
-    let activePart = "multiple_choice";
-
-    const flushCurrent = () => {
-      if (!current) return;
-      if (current.question_type === "short_answer" && current.short_answer) {
-        parsed.push(current);
-      } else if (current.question_type === "true_false" && current.options.length === 4) {
-        parsed.push(current);
-      } else if (current.question_type === "multiple_choice" && current.options.length >= 2) {
-        parsed.push(current);
-      }
-      current = null;
-    };
-
-    lines.forEach((line) => {
-      if (/^PHẦN\s*I\b/i.test(line)) {
-        flushCurrent();
-        activePart = "multiple_choice";
-        return;
-      }
-      if (/^PHẦN\s*II\b/i.test(line)) {
-        flushCurrent();
-        activePart = "true_false";
-        return;
-      }
-      if (/^PHẦN\s*III\b/i.test(line)) {
-        flushCurrent();
-        activePart = "short_answer";
-        return;
-      }
-
-      if (/^(Câu\s*\d+[:.]|Question\s*\d+[:.]|^\d+\.)/i.test(line)) {
-        flushCurrent();
-        const text = line.replace(/^(Câu\s*\d+[:.]|Question\s*\d+[:.]|^\d+\.)\s*/i, "");
-        current = { question_type: activePart, text, options: [], short_answer: "" };
-      } else if (current && /^(\*?)([a-d])[\.\)]\s+/i.test(line) && (activePart === "true_false" || /^[a-d][\.\)]/.test(line.replace(/^\*/, "")))) {
-        const m = line.match(/^(\*?)([a-d])[\.\)]\s+(.*)$/);
-        if (m) {
-          current.question_type = "true_false";
-          let stmtText = m[3].trim();
-          let isTrue = m[1] === "*";
-          if (/\[\s*Đúng\s*\]|\(\s*Đúng\s*\)|-\s*Đúng$/i.test(stmtText)) {
-            isTrue = true;
-            stmtText = stmtText.replace(/\s*(\[\s*Đúng\s*\]|\(\s*Đúng\s*\)|-\s*Đúng)$/i, "").trim();
-          } else if (/\[\s*Sai\s*\]|\(\s*Sai\s*\)|-\s*Sai$/i.test(stmtText)) {
-            isTrue = false;
-            stmtText = stmtText.replace(/\s*(\[\s*Sai\s*\]|\(\s*Sai\s*\)|-\s*Sai)$/i, "").trim();
-          }
-          current.options.push({ code: m[2].toLowerCase(), text: stmtText, is_correct: isTrue });
-        }
-      } else if (current && /^[A-D][\.\)]/.test(line)) {
-        current.question_type = "multiple_choice";
-        current.options.push({
-          code: line[0].toUpperCase(),
-          text: line.substring(2).trim(),
-          is_correct: false
-        });
-      } else if (current && /^Đáp án:\s*(.+)$/i.test(line)) {
-        const ansVal = line.replace(/^Đáp án:\s*/i, "").trim();
-        if (current.question_type === "short_answer" || (current.options.length === 0 && isValidShortAnswerFormat(sanitizeShortAnswer(ansVal)))) {
-          current.question_type = "short_answer";
-          current.short_answer = sanitizeShortAnswer(ansVal);
-        } else if (current.question_type === "true_false") {
-          const flags = ansVal.match(/[ĐDSFT]/gi) || [];
-          current.options = current.options.map((o, idx) => ({
-            ...o,
-            is_correct: flags[idx] ? /^[ĐT]/i.test(flags[idx]) : o.is_correct
-          }));
-        } else {
-          const letter = ansVal[0]?.toUpperCase();
-          current.options = current.options.map((o) => ({ ...o, is_correct: o.code === letter }));
-        }
-      }
-    });
-    flushCurrent();
-    return parsed;
-  };
-
-  const handleImport = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleBankFileSelected = async (file) => {
     const sub = newSub.trim() || selectedSub;
     if (!sub) {
-      toast.warning("Vui lòng chọn môn học có sẵn hoặc nhập tên môn trước khi nhập tệp Word.");
-      e.target.value = "";
+      toast.warning("Vui lòng chọn môn học có sẵn hoặc nhập tên môn mới trước khi tải tệp.");
       return;
     }
 
+    setParsingImport(true);
     try {
-      const qs = await parseWord(file);
-      if (!qs.length) {
-        toast.warning("Không tìm thấy câu hỏi đúng định dạng GDPT 2018 trong tệp .docx.");
-        e.target.value = "";
+      const result = await parseExamFile(file);
+      if (!result.questions || result.questions.length === 0) {
+        toast.warning("Không tìm thấy câu hỏi đúng định dạng GDPT 2018 trong tệp vừa chọn.");
         return;
       }
-      await axios.post(
-        `${API}/exams/banks-batch`,
-        { subject: sub, grade_level: gradeLevel, questions: qs },
-        { headers: { Authorization: "Bearer " + token } }
+      setPreviewFileName(result.fileName);
+      setPreviewQuestions(result.questions);
+      setPreviewModalOpen(true);
+    } catch (err) {
+      toast.error(err?.message || "Lỗi khi đọc tệp Word / PDF.");
+    } finally {
+      setParsingImport(false);
+    }
+  };
+
+  const handleConfirmBankImport = async () => {
+    const sub = newSub.trim() || selectedSub;
+    if (!sub || previewQuestions.length === 0) return;
+
+    const unresolved = previewQuestions.filter(
+      (q) =>
+        !q.answerDetected ||
+        (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer))
+    );
+    if (unresolved.length > 0) {
+      toast.warning(
+        `Còn ${unresolved.length} câu hỏi chưa rõ đáp án hợp lệ. Vui lòng chọn đáp án bổ sung trước khi lưu.`
       );
-      toast.success(`Đã nhập ${qs.length} câu hỏi vào ngân hàng môn ${sub}.`);
+      return;
+    }
+
+    setSavingImport(true);
+    try {
+      const payload = previewQuestions.map((q) => ({
+        question_type: q.question_type || "multiple_choice",
+        text: (q.text || "").trim(),
+        options: Array.isArray(q.options) ? q.options : [],
+        short_answer:
+          q.question_type === "short_answer" ? sanitizeShortAnswer(q.short_answer || "") : null,
+        explanation: q.explanation || null,
+        svg_code: q.svg_code || null,
+        image_url: q.image_url || null,
+        image_note: q.image_note || null
+      }));
+
+      await createBankQuestionsBatch(sub, gradeLevel, payload);
+      toast.success(`Đã nhập ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
+      setPreviewModalOpen(false);
+      setPreviewQuestions([]);
+      setPreviewFileName("");
       await loadSubs();
       setSelectedSub(sub);
       setNewSub("");
       loadQs(sub);
     } catch (err) {
-      toast.error(err?.response?.data?.error || "Lỗi khi đọc hoặc lưu tệp Word.");
+      toast.error(err?.message || "Lỗi khi lưu câu hỏi vào ngân hàng.");
     } finally {
-      e.target.value = "";
+      setSavingImport(false);
     }
   };
 
   const handleSeedSample = async () => {
     const sub = newSub.trim() || selectedSub || "Toán";
     try {
-      await axios.post(
-        `${API}/exams/banks-batch`,
-        { subject: sub, grade_level: gradeLevel, questions: SAMPLE_THPT_2018_QUESTIONS },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await createBankQuestionsBatch(sub, gradeLevel, SAMPLE_THPT_2018_QUESTIONS);
       toast.success(`Đã nạp ${SAMPLE_THPT_2018_QUESTIONS.length} câu hỏi mẫu đủ 3 phần vào môn ${sub}.`);
       await loadSubs();
       setSelectedSub(sub);
       setNewSub("");
       loadQs(sub);
     } catch (err) {
-      toast.error(err?.response?.data?.error || "Không thể nạp câu hỏi mẫu.");
+      toast.error(err?.message || "Không thể nạp câu hỏi mẫu.");
     }
   };
 
@@ -1765,14 +1807,10 @@ export function QuestionBankManager({ token }) {
     setSaving(true);
     try {
       if (editId) {
-        await axios.put(`${API}/exams/banks/${editId}`, payload, {
-          headers: { Authorization: "Bearer " + token }
-        });
+        await updateBankQuestion(editId, payload);
         toast.success("Đã cập nhật câu hỏi.");
       } else {
-        await axios.post(`${API}/exams/banks`, payload, {
-          headers: { Authorization: "Bearer " + token }
-        });
+        await createBankQuestion(payload);
         toast.success("Đã thêm câu hỏi vào ngân hàng.");
       }
       resetForm();
@@ -1781,7 +1819,7 @@ export function QuestionBankManager({ token }) {
       setNewSub("");
       loadQs(sub);
     } catch (err) {
-      toast.error(err?.response?.data?.error || "Không thể lưu câu hỏi.");
+      toast.error(err?.message || "Không thể lưu câu hỏi.");
     } finally {
       setSaving(false);
     }
@@ -1798,9 +1836,7 @@ export function QuestionBankManager({ token }) {
     if (!ok) return;
 
     try {
-      await axios.delete(`${API}/exams/banks/${qId}`, {
-        headers: { Authorization: "Bearer " + token }
-      });
+      await deleteBankQuestion(qId);
       toast.success("Đã xóa câu hỏi.");
       loadQs(selectedSub);
     } catch {
@@ -1943,11 +1979,11 @@ export function QuestionBankManager({ token }) {
                 if (!imgFile) return;
                 e.preventDefault();
                 try {
-                  const dataUrl = await readImageFileAsDataUrl(imgFile);
-                  setImageUrl(dataUrl);
-                  toast.success("Đã dán ảnh từ clipboard (Ctrl + V).");
+                  const storageUrl = await uploadBankImageToStorage(imgFile);
+                  setImageUrl(storageUrl);
+                  toast.success("Đã tải ảnh dán (Ctrl + V) lên Firebase Storage.");
                 } catch (err) {
-                  toast.error(err?.message || "Không thể đọc ảnh từ clipboard.");
+                  toast.error(err?.message || "Không thể tải ảnh lên Firebase Storage.");
                 }
               }}
             >
@@ -1966,10 +2002,11 @@ export function QuestionBankManager({ token }) {
                         e.target.value = "";
                         if (!f) return;
                         try {
-                          const dataUrl = await readImageFileAsDataUrl(f);
-                          setImageUrl(dataUrl);
+                          const storageUrl = await uploadBankImageToStorage(f);
+                          setImageUrl(storageUrl);
+                          toast.success("Đã tải hình vẽ lên Firebase Storage.");
                         } catch (err) {
-                          toast.error(err?.message || "Không thể đọc tệp hình ảnh.");
+                          toast.error(err?.message || "Không thể tải hình vẽ lên Firebase Storage.");
                         }
                       }}
                     />
@@ -2113,17 +2150,25 @@ export function QuestionBankManager({ token }) {
             </div>
           </form>
 
-          <div className="upload-zone">
-            <UploadIcon size={20} />
-            <strong>Nhập nhanh từ tệp Word (.docx) đủ 3 phần</strong>
-            <p className="page-sub">
-              Hỗ trợ tiêu đề PHẦN I (A-D + Đáp án: A), PHẦN II (*a) hoặc a) ... [Đúng]/[Sai]), PHẦN III (Đáp án: -2,5).
-            </p>
-            <label className="btn btn-secondary btn-sm">
-              <span>Chọn tệp .docx</span>
-              <input type="file" accept=".docx" onChange={handleImport} className="sr-only" />
-            </label>
-          </div>
+          <ExamUploadDropzone
+            onFileSelected={handleBankFileSelected}
+            loading={parsingImport}
+            label="Nhập nhanh từ tệp Word (.docx) hoặc PDF (.pdf) đủ 3 phần"
+            hint="Hỗ trợ nhận diện dấu *, highlight/tô nền, gạch chân, màu chữ, in đậm, dòng Đáp án và Bảng đáp án riêng cuối đề."
+          />
+
+          <ExamFileImportModal
+            open={previewModalOpen}
+            fileName={previewFileName}
+            questions={previewQuestions}
+            onChangeQuestions={setPreviewQuestions}
+            onConfirm={handleConfirmBankImport}
+            onCancel={() => {
+              if (!savingImport) setPreviewModalOpen(false);
+            }}
+            saving={savingImport}
+            confirmLabel={`Lưu vào ngân hàng môn ${newSub.trim() || selectedSub || ""}`}
+          />
         </section>
 
         {/* CỘT PHẢI: DANH SÁCH CÂU HỎI ĐÃ LƯU */}

@@ -7,9 +7,7 @@ import {
   useNavigate,
   useParams
 } from "react-router-dom";
-import axios from "axios";
-
-import { API } from "./config";
+import { listExams } from "./services/firebaseApi";
 import { FeedbackProvider } from "./components/Feedback";
 import { Login, Register } from "./components/Auth";
 import { AuthProvider, useAuth, getHomeRouteByRole } from "./context/AuthContext";
@@ -103,10 +101,10 @@ function PortalRoutes() {
     setExamsLoading(true);
     setExamsError("");
     try {
-      const r = await axios.get(`${API}/exams`);
-      setExams(Array.isArray(r.data) ? r.data : []);
+      const list = await listExams();
+      setExams(Array.isArray(list) ? list : []);
     } catch {
-      setExamsError("Không kết nối được tới dịch vụ đề thi. Vui lòng kiểm tra kết nối và thử lại.");
+      setExamsError("Không kết nối được tới Cloud Firestore. Vui lòng kiểm tra cấu hình Firebase và thử lại.");
     } finally {
       setExamsLoading(false);
     }

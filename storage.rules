@@ -1,0 +1,37 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTeacherOrAdmin() {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.roles.hasAny(['teacher', 'admin']);
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size < 4 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    match /exam-images/{examId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isTeacherOrAdmin() && isValidImageUpload();
+      allow delete: if isTeacherOrAdmin();
+    }
+
+    match /bank-images/{fileName} {
+      allow read: if isTeacherOrAdmin();
+      allow write: if isTeacherOrAdmin() && isValidImageUpload();
+      allow delete: if isTeacherOrAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

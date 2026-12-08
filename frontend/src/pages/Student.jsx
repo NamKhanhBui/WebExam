@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import axios from "axios";
-import { API } from "../config";
+import { useAuth } from "../context/AuthContext";
+import {
+  listMySubmissions,
+  getSubmissionReview,
+  getExamForStudent,
+  getExamDraft,
+  saveExamDraft,
+  submitExamAndGrade,
+  deleteExamDraft
+} from "../services/firebaseApi";
 import {
   SearchIcon,
   StarIcon,
@@ -63,6 +71,7 @@ export function StudentDashboard({
   onRetryExams,
   onTakeExam
 }) {
+  const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState("");
   const [gradeFilter, setGradeFilter] = useState("all");
   const [subjectFilter, setSubjectFilter] = useState("all");
@@ -77,14 +86,13 @@ export function StudentDashboard({
   });
 
   useEffect(() => {
-    axios
-      .get(`${API}/submissions/my`, { headers: { Authorization: "Bearer " + token } })
-      .then((r) => {
-        const rows = Array.isArray(r.data) ? r.data : [];
-        setAttemptedIds(new Set(rows.map((sub) => sub.exam_id)));
+    if (!user?.id) return;
+    listMySubmissions(user.id)
+      .then((rows) => {
+        setAttemptedIds(new Set((rows || []).map((sub) => sub.exam_id)));
       })
       .catch((err) => console.error("Lỗi lấy thống kê:", err));
-  }, [token]);
+  }, [user?.id, token]);
 
   const toggleFavorite = (examId) => {
     setFavorites((prev) => {
@@ -302,38 +310,29 @@ export function StudentDashboard({
 export function StudentHistory({ token, exams = [], onTakeExam }) {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
   const [error, setError] = useState("");
   const [reviewId, setReviewId] = useState(null);
   const { toast } = useFeedback();
 
   const loadHistory = () => {
+    if (!user?.id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError("");
-    axios
-      .get(`${API}/submissions/my`, { headers: { Authorization: "Bearer " + token } })
-      .then(async (r) => {
-        const rows = Array.isArray(r.data) ? r.data : [];
-        const full = await Promise.all(
-          rows.map(async (s) => {
-            try {
-              const sc = await axios.get(`${API}/results/submission/${s.id}`, {
-                headers: { Authorization: "Bearer " + token }
-              });
-              return { ...s, score: sc.data?.score ?? null };
-            } catch {
-              return { ...s, score: null };
-            }
-          })
-        );
-        setHistory(full);
+    listMySubmissions(user.id)
+      .then((rows) => {
+        setHistory(Array.isArray(rows) ? rows : []);
       })
-      .catch(() => setError("Không thể tải bảng điểm. Vui lòng thử lại sau."))
+      .catch(() => setError("Không thể tải bảng điểm từ Firestore. Vui lòng thử lại sau."))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     loadHistory();
-  }, [token]);
+  }, [user?.id, token]);
 
   const examOf = (id) => exams.find((e) => e.id === id);
 
@@ -628,13 +627,10 @@ export function ExamReview({ token, submissionId, onClose }) {
   }, [onClose]);
 
   useEffect(() => {
-    axios
-      .get(`${API}/submissions/review/${submissionId}`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => setData(r.data))
+    getSubmissionReview(submissionId)
+      .then((r) => setData(r))
       .catch(() => setError("Không thể tải chi tiết bài làm."));
-  }, [submissionId, token]);
+  }, [submissionId]);
 
   const items = data?.review || [];
   const sections = QUESTION_TYPES.map((t) => ({
@@ -824,20 +820,13 @@ export function ExamTake({ token, examId, me, onClose }) {
       if (!data || isSubmitting) return;
       const vList = Array.isArray(overrideViolations) ? overrideViolations : latestViolations.current;
       const currentRemaining = latestTimeLeft.current;
-      axios
-        .post(
-          `${API}/submissions/autosave`,
-          {
-            exam_id: examId,
-            user_id: me.id,
-            answers: latestAnswers.current,
-            duration_seconds:
-              data.exam.duration * 60 - (currentRemaining < 0 ? 0 : currentRemaining),
-            violations: vList,
-            violation_count: vList.length
-          },
-          { headers: { Authorization: "Bearer " + token } }
-        )
+      saveExamDraft({
+        exam_id: examId,
+        user_id: me.id,
+        answers: latestAnswers.current,
+        remaining_seconds: currentRemaining < 0 ? 0 : currentRemaining,
+        violations: vList
+      })
         .then(() => {
           const now = new Date();
           setLastSavedText(
@@ -854,11 +843,10 @@ export function ExamTake({ token, examId, me, onClose }) {
   // A. TẢI ĐỀ, TRỘN CÂU TRONG TỪNG PHẦN VÀ KHÔI PHỤC NHÁP
   const fetchExamAndDraft = () => {
     setLoadError("");
-    axios
-      .get(`${API}/exams/${examId}`, { headers: { Authorization: "Bearer " + token } })
+    getExamForStudent(examId)
       .then(async (r) => {
         const shuffle = (array) => [...array].sort(() => Math.random() - 0.5);
-        const all = r.data.questions || [];
+        const all = r.questions || [];
         const sections = QUESTION_TYPES.map((t) => {
           const items = shuffle(
             all.filter((q) => (q.question_type || "multiple_choice") === t.value)
@@ -868,28 +856,25 @@ export function ExamTake({ token, examId, me, onClose }) {
           return { ...t, items };
         }).filter((s) => s.items.length > 0);
 
-        setData({ exam: r.data.exam, sections, questions: sections.flatMap((s) => s.items) });
-        if (!r.data.exam?.anti_cheat_enabled) {
+        setData({ exam: r.exam, sections, questions: sections.flatMap((s) => s.items) });
+        if (!r.exam?.anti_cheat_enabled) {
           setProctorStarted(true);
         }
 
-        const totalDuration = (r.data.exam?.duration || 50) * 60;
+        const totalDuration = (r.exam?.duration || 50) * 60;
         try {
-          const draftRes = await axios.get(`${API}/submissions/draft/${examId}/${me.id}`, {
-            headers: { Authorization: "Bearer " + token }
-          });
-          if (draftRes.data) {
+          const draft = await getExamDraft(examId, me.id);
+          if (draft) {
             const saved =
-              typeof draftRes.data.answers === "string"
-                ? JSON.parse(draftRes.data.answers)
-                : draftRes.data.answers;
+              typeof draft.answers === "string" ? JSON.parse(draft.answers) : draft.answers;
             setAnswers(saved || {});
-            const restoredViolations = Array.isArray(draftRes.data.violations)
-              ? draftRes.data.violations
-              : [];
+            const restoredViolations = Array.isArray(draft.violations) ? draft.violations : [];
             setDraftViolations(restoredViolations);
             latestViolations.current = restoredViolations;
-            const remain = totalDuration - (draftRes.data.duration_seconds || 0);
+            const remain =
+              draft.remaining_seconds !== undefined
+                ? Number(draft.remaining_seconds)
+                : totalDuration - (draft.duration_seconds || 0);
             setTimeLeft(remain > 0 ? remain : 0);
             setLastSavedText("Đã khôi phục bản nháp");
           } else {
@@ -905,7 +890,7 @@ export function ExamTake({ token, examId, me, onClose }) {
           setTimeLeft(totalDuration);
         }
       })
-      .catch(() => setLoadError("Không thể tải nội dung đề. Vui lòng kiểm tra kết nối và thử lại."));
+      .catch(() => setLoadError("Không thể tải nội dung đề từ Firestore. Vui lòng thử lại."));
   };
 
   useEffect(() => {
@@ -959,19 +944,15 @@ export function ExamTake({ token, examId, me, onClose }) {
     const vList = Array.isArray(overrideViolations) ? overrideViolations : latestViolations.current;
     const currentRemaining = latestTimeLeft.current;
     try {
-      await axios.post(
-        `${API}/submissions`,
-        {
-          exam_id: examId,
-          user_id: me.id,
-          answers: latestAnswers.current,
-          duration_seconds: data.exam.duration * 60 - (currentRemaining < 0 ? 0 : currentRemaining),
-          violations: vList,
-          violation_count: vList.length,
-          auto_submitted_reason: autoReason || (isAuto ? "timeout" : null)
-        },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await submitExamAndGrade({
+        exam_id: examId,
+        user_id: me.id,
+        answers: latestAnswers.current,
+        duration_seconds: data.exam.duration * 60 - (currentRemaining < 0 ? 0 : currentRemaining),
+        violations: vList,
+        violation_count: vList.length,
+        auto_submitted_reason: autoReason || (isAuto ? "timeout" : null)
+      });
       if (autoReason === "violation_limit") {
         toast.warning("Vượt quá số lần vi phạm quy chế cho phép. Hệ thống đã tự động thu bài.");
       } else {
@@ -1045,9 +1026,7 @@ export function ExamTake({ token, examId, me, onClose }) {
     });
     if (!ok) return;
     try {
-      await axios.delete(`${API}/submissions/draft/${examId}/${me.id}`, {
-        headers: { Authorization: "Bearer " + token }
-      });
+      await deleteExamDraft(examId, me.id);
       setAnswers({});
       setTimeLeft(data ? data.exam.duration * 60 : null);
       setLastSavedText("");

@@ -1,8 +1,7 @@
 import React, { useState } from "react";
-import axios from "axios";
-import { API } from "../config";
 import { EyeIcon, EyeOffIcon, LockIcon, SaveIcon } from "../components/Icons";
 import { useFeedback } from "../components/Feedback";
+import { updateMyProfile, changeMyPassword } from "../services/firebaseApi";
 
 const ROLE_LABELS = {
   student: "Học sinh THPT",
@@ -28,11 +27,11 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
     e.preventDefault();
     setSavingProfile(true);
     try {
-      await axios.patch(
-        `${API}/auth/profile`,
-        { full_name: fullName, class_name: className },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await updateMyProfile(user.uid || user.id, {
+        full_name: fullName,
+        email: user.email || "",
+        class_name: className
+      });
       toast.success("Đã lưu thông tin họ tên và lớp học.");
       if (onProfileUpdated) onProfileUpdated();
     } catch {
@@ -58,19 +57,14 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
 
     setLoading(true);
     try {
-      await axios.put(
-        `${API}/auth/change-password`,
-        { oldPassword, newPassword },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await changeMyPassword(oldPassword, newPassword);
       toast.success("Đã cập nhật mật khẩu thành công.");
       setOldPassword("");
       setNewPassword("");
       setConfirmPassword("");
     } catch (err) {
       const msg =
-        err.response?.data?.message ||
-        "Không thể đổi mật khẩu. Vui lòng kiểm tra lại mật khẩu cũ.";
+        err?.message || "Không thể đổi mật khẩu. Vui lòng kiểm tra lại mật khẩu cũ.";
       setError(msg);
       toast.error(msg);
     } finally {

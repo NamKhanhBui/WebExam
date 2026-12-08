@@ -1,10 +1,14 @@
 import React, { useState, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
-import axios from "axios";
-import { API } from "../config";
 import { GraduationCapIcon, EyeIcon, EyeOffIcon, XIcon } from "./Icons";
 import { useFeedback } from "./Feedback";
 import { useAuth, getHomeRouteByRole, isPathAllowedForRoles } from "../context/AuthContext";
+import {
+  loginWithFirebase,
+  registerWithFirebase,
+  sendFirebasePasswordReset
+} from "../services/firebaseApi";
+import { isFirebaseConfigured } from "../firebase";
 
 export function Login() {
   const [u, setU] = useState(localStorage.getItem("savedUsername") || "");
@@ -34,8 +38,7 @@ export function Login() {
 
     setLoading(true);
     try {
-      const r = await axios.post(`${API}/auth/login`, { username: u.trim(), password: p });
-      const loggedUser = r.data?.user;
+      const { token, user: loggedUser } = await loginWithFirebase(u.trim(), p);
 
       if (rememberMe) {
         localStorage.setItem("savedUsername", u.trim());
@@ -44,7 +47,7 @@ export function Login() {
       }
       localStorage.removeItem("savedPassword");
 
-      completeLogin(r.data.access_token, loggedUser);
+      completeLogin(token, loggedUser);
 
       const requestedPath = location.state?.from;
       const targetRoute =
@@ -55,9 +58,7 @@ export function Login() {
       navigate(targetRoute, { replace: true });
     } catch (err) {
       const serverMessage =
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        "Sai tên đăng nhập hoặc mật khẩu. Vui lòng kiểm tra lại.";
+        err?.message || "Sai tên đăng nhập hoặc mật khẩu. Vui lòng kiểm tra lại.";
       setError(serverMessage);
       toast.error(serverMessage);
     } finally {
@@ -65,15 +66,20 @@ export function Login() {
     }
   }
 
-  function handleForgotSubmit(e) {
+  async function handleForgotSubmit(e) {
     e.preventDefault();
     if (!forgotEmail.trim()) {
-      setForgotNotice("Vui lòng nhập địa chỉ email đã đăng ký với nhà trường.");
+      setForgotNotice("Vui lòng nhập địa chỉ email hoặc tên đăng nhập đã đăng ký.");
       return;
     }
-    setForgotNotice(
-      "Chưa kết nối máy chủ gửi thư tự động. Học sinh vui lòng báo giáo viên chủ nhiệm hoặc quản trị nhà trường để cấp lại mật khẩu."
-    );
+    try {
+      const sentEmail = await sendFirebasePasswordReset(forgotEmail.trim());
+      setForgotNotice(
+        `Đã gửi email đặt lại mật khẩu tới ${sentEmail} qua Firebase Authentication. Vui lòng kiểm tra hộp thư.`
+      );
+    } catch (err) {
+      setForgotNotice(err?.message || "Không thể gửi yêu cầu đặt lại mật khẩu.");
+    }
   }
 
   return (
@@ -91,6 +97,12 @@ export function Login() {
             Hệ thống tự động nhận diện vai trò và chuyển bạn về đúng phân khu: Học sinh (/student), Giáo viên (/teacher) hoặc Quản trị (/admin).
           </p>
         </div>
+
+        {!isFirebaseConfigured ? (
+          <div className="field-error" role="alert">
+            Chưa cấu hình khóa Firebase SDK. Vui lòng điền các biến <code className="code-chip">VITE_FIREBASE_*</code> trong tệp <code className="code-chip">frontend/.env</code>.
+          </div>
+        ) : null}
 
         <form className="stack-md" onSubmit={handleSubmit} noValidate>
           <div className="field">
@@ -301,28 +313,23 @@ export function Register() {
 
     setLoading(true);
     try {
-      const endpoint = isTeacherReg
-        ? `${API}/auth/register-teacher`
-        : `${API}/auth/register`;
-
-      await axios.post(endpoint, {
+      await registerWithFirebase({
         username: form.u.trim(),
         password: form.p,
         email: form.email.trim(),
         full_name: form.fn.trim(),
-        class_name: form.cls.trim() || null,
-        ...(isTeacherReg ? { invite_code: form.inviteCode.trim() } : {})
+        class_name: form.cls.trim(),
+        role: isTeacherReg ? "teacher" : "student",
+        invite_code: isTeacherReg ? form.inviteCode.trim() : ""
       });
       toast.success(
         isTeacherReg
-          ? "Đăng ký tài khoản Giáo viên thành công. Vui lòng đăng nhập."
-          : "Đăng ký tài khoản Học sinh thành công. Vui lòng đăng nhập."
+          ? "Đăng ký tài khoản Giáo viên thành công."
+          : "Đăng ký tài khoản Học sinh thành công."
       );
       navigate("/login", { replace: true });
     } catch (err) {
-      const msg =
-        err?.response?.data?.error ||
-        "Không thể đăng ký. Tên đăng nhập hoặc email đã được sử dụng.";
+      const msg = err?.message || "Không thể đăng ký. Tên đăng nhập hoặc email đã được sử dụng.";
       setError(msg);
     } finally {
       setLoading(false);

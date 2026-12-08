@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
-import axios from "axios";
-import { API } from "../../config";
 import { useAuth } from "../../context/AuthContext";
+import { listAllUsers, listAllViolations } from "../../services/firebaseApi";
 import {
   UserIcon,
   FolderIcon,
@@ -21,19 +20,13 @@ export function AdminOverview({ exams, examsLoading }) {
     let active = true;
     setLoading(true);
     Promise.all([
-      axios
-        .get(`${API}/auth/users`, { headers: { Authorization: "Bearer " + token } })
-        .catch(() => ({ data: [] })),
-      axios
-        .get(`${API}/submissions/admin/violations`, {
-          headers: { Authorization: "Bearer " + token }
-        })
-        .catch(() => ({ data: [] }))
+      listAllUsers().catch(() => []),
+      listAllViolations().catch(() => [])
     ])
       .then(([uRes, vRes]) => {
         if (!active) return;
-        setUsers(Array.isArray(uRes.data) ? uRes.data : []);
-        setViolations(Array.isArray(vRes.data) ? vRes.data : []);
+        setUsers(Array.isArray(uRes) ? uRes : []);
+        setViolations(Array.isArray(vRes) ? vRes : []);
       })
       .finally(() => {
         if (active) setLoading(false);

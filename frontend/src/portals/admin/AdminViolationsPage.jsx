@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from "react";
-import axios from "axios";
-import { API } from "../../config";
 import { useAuth } from "../../context/AuthContext";
+import {
+  listAllViolations,
+  listExams,
+  listAllUsers
+} from "../../services/firebaseApi";
 import {
   RefreshCwIcon,
   DownloadIcon,
@@ -35,21 +38,13 @@ export function AdminViolationsPage() {
     setLoading(true);
     setError("");
     Promise.all([
-      axios.get(`${API}/submissions/admin/violations`, {
-        headers: { Authorization: "Bearer " + token }
-      }),
-      axios.get(`${API}/exams`, {
-        headers: { Authorization: "Bearer " + token }
-      }),
-      axios
-        .get(`${API}/auth/users`, {
-          headers: { Authorization: "Bearer " + token }
-        })
-        .catch(() => ({ data: [] }))
+      listAllViolations(),
+      listExams(),
+      listAllUsers().catch(() => [])
     ])
       .then(([vRes, eRes, uRes]) => {
-        setViolationRows(Array.isArray(vRes.data) ? vRes.data : []);
-        const exArr = Array.isArray(eRes.data) ? eRes.data : [];
+        setViolationRows(Array.isArray(vRes) ? vRes : []);
+        const exArr = Array.isArray(eRes) ? eRes : [];
         setExamsList(exArr);
         const eMap = {};
         exArr.forEach((e) => {
@@ -58,14 +53,14 @@ export function AdminViolationsPage() {
         setExamsMap(eMap);
 
         const uMap = {};
-        if (Array.isArray(uRes.data)) {
-          uRes.data.forEach((u) => {
+        if (Array.isArray(uRes)) {
+          uRes.forEach((u) => {
             uMap[u.id] = u;
           });
         }
         setUsersById(uMap);
       })
-      .catch(() => setError("Không thể tải nhật ký vi phạm chống gian lận."))
+      .catch(() => setError("Không thể tải nhật ký vi phạm chống gian lận từ Firestore."))
       .finally(() => setLoading(false));
   };
 

@@ -1,0 +1,532 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (THPT GDPT 2018 Online Exam System)
+// ===============================================================
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - id: string (optional, 1..128, immutable, must equal uid)
+//   - uid: string (required, 1..128, immutable, must equal doc ID)
+//   - username: string (required, 1..64, immutable for non-admin)
+//   - email: string (required, valid email or empty on profile update, <= 254)
+//   - full_name: string (optional, 0..120)
+//   - class_name: string (optional, 0..60)
+//   - roles: list<string> (required, size 1..3, values in ['student', 'teacher', 'admin'], immutable for non-admin)
+//   - created_at: timestamp (optional, immutable)
+//   - updated_at: timestamp (optional)
+//
+// Collection: exams
+// Document ID: auto-generated {examId}
+// Fields:
+//   - title: string (required, 1..300)
+//   - subject: string (required, 1..100)
+//   - grade_level: string (required, 1..20)
+//   - duration: number (required, 1..360 minutes)
+//   - anti_cheat_enabled: bool (required)
+//   - max_violations: number (required, 1..20)
+//   - created_by: string (required, 1..128, immutable)
+//   - mc_count: number (required, 0..500)
+//   - tf_count: number (required, 0..500)
+//   - sa_count: number (required, 0..500)
+//   - question_count: number (required, 0..500)
+//   - created_at: timestamp (optional, immutable)
+//   - updated_at: timestamp (optional)
+//
+// Subcollection: exams/{examId}/questions
+// Document ID: auto-generated {questionId}
+// Fields:
+//   - text: string (required, 1..15000, KaTeX supported)
+//   - question_type: string (required, in ['multiple_choice', 'true_false', 'short_answer'])
+//   - points: number (required, > 0 && <= 10)
+//   - order_index: number (required, 0..1000)
+//   - options: list<map> (required, size <= 10)
+//   - short_answer: string | null (optional, <= 200)
+//   - explanation: string | null (optional, <= 15000)
+//   - svgCode / svg_code: string | null (optional, <= 100000)
+//   - imageUrl / image_url: string | null (optional, valid http(s) URL <= 2048)
+//   - imageNote / image_note: string | null (optional, <= 1000)
+//   - created_at: timestamp (optional, immutable)
+//   - updated_at: timestamp (optional)
+//
+// Collection: question_banks
+// Document ID: auto-generated {bankId}
+// Fields:
+//   - subject: string (required, 1..100)
+//   - grade_level: string (required, 1..20)
+//   - question_type: string (required, in ['multiple_choice', 'true_false', 'short_answer'])
+//   - text: string (required, 1..15000)
+//   - options: list<map> (required, size <= 10)
+//   - short_answer: string | null (optional, <= 200)
+//   - explanation: string | null (optional, <= 15000)
+//   - svgCode / svg_code: string | null (optional, <= 100000)
+//   - imageUrl / image_url: string | null (optional, valid http(s) URL <= 2048)
+//   - imageNote / image_note: string | null (optional, <= 1000)
+//   - created_by: string (required, 1..128, immutable)
+//   - created_at: timestamp (optional, immutable)
+//   - updated_at: timestamp (optional)
+//
+// Collection: drafts
+// Document ID: {examId}_{uid}
+// Fields:
+//   - exam_id: string (required, 1..128, immutable)
+//   - user_id: string (required, 1..128, immutable)
+//   - answers: map (required, size <= 200)
+//   - remaining_seconds: number (required, 0..21600)
+//   - violations: list (required, size <= 100)
+//   - updated_at: timestamp (optional)
+//
+// Collection: submissions
+// Document ID: auto-generated {submissionId}
+// Fields:
+//   - exam_id: string (required, 1..128, immutable)
+//   - title: string (required, 0..300, immutable)
+//   - subject: string (required, 0..100, immutable)
+//   - grade_level: string (required, 1..20, immutable)
+//   - user_id: string (required, 1..128, immutable)
+//   - answers: map (required, size <= 200, immutable)
+//   - duration_seconds: number (required, 0..86400, immutable)
+//   - violations: list (required, size <= 100, immutable)
+//   - violation_count: number (required, 0..100, immutable)
+//   - auto_submitted_reason: string | null (optional, <= 300, immutable)
+//   - score: number (required, 0..10)
+//   - raw_earned: number (required, 0..500)
+//   - raw_max: number (required, 0..500)
+//   - breakdown: map (required, keys only in ['multiple_choice', 'true_false', 'short_answer'])
+//   - review: list (required, size <= 200)
+//   - created_at: timestamp (optional, immutable)
+//   - regraded_at: timestamp (optional, only set by teacher/admin on update)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & RBAC Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() &&
+        'uid' in resource.data &&
+        request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasStoredRole(role) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'roles' in getUserDoc().data &&
+        getUserDoc().data.roles is list &&
+        role in getUserDoc().data.roles;
+    }
+
+    // Authority derived from Auth custom claims (preferred) or verified users/{uid}.roles
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.get('admin', false) == true ||
+        ('roles' in request.auth.token &&
+          request.auth.token.roles is list &&
+          'admin' in request.auth.token.roles) ||
+        hasStoredRole('admin')
+      );
+    }
+
+    function isTeacher() {
+      return isAuthenticated() && (
+        request.auth.token.get('teacher', false) == true ||
+        ('roles' in request.auth.token &&
+          request.auth.token.roles is list &&
+          'teacher' in request.auth.token.roles) ||
+        hasStoredRole('teacher')
+      );
+    }
+
+    function isTeacherOrAdmin() {
+      return isAdmin() || isTeacher();
+    }
+
+    // ===============================================================
+    // Generic Validation Helper Functions
+    // ===============================================================
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen);
+    }
+
+    function isValidNullableString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidNullableUrl(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidUrl(data[field]);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidQuestionType(qType) {
+      return qType in ['multiple_choice', 'true_false', 'short_answer'];
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data, uid) {
+      return hasOnlyAllowedFields([
+          'id', 'uid', 'username', 'email', 'full_name', 'class_name',
+          'roles', 'created_at', 'updated_at'
+        ]) &&
+        hasRequiredFields(['uid', 'username', 'email', 'roles']) &&
+        data.uid is string && data.uid == uid &&
+        (!('id' in data) || (data.id is string && data.id == uid)) &&
+        isValidString(data.username, 1, 64) &&
+        (data.email == '' || isValidEmail(data.email)) &&
+        isValidOptionalString(data, 'full_name', 0, 120) &&
+        isValidOptionalString(data, 'class_name', 0, 60) &&
+        data.roles is list &&
+        data.roles.size() >= 1 &&
+        data.roles.size() <= 3 &&
+        data.roles.hasOnly(['student', 'teacher', 'admin']) &&
+        isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
+    function isValidExam(data) {
+      return hasOnlyAllowedFields([
+          'title', 'subject', 'grade_level', 'duration',
+          'anti_cheat_enabled', 'max_violations', 'created_by',
+          'mc_count', 'tf_count', 'sa_count', 'question_count',
+          'created_at', 'updated_at'
+        ]) &&
+        hasRequiredFields([
+          'title', 'subject', 'grade_level', 'duration',
+          'anti_cheat_enabled', 'max_violations', 'created_by',
+          'mc_count', 'tf_count', 'sa_count', 'question_count'
+        ]) &&
+        isValidString(data.title, 1, 300) &&
+        isValidString(data.subject, 1, 100) &&
+        isValidString(data.grade_level, 1, 20) &&
+        isNumberInRange(data.duration, 1, 360) &&
+        data.anti_cheat_enabled is bool &&
+        isNumberInRange(data.max_violations, 1, 20) &&
+        isValidString(data.created_by, 1, 128) &&
+        isNumberInRange(data.mc_count, 0, 500) &&
+        isNumberInRange(data.tf_count, 0, 500) &&
+        isNumberInRange(data.sa_count, 0, 500) &&
+        isNumberInRange(data.question_count, 0, 500) &&
+        isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
+    function isValidExamQuestion(data) {
+      return hasOnlyAllowedFields([
+          'text', 'question_type', 'points', 'order_index', 'options',
+          'short_answer', 'explanation',
+          'svgCode', 'svg_code', 'imageUrl', 'image_url', 'imageNote', 'image_note',
+          'created_at', 'updated_at'
+        ]) &&
+        hasRequiredFields(['text', 'question_type', 'points', 'order_index', 'options']) &&
+        isValidString(data.text, 1, 15000) &&
+        isValidQuestionType(data.question_type) &&
+        data.points is number && data.points > 0 && data.points <= 10 &&
+        isNumberInRange(data.order_index, 0, 1000) &&
+        data.options is list && data.options.size() <= 10 &&
+        isValidNullableString(data, 'short_answer', 200) &&
+        isValidNullableString(data, 'explanation', 15000) &&
+        isValidNullableString(data, 'svgCode', 100000) &&
+        isValidNullableString(data, 'svg_code', 100000) &&
+        isValidNullableUrl(data, 'imageUrl') &&
+        isValidNullableUrl(data, 'image_url') &&
+        isValidNullableString(data, 'imageNote', 1000) &&
+        isValidNullableString(data, 'image_note', 1000) &&
+        isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
+    function isValidBankQuestion(data) {
+      return hasOnlyAllowedFields([
+          'subject', 'grade_level', 'question_type', 'text', 'options',
+          'short_answer', 'explanation',
+          'svgCode', 'svg_code', 'imageUrl', 'image_url', 'imageNote', 'image_note',
+          'created_by', 'created_at', 'updated_at'
+        ]) &&
+        hasRequiredFields(['subject', 'grade_level', 'question_type', 'text', 'options', 'created_by']) &&
+        isValidString(data.subject, 1, 100) &&
+        isValidString(data.grade_level, 1, 20) &&
+        isValidQuestionType(data.question_type) &&
+        isValidString(data.text, 1, 15000) &&
+        data.options is list && data.options.size() <= 10 &&
+        isValidNullableString(data, 'short_answer', 200) &&
+        isValidNullableString(data, 'explanation', 15000) &&
+        isValidNullableString(data, 'svgCode', 100000) &&
+        isValidNullableString(data, 'svg_code', 100000) &&
+        isValidNullableUrl(data, 'imageUrl') &&
+        isValidNullableUrl(data, 'image_url') &&
+        isValidNullableString(data, 'imageNote', 1000) &&
+        isValidNullableString(data, 'image_note', 1000) &&
+        isValidString(data.created_by, 1, 128) &&
+        isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
+    function isValidDraft(data) {
+      return hasOnlyAllowedFields([
+          'exam_id', 'user_id', 'answers', 'remaining_seconds', 'violations', 'updated_at'
+        ]) &&
+        hasRequiredFields(['exam_id', 'user_id', 'answers', 'remaining_seconds', 'violations']) &&
+        isValidString(data.exam_id, 1, 128) &&
+        isValidString(data.user_id, 1, 128) &&
+        data.answers is map && data.answers.size() <= 200 &&
+        isNumberInRange(data.remaining_seconds, 0, 21600) &&
+        data.violations is list && data.violations.size() <= 100 &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
+    function isValidSubmission(data) {
+      return hasOnlyAllowedFields([
+          'exam_id', 'title', 'subject', 'grade_level', 'user_id',
+          'answers', 'duration_seconds', 'violations', 'violation_count',
+          'auto_submitted_reason', 'score', 'raw_earned', 'raw_max',
+          'breakdown', 'review', 'created_at', 'regraded_at'
+        ]) &&
+        hasRequiredFields([
+          'exam_id', 'title', 'subject', 'grade_level', 'user_id',
+          'answers', 'duration_seconds', 'violations', 'violation_count',
+          'score', 'raw_earned', 'raw_max', 'breakdown', 'review'
+        ]) &&
+        isValidString(data.exam_id, 1, 128) &&
+        isValidString(data.title, 0, 300) &&
+        isValidString(data.subject, 0, 100) &&
+        isValidString(data.grade_level, 1, 20) &&
+        isValidString(data.user_id, 1, 128) &&
+        data.answers is map && data.answers.size() <= 200 &&
+        isNumberInRange(data.duration_seconds, 0, 86400) &&
+        data.violations is list && data.violations.size() <= 100 &&
+        isNumberInRange(data.violation_count, 0, 100) &&
+        isValidNullableString(data, 'auto_submitted_reason', 300) &&
+        isNumberInRange(data.score, 0, 10) &&
+        isNumberInRange(data.raw_earned, 0, 500) &&
+        isNumberInRange(data.raw_max, 0, 500) &&
+        data.breakdown is map &&
+        data.breakdown.keys().hasOnly(['multiple_choice', 'true_false', 'short_answer']) &&
+        data.review is list && data.review.size() <= 200 &&
+        isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'regraded_at');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Users
+    // NOTE: Unauthenticated `list` is permitted solely for login/registration
+    // username lookup (`resolveEmailFromIdentifier` / duplicate username check).
+    // For production hardening, move username -> email mapping to a separate
+    // `usernames/{username}` collection or Cloud Function so `users` requires auth.
+    match /users/{uid} {
+      allow get: if isOwner(uid) || isTeacherOrAdmin();
+      allow list: if isTeacherOrAdmin() || !isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidUser(request.resource.data, uid) &&
+        isValidEmail(request.resource.data.email) &&
+        (
+          (
+            isOwner(uid) &&
+            uidUnchanged() &&
+            (
+              request.resource.data.roles == ['student'] ||
+              request.resource.data.roles == ['teacher']
+            )
+          ) ||
+          isAdmin()
+        );
+
+      allow update: if isAuthenticated() &&
+        isValidUser(request.resource.data, uid) &&
+        uidNotModified() &&
+        (
+          (
+            isOwner(uid) &&
+            isDocOwner() &&
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['full_name', 'email', 'class_name', 'updated_at']) &&
+            request.resource.data.roles == resource.data.roles &&
+            areImmutableFieldsUnchanged(['uid', 'id', 'username', 'roles', 'created_at'])
+          ) ||
+          (
+            isAdmin() &&
+            areImmutableFieldsUnchanged(['uid', 'id', 'created_at'])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // 2. Exams & Questions Subcollection
+    match /exams/{examId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isTeacherOrAdmin() &&
+        isValidExam(request.resource.data) &&
+        request.resource.data.created_by == request.auth.uid;
+
+      allow update: if isTeacherOrAdmin() &&
+        isValidExam(request.resource.data) &&
+        areImmutableFieldsUnchanged(['created_by', 'created_at']);
+
+      allow delete: if isTeacherOrAdmin();
+
+      match /questions/{questionId} {
+        allow read: if isAuthenticated();
+
+        allow create: if isTeacherOrAdmin() &&
+          exists(/databases/$(database)/documents/exams/$(examId)) &&
+          isValidExamQuestion(request.resource.data);
+
+        allow update: if isTeacherOrAdmin() &&
+          exists(/databases/$(database)/documents/exams/$(examId)) &&
+          isValidExamQuestion(request.resource.data) &&
+          areImmutableFieldsUnchanged(['created_at']);
+
+        allow delete: if isTeacherOrAdmin();
+      }
+    }
+
+    // 3. Question Banks (Teacher & Admin only)
+    match /question_banks/{bankId} {
+      allow read: if isTeacherOrAdmin();
+
+      allow create: if isTeacherOrAdmin() &&
+        isValidBankQuestion(request.resource.data) &&
+        request.resource.data.created_by == request.auth.uid;
+
+      allow update: if isTeacherOrAdmin() &&
+        isValidBankQuestion(request.resource.data) &&
+        areImmutableFieldsUnchanged(['created_by', 'created_at']);
+
+      allow delete: if isTeacherOrAdmin();
+    }
+
+    // 4. Exam Drafts (Doc ID format: ${examId}_${uid})
+    match /drafts/{draftId} {
+      // Allow owner to get even when draft does not exist yet (resource == null)
+      allow get: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && resource.data.user_id == request.auth.uid) ||
+        (resource == null && draftId.matches('^.+_' + request.auth.uid + '$'))
+      );
+
+      allow list: if isAuthenticated() && (
+        isAdmin() ||
+        resource.data.user_id == request.auth.uid
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidDraft(request.resource.data) &&
+        draftId == request.resource.data.exam_id + '_' + request.resource.data.user_id &&
+        (request.resource.data.user_id == request.auth.uid || isAdmin());
+
+      allow update: if isAuthenticated() &&
+        isValidDraft(request.resource.data) &&
+        areImmutableFieldsUnchanged(['exam_id', 'user_id']) &&
+        (resource.data.user_id == request.auth.uid || isAdmin());
+
+      allow delete: if isAuthenticated() && (
+        resource.data.user_id == request.auth.uid || isAdmin()
+      );
+    }
+
+    // 5. Submissions
+    match /submissions/{submissionId} {
+      allow read: if isAuthenticated() && (
+        resource.data.user_id == request.auth.uid || isTeacherOrAdmin()
+      );
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.user_id == request.auth.uid &&
+        isValidSubmission(request.resource.data) &&
+        !('regraded_at' in request.resource.data);
+
+      // Only Teacher/Admin may update submissions, and only grading fields (regrade)
+      allow update: if isTeacherOrAdmin() &&
+        isValidSubmission(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['score', 'raw_earned', 'raw_max', 'breakdown', 'review', 'regraded_at']) &&
+        areImmutableFieldsUnchanged([
+          'exam_id', 'title', 'subject', 'grade_level', 'user_id',
+          'answers', 'duration_seconds', 'violations', 'violation_count',
+          'auto_submitted_reason', 'created_at'
+        ]);
+
+      allow delete: if isAdmin();
+    }
+
+    // Default Deny All Other Paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

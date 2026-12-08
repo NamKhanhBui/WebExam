@@ -1,0 +1,664 @@
+import JSZip from "jszip";
+import * as mammoth from "mammoth";
+import { parseExamDocument, STYLE_MARKERS } from "./examImportParser.js";
+
+function decodeXmlEntities(str) {
+  if (!str) return "";
+  return str
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function parseHexRgb(hex) {
+  if (!hex || typeof hex !== "string") return null;
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16)
+  };
+}
+
+// Kiểm tra màu nền tô sáng (highlight / shading) khác màu trắng hoặc xám nhạt
+function isHighlightFillHex(hex) {
+  if (!hex) return false;
+  const low = hex.toLowerCase();
+  if (low === "auto" || low === "none" || low === "ffffff" || low === "000000") return false;
+  const rgb = parseHexRgb(low);
+  if (!rgb) return false;
+  const max = Math.max(rgb.r, rgb.g, rgb.b);
+  const min = Math.min(rgb.r, rgb.g, rgb.b);
+  // Bỏ qua màu xám nhạt trang trí bảng (r≈g≈b > 220)
+  if (max - min < 18 && min > 215) return false;
+  return max - min >= 18 || (max < 245 && min > 120);
+}
+
+// Kiểm tra màu chữ nổi bật (đỏ, xanh dương, xanh lá, cam...) khác màu đen/xám văn bản thường
+function isAccentTextColorHex(hex) {
+  if (!hex) return false;
+  const low = hex.toLowerCase();
+  if (low === "auto" || low === "none" || low === "000000") return false;
+  const rgb = parseHexRgb(low);
+  if (!rgb) return false;
+  const max = Math.max(rgb.r, rgb.g, rgb.b);
+  const min = Math.min(rgb.r, rgb.g, rgb.b);
+  if (max < 95 && max - min < 35) return false; // đen / xám đậm
+  if (max - min < 30) return false; // xám trung tính
+  return true;
+}
+
+function wrapWithStyles(text, { highlight, underline, color, bold }) {
+  if (!text) return "";
+  let out = text;
+  if (bold) out = `${STYLE_MARKERS.B_START}${out}${STYLE_MARKERS.B_END}`;
+  if (color) out = `${STYLE_MARKERS.CLR_START}${out}${STYLE_MARKERS.CLR_END}`;
+  if (underline) out = `${STYLE_MARKERS.UL_START}${out}${STYLE_MARKERS.UL_END}`;
+  if (highlight) out = `${STYLE_MARKERS.HL_START}${out}${STYLE_MARKERS.HL_END}`;
+  return out;
+}
+
+function extractParagraphRuns(pXml, inheritedHighlight = false) {
+  // Kiểm tra shading cấp đoạn văn <w:pPr><w:shd w:fill="..."/></w:pPr>
+  const pPrMatch = pXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/);
+  let paraHighlight = inheritedHighlight;
+  if (pPrMatch) {
+    const shd = pPrMatch[1].match(/<w:shd\b[^>]*w:fill="([^"]+)"/);
+    if (shd && isHighlightFillHex(shd[1])) paraHighlight = true;
+  }
+
+  let result = "";
+  const runRe = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>|<w:hyperlink\b[^>]*>([\s\S]*?)<\/w:hyperlink>/g;
+  let rm;
+
+  const processSingleRun = (rBody) => {
+    const rPrMatch = rBody.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
+    const rPr = rPrMatch ? rPrMatch[1] : "";
+
+    const hlAttr = rPr.match(/<w:highlight\b[^>]*w:val="([^"]+)"/);
+    const hasRunHl = Boolean(hlAttr && !/^(?:none|white)$/i.test(hlAttr[1]));
+
+    const shdAttr = rPr.match(/<w:shd\b[^>]*w:fill="([^"]+)"/);
+    const hasShdHl = Boolean(shdAttr && isHighlightFillHex(shdAttr[1]));
+
+    const uAttr = rPr.match(/<w:u\b[^>]*w:val="([^"]+)"/);
+    const hasUl = Boolean(uAttr && !/^none$/i.test(uAttr[1])) || /<w:u\s*\/>/.test(rPr);
+
+    const clrAttr = rPr.match(/<w:color\b[^>]*w:val="([^"]+)"/);
+    const hasClr = Boolean(clrAttr && isAccentTextColorHex(clrAttr[1]));
+
+    const bDisable = /<w:b\b[^>]*w:val="(?:0|false|none)"/i.test(rPr);
+    const hasBold = !bDisable && /<w:b(?:\s+[^>]*)?\/?>/.test(rPr);
+
+    let runText = "";
+    const tokenRe = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>/g;
+    let tm;
+    while ((tm = tokenRe.exec(rBody)) !== null) {
+      if (tm[1] !== undefined) {
+        runText += decodeXmlEntities(tm[1]);
+      } else if (tm[0].startsWith("<w:tab")) {
+        runText += "   ";
+      } else {
+        runText += "\n";
+      }
+    }
+
+    // Hỗ trợ công thức OMML cơ bản <m:t> nếu có ngoài <w:r>
+    if (!runText) return "";
+    if (!runText.trim()) return runText;
+
+    return wrapWithStyles(runText, {
+      highlight: paraHighlight || hasRunHl || hasShdHl,
+      underline: hasUl,
+      color: hasClr,
+      bold: hasBold
+    });
+  };
+
+  while ((rm = runRe.exec(pXml)) !== null) {
+    if (rm[1] !== undefined) {
+      result += processSingleRun(rm[1]);
+    } else if (rm[2] !== undefined) {
+      const innerRe = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
+      let im;
+      while ((im = innerRe.exec(rm[2])) !== null) {
+        result += processSingleRun(im[1]);
+      }
+    }
+  }
+
+  // Nếu đoạn có công thức Word Equation (<m:oMath>) xen kẽ, gom <m:t> dự phòng khi đoạn rỗng
+  if (!result.trim() && /<m:t\b/.test(pXml)) {
+    const mathTokens = Array.from(pXml.matchAll(/<m:t(?:\s+[^>]*)?>([\s\S]*?)<\/m:t>/g)).map((m) =>
+      decodeXmlEntities(m[1])
+    );
+    result = mathTokens.join("");
+  }
+
+  return result;
+}
+
+export function extractDocxXmlContent(documentXml) {
+  const lines = [];
+  const tables = [];
+
+  const bodyMatch = documentXml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/);
+  const bodyXml = bodyMatch ? bodyMatch[1] : documentXml;
+
+  // Quét tuần tự theo đúng thứ tự xuất hiện của <w:p> và <w:tbl> ở cấp <w:body>
+  let pos = 0;
+  while (pos < bodyXml.length) {
+    const nextP = bodyXml.indexOf("<w:p", pos);
+    const nextTbl = bodyXml.indexOf("<w:tbl", pos);
+
+    if (nextP === -1 && nextTbl === -1) break;
+
+    if (nextTbl !== -1 && (nextP === -1 || nextTbl < nextP)) {
+      // Tìm điểm đóng </w:tbl> khớp cấp (hỗ trợ bảng lồng nhau)
+      let depth = 0;
+      let cursor = nextTbl;
+      let tblEnd = -1;
+      const tblTagRe = /<w:tbl(?:\s|>)|<\/w:tbl>/g;
+      tblTagRe.lastIndex = nextTbl;
+      let tm;
+      while ((tm = tblTagRe.exec(bodyXml)) !== null) {
+        if (tm[0].startsWith("<w:tbl")) depth++;
+        else {
+          depth--;
+          if (depth === 0) {
+            tblEnd = tm.index + tm[0].length;
+            break;
+          }
+        }
+        cursor = tblTagRe.lastIndex;
+      }
+      if (tblEnd === -1) tblEnd = Math.max(cursor, nextTbl + 6);
+
+      const tblXml = bodyXml.slice(nextTbl, tblEnd);
+      const parsedTable = [];
+      const rowRe = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
+      let trm;
+      while ((trm = rowRe.exec(tblXml)) !== null) {
+        const rowCells = [];
+        const cellRe = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
+        let tcm;
+        while ((tcm = cellRe.exec(trm[1])) !== null) {
+          const tcXml = tcm[1];
+          const tcPrMatch = tcXml.match(/<w:tcPr\b[^>]*>([\s\S]*?)<\/w:tcPr>/);
+          let cellHighlight = false;
+          if (tcPrMatch) {
+            const shd = tcPrMatch[1].match(/<w:shd\b[^>]*w:fill="([^"]+)"/);
+            if (shd && isHighlightFillHex(shd[1])) cellHighlight = true;
+          }
+          const cellParas = [];
+          const pRe = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g;
+          let pm;
+          while ((pm = pRe.exec(tcXml)) !== null) {
+            const pText = extractParagraphRuns(pm[1], cellHighlight).trim();
+            if (pText) cellParas.push(pText);
+          }
+          rowCells.push(cellParas.join(" "));
+        }
+        if (rowCells.some((c) => c.trim().length > 0)) {
+          parsedTable.push(rowCells);
+          // Đẩy cả hàng bảng vào luồng dòng văn bản để hỗ trợ đề trình bày phương án A/B/C/D trong bảng 2x2
+          lines.push(rowCells.filter((c) => c.trim().length > 0).join("   "));
+        }
+      }
+      if (parsedTable.length > 0) {
+        tables.push(parsedTable);
+      }
+      pos = tblEnd;
+    } else {
+      // Xử lý <w:p ...>...</w:p>
+      const charAfter = bodyXml[nextP + 4];
+      if (charAfter !== ">" && charAfter !== " " && charAfter !== "/") {
+        // Tránh nhầm <w:pPr>, <w:pgSz>...
+        pos = nextP + 4;
+        continue;
+      }
+      if (charAfter === "/") {
+        pos = bodyXml.indexOf(">", nextP) + 1;
+        continue;
+      }
+      const pClose = bodyXml.indexOf("</w:p>", nextP);
+      if (pClose === -1) break;
+      const pXml = bodyXml.slice(nextP, pClose + 6);
+      const pText = extractParagraphRuns(pXml, false);
+      if (pText && pText.trim()) {
+        for (const sub of pText.split("\n")) {
+          if (sub.trim()) lines.push(sub.trim());
+        }
+      }
+      pos = pClose + 6;
+    }
+  }
+
+  return { lines, tables };
+}
+
+export async function extractFromDocxBuffer(arrayBuffer) {
+  try {
+    const zip = await JSZip.loadAsync(arrayBuffer);
+    const docEntry = zip.file("word/document.xml");
+    if (docEntry) {
+      const xml = await docEntry.async("string");
+      const extracted = extractDocxXmlContent(xml);
+      if (extracted.lines.length > 0) {
+        return extracted;
+      }
+    }
+  } catch {
+    // Fallback sang mammoth nếu cấu trúc zip đặc biệt
+  }
+
+  const fallback = await mammoth.extractRawText({ arrayBuffer });
+  const rawLines = String(fallback?.value || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return { lines: rawLines, tables: [] };
+}
+
+function multiplyMatrix(m1, m2) {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5]
+  ];
+}
+
+function isHighlightRgbFloat(r, g, b) {
+  // Chuẩn hóa về [0..1] nếu PDF trả [0..255]
+  const nr = r > 1 ? r / 255 : r;
+  const ng = g > 1 ? g / 255 : g;
+  const nb = b > 1 ? b / 255 : b;
+  const max = Math.max(nr, ng, nb);
+  const min = Math.min(nr, ng, nb);
+  if (max > 0.96 && min > 0.92) return false; // trắng
+  if (max < 0.25) return false; // đen
+  if (max - min < 0.1 && min > 0.82) return false; // xám nhạt
+  return max - min >= 0.12 && max >= 0.45;
+}
+
+function rectsOverlap(itemBox, rectBox) {
+  const ix1 = itemBox.x;
+  const iy1 = itemBox.y;
+  const ix2 = itemBox.x + Math.max(itemBox.w, 4);
+  const iy2 = itemBox.y + Math.max(itemBox.h, 6);
+
+  const rx1 = Math.min(rectBox[0], rectBox[2]);
+  const ry1 = Math.min(rectBox[1], rectBox[3]);
+  const rx2 = Math.max(rectBox[0], rectBox[2]);
+  const ry2 = Math.max(rectBox[1], rectBox[3]);
+
+  const overlapX = Math.max(0, Math.min(ix2, rx2) - Math.max(ix1, rx1));
+  const overlapY = Math.max(0, Math.min(iy2, ry2) - Math.max(iy1, ry1));
+  if (overlapX <= 0 || overlapY <= 0) return false;
+
+  const itemW = Math.max(ix2 - ix1, 1);
+  const itemH = Math.max(iy2 - iy1, 1);
+  return overlapX / itemW >= 0.35 && overlapY / itemH >= 0.3;
+}
+
+let pdfjsPromise = null;
+async function loadPdfJs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = import("pdfjs-dist/legacy/build/pdf.js").then((mod) => {
+      const pdfjsLib = mod.default || mod;
+      if (typeof window !== "undefined" && pdfjsLib.GlobalWorkerOptions) {
+        try {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+            "pdfjs-dist/legacy/build/pdf.worker.min.js",
+            import.meta.url
+          ).toString();
+        } catch {
+          // ignore worker URL resolution in non-Vite test runners
+        }
+      }
+      return pdfjsLib;
+    });
+  }
+  return pdfjsPromise;
+}
+
+function isAccentRgbFloat(r, g, b) {
+  const nr = r > 1 ? r / 255 : r;
+  const ng = g > 1 ? g / 255 : g;
+  const nb = b > 1 ? b / 255 : b;
+  const max = Math.max(nr, ng, nb);
+  const min = Math.min(nr, ng, nb);
+  if (max < 0.32 && max - min < 0.15) return false; // đen / xám đậm
+  if (max > 0.94 && min > 0.9) return false; // trắng
+  return max - min >= 0.22;
+}
+
+async function extractPdfStyleRegions(page, OPS) {
+  const highlightRects = [];
+  const underlineRects = [];
+  const colorPoints = [];
+
+  try {
+    const opList = await page.getOperatorList();
+    let ctm = [1, 0, 0, 1, 0, 0];
+    let tm = [1, 0, 0, 1, 0, 0];
+    let tlm = [1, 0, 0, 1, 0, 0];
+    const stack = [];
+    let fillRgb = [0, 0, 0];
+    let strokeRgb = [0, 0, 0];
+    let pendingRects = [];
+
+    const isArrayLike = (v) => Boolean(v && typeof v.length === "number");
+
+    for (let i = 0; i < opList.fnArray.length; i++) {
+      const fn = opList.fnArray[i];
+      const args = opList.argsArray[i];
+
+      if (fn === OPS.save) {
+        stack.push({ ctm: [...ctm], fillRgb: [...fillRgb], strokeRgb: [...strokeRgb] });
+      } else if (fn === OPS.restore) {
+        const prev = stack.pop();
+        if (prev) {
+          ctm = prev.ctm;
+          fillRgb = prev.fillRgb;
+          strokeRgb = prev.strokeRgb;
+        }
+      } else if (fn === OPS.transform && isArrayLike(args) && args.length >= 6) {
+        ctm = multiplyMatrix(ctm, args);
+      } else if (fn === OPS.setFillRGBColor && isArrayLike(args) && args.length >= 3) {
+        fillRgb = [Number(args[0]) || 0, Number(args[1]) || 0, Number(args[2]) || 0];
+      } else if (fn === OPS.setStrokeRGBColor && isArrayLike(args) && args.length >= 3) {
+        strokeRgb = [Number(args[0]) || 0, Number(args[1]) || 0, Number(args[2]) || 0];
+      } else if (fn === OPS.setFillCMYKColor && isArrayLike(args) && args.length >= 4) {
+        const [c, m, y, k] = [args[0], args[1], args[2], args[3]].map((v) => Number(v) || 0);
+        fillRgb = [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)];
+      } else if (fn === OPS.setFillGray && isArrayLike(args) && args.length >= 1) {
+        const g = Number(args[0]) || 0;
+        fillRgb = [g, g, g];
+      } else if (fn === OPS.beginText) {
+        tm = [1, 0, 0, 1, 0, 0];
+        tlm = [1, 0, 0, 1, 0, 0];
+      } else if (fn === OPS.setTextMatrix && isArrayLike(args) && args.length >= 6) {
+        tm = [args[0], args[1], args[2], args[3], args[4], args[5]];
+        tlm = [...tm];
+      } else if (fn === OPS.moveText && isArrayLike(args) && args.length >= 2) {
+        tlm = multiplyMatrix(tlm, [1, 0, 0, 1, Number(args[0]) || 0, Number(args[1]) || 0]);
+        tm = [...tlm];
+      } else if (fn === OPS.showText || fn === OPS.showSpacedText) {
+        if (isAccentRgbFloat(fillRgb[0], fillRgb[1], fillRgb[2])) {
+          const worldTm = multiplyMatrix(ctm, tm);
+          colorPoints.push({ x: worldTm[4], y: worldTm[5] });
+        }
+      } else if (fn === OPS.constructPath && isArrayLike(args) && args.length >= 2) {
+        const subOps = args[0] || [];
+        const coords = args[1] || [];
+        const bbox = args[2];
+        let ci = 0;
+        pendingRects = [];
+        for (let si = 0; si < subOps.length; si++) {
+          const sop = subOps[si];
+          if (sop === OPS.rectangle && ci + 3 < coords.length) {
+            const rx = coords[ci];
+            const ry = coords[ci + 1];
+            const rw = coords[ci + 2];
+            const rh = coords[ci + 3];
+            ci += 4;
+            const x1 = ctm[0] * rx + ctm[2] * ry + ctm[4];
+            const y1 = ctm[1] * rx + ctm[3] * ry + ctm[5];
+            const x2 = ctm[0] * (rx + rw) + ctm[2] * (ry + rh) + ctm[4];
+            const y2 = ctm[1] * (rx + rw) + ctm[3] * (ry + rh) + ctm[5];
+            pendingRects.push([x1, y1, x2, y2]);
+          } else if (sop === OPS.moveTo || sop === OPS.lineTo) {
+            ci += 2;
+          } else if (sop === OPS.curveTo) {
+            ci += 6;
+          } else if (sop === OPS.curveTo2 || sop === OPS.curveTo3) {
+            ci += 4;
+          }
+        }
+        // Hỗ trợ đường kẻ hoặc polygon 4 đỉnh (Word xuất PDF thường dùng moveTo + lineTo thay vì rectangle)
+        if (pendingRects.length === 0 && isArrayLike(bbox) && bbox.length >= 4) {
+          const [minX, maxX, minY, maxY] = bbox;
+          const x1 = ctm[0] * minX + ctm[2] * minY + ctm[4];
+          const y1 = ctm[1] * minX + ctm[3] * minY + ctm[5];
+          const x2 = ctm[0] * maxX + ctm[2] * maxY + ctm[4];
+          const y2 = ctm[1] * maxX + ctm[3] * maxY + ctm[5];
+          pendingRects.push([x1, y1, x2, y2]);
+        }
+      } else if (
+        (fn === OPS.fill || fn === OPS.eoFill || fn === OPS.fillStroke) &&
+        pendingRects.length > 0
+      ) {
+        const isHlColor = isHighlightRgbFloat(fillRgb[0], fillRgb[1], fillRgb[2]);
+        for (const r of pendingRects) {
+          const w = Math.abs(r[2] - r[0]);
+          const h = Math.abs(r[3] - r[1]);
+          if (isHlColor && h >= 4 && h <= 36 && w >= 4 && w <= 520) {
+            highlightRects.push(r);
+          } else if (h <= 2.6 && w >= 5 && w <= 260) {
+            // Đường gạch chân mảnh vẽ bằng hình chữ nhật hẹp ngay dưới chân chữ (Word -> PDF)
+            const minX = Math.min(r[0], r[2]);
+            const maxX = Math.max(r[0], r[2]);
+            const baseY = Math.max(r[1], r[3]);
+            underlineRects.push([minX, baseY - 1, maxX, baseY + 11]);
+          }
+        }
+        pendingRects = [];
+      } else if (fn === OPS.stroke && pendingRects.length > 0) {
+        for (const r of pendingRects) {
+          const w = Math.abs(r[2] - r[0]);
+          const h = Math.abs(r[3] - r[1]);
+          if (h <= 2.2 && w >= 5 && w <= 260) {
+            const minX = Math.min(r[0], r[2]);
+            const maxX = Math.max(r[0], r[2]);
+            const baseY = Math.max(r[1], r[3]);
+            underlineRects.push([minX, baseY - 1, maxX, baseY + 11]);
+          }
+        }
+        pendingRects = [];
+      } else if (fn === OPS.endPath) {
+        pendingRects = [];
+      }
+    }
+  } catch {
+    // Một số PDF mã hóa vector đặc biệt có thể bỏ qua bước quét path
+  }
+  return { highlightRects, underlineRects, colorPoints };
+}
+
+export async function extractFromPdfBuffer(arrayBuffer) {
+  const pdfjsLib = await loadPdfJs();
+  const data = new Uint8Array(arrayBuffer);
+  const loadingTask = pdfjsLib.getDocument({
+    data,
+    isEvalSupported: false,
+    useSystemFonts: true,
+    disableWorker: typeof window === "undefined"
+  });
+  const pdf = await loadingTask.promise;
+  const lines = [];
+  let scannedPages = 0;
+  let textPages = 0;
+
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const [textContent, annotations, styleRegions] = await Promise.all([
+      page.getTextContent(),
+      page.getAnnotations().catch(() => []),
+      pdfjsLib.OPS
+        ? extractPdfStyleRegions(page, pdfjsLib.OPS)
+        : Promise.resolve({ highlightRects: [], underlineRects: [], colorPoints: [] })
+    ]);
+
+    const highlightRects = [...styleRegions.highlightRects];
+    const underlineRects = [...styleRegions.underlineRects];
+    const colorPoints = styleRegions.colorPoints || [];
+
+    for (const ann of annotations || []) {
+      if (!Array.isArray(ann?.rect) || ann.rect.length < 4) continue;
+      const subtype = String(ann.subtype || "");
+      if (/Highlight/i.test(subtype)) {
+        highlightRects.push(ann.rect);
+      } else if (/Underline/i.test(subtype)) {
+        underlineRects.push(ann.rect);
+      }
+    }
+
+    const styles = textContent.styles || {};
+    const items = [];
+
+    for (const item of textContent.items || []) {
+      if (!item || typeof item.str !== "string") continue;
+      // Bỏ qua các item khoảng trắng giả do PDF.js chèn nối giữa 2 cột để bảo toàn khoảng cách cột thực tế
+      if (!item.str.trim()) continue;
+
+      const tr = item.transform || [1, 0, 0, 1, 0, 0];
+      const x = tr[4];
+      const y = tr[5];
+      const fontSize = Math.max(Math.hypot(tr[2], tr[3]), Math.abs(tr[0]), 8);
+      const w = item.width > 0 ? item.width : item.str.length * fontSize * 0.48;
+      const h = item.height > 0 ? item.height : fontSize;
+
+      const box = { x, y, w, h };
+      const isHl = highlightRects.some((r) => rectsOverlap(box, r));
+      const isUl = underlineRects.some((r) => rectsOverlap(box, r));
+      const isClr = colorPoints.some(
+        (pt) => Math.abs(pt.y - y) <= 3.5 && pt.x >= x - 4 && pt.x <= x + w + 4
+      );
+      const fontMeta = `${item.fontName || ""} ${styles[item.fontName]?.fontFamily || ""}`;
+      const isBold = /(?:bold|black|heavy|demi)/i.test(fontMeta);
+
+      items.push({
+        str: item.str,
+        x,
+        y,
+        w,
+        fontSize,
+        hasEOL: Boolean(item.hasEOL),
+        isHl,
+        isUl,
+        isClr,
+        isBold
+      });
+    }
+
+    if (items.length === 0) {
+      scannedPages++;
+      continue;
+    }
+    textPages++;
+
+    // Gom các text item nằm trên cùng một dòng theo tọa độ Y (sai số ~3.8pt cho chỉ số trên/dưới nhỏ)
+    items.sort((a, b) => {
+      if (Math.abs(b.y - a.y) > 3.8) return b.y - a.y;
+      return a.x - b.x;
+    });
+
+    const rowClusters = [];
+    for (const it of items) {
+      const lastCluster = rowClusters[rowClusters.length - 1];
+      if (!lastCluster || Math.abs(lastCluster.y - it.y) > 3.8) {
+        rowClusters.push({ y: it.y, items: [it] });
+      } else {
+        lastCluster.items.push(it);
+      }
+    }
+
+    for (const cluster of rowClusters) {
+      cluster.items.sort((a, b) => a.x - b.x);
+      let lineBuf = "";
+      let prevEnd = null;
+      let prevFont = 10;
+
+      for (const it of cluster.items) {
+        if (!it.str) continue;
+        if (prevEnd !== null) {
+          const gap = it.x - prevEnd;
+          if (gap > Math.max(prevFont * 1.75, 16)) {
+            lineBuf += "   ";
+          } else if (gap > Math.max(prevFont * 0.14, 1.1)) {
+            if (!lineBuf.endsWith(" ") && !it.str.startsWith(" ")) {
+              lineBuf += " ";
+            }
+          }
+        }
+
+        const formatted = it.str.trim()
+          ? wrapWithStyles(it.str, {
+              highlight: it.isHl,
+              underline: it.isUl,
+              color: it.isClr,
+              bold: it.isBold
+            })
+          : it.str;
+
+        lineBuf += formatted;
+        prevEnd = it.x + it.w;
+        prevFont = it.fontSize || 10;
+      }
+
+      if (lineBuf.trim()) {
+        lines.push(lineBuf.trim());
+      }
+    }
+  }
+
+  return {
+    lines,
+    tables: [],
+    pdfMeta: {
+      totalPages: pdf.numPages,
+      textPages,
+      scannedPages
+    }
+  };
+}
+
+export async function parseExamFile(file) {
+  if (!file) {
+    throw new Error("Vui lòng chọn tệp đề thi (.docx hoặc .pdf).");
+  }
+  const name = String(file.name || "").toLowerCase();
+  const type = String(file.type || "").toLowerCase();
+
+  const isPdf = name.endsWith(".pdf") || type === "application/pdf";
+  const isDocx =
+    name.endsWith(".docx") ||
+    type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  if (!isPdf && !isDocx) {
+    throw new Error("Chỉ hỗ trợ tệp Word (.docx) hoặc PDF (.pdf). Tệp .doc cũ vui lòng lưu sang .docx hoặc .pdf.");
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const extracted = isPdf
+    ? await extractFromPdfBuffer(arrayBuffer)
+    : await extractFromDocxBuffer(arrayBuffer);
+
+  if (
+    isPdf &&
+    extracted.pdfMeta &&
+    extracted.pdfMeta.totalPages > 0 &&
+    extracted.pdfMeta.textPages === 0
+  ) {
+    throw new Error(
+      "Tệp PDF này là bản chụp/scan ảnh (không có lớp văn bản). Vui lòng dùng tệp PDF xuất từ Word/LaTeX hoặc chuyển OCR sang .docx."
+    );
+  }
+
+  const result = parseExamDocument(extracted);
+  return {
+    ...result,
+    pdfMeta: extracted.pdfMeta || null,
+    fileType: isPdf ? "pdf" : "docx",
+    fileName: file.name
+  };
+}

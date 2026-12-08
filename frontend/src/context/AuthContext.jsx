@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
-import axios from "axios";
-import { API } from "../config";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth, isFirebaseConfigured } from "../firebase";
+import { fetchUserProfile, logoutFromFirebase } from "../services/firebaseApi";
 
 const AuthContext = createContext(null);
 
@@ -25,68 +26,82 @@ export function isPathAllowedForRoles(pathname, rawRoles) {
   return false;
 }
 
-function readCachedUser() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem("user") || "null");
-    if (parsed && (parsed.id || parsed.username)) return parsed;
-  } catch {
-    // ignore invalid cache
-  }
-  return null;
-}
-
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem("token") || "");
-  const [user, setUser] = useState(() => (localStorage.getItem("token") ? readCachedUser() : null));
-  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
+  const [token, setToken] = useState("");
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(() => isFirebaseConfigured);
 
-  const logout = useCallback(() => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+  const logout = useCallback(async () => {
+    await logoutFromFirebase().catch(() => {});
     setToken("");
     setUser(null);
     setLoading(false);
   }, []);
 
   const completeLogin = useCallback((accessToken, userObj) => {
-    localStorage.setItem("token", accessToken);
-    if (userObj) {
-      localStorage.setItem("user", JSON.stringify(userObj));
-      setUser(userObj);
-    }
-    setToken(accessToken);
-    setLoading(!userObj);
+    setToken(accessToken || "");
+    if (userObj) setUser(userObj);
+    setLoading(false);
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    const activeToken = localStorage.getItem("token") || token;
-    if (!activeToken) {
+    if (!auth?.currentUser) {
       setLoading(false);
       return null;
     }
     try {
-      const r = await axios.get(`${API}/auth/me`, {
-        headers: { Authorization: "Bearer " + activeToken }
-      });
-      setUser(r.data);
-      localStorage.setItem("user", JSON.stringify(r.data));
-      return r.data;
+      const idToken = await auth.currentUser.getIdToken();
+      const profile = await fetchUserProfile(auth.currentUser.uid);
+      setToken(idToken);
+      setUser(profile);
+      return profile;
     } catch {
-      logout();
       return null;
     } finally {
       setLoading(false);
     }
-  }, [token, logout]);
+  }, []);
 
   useEffect(() => {
-    if (!token) {
-      setUser(null);
+    if (!isFirebaseConfigured || !auth) {
       setLoading(false);
-      return;
+      return undefined;
     }
-    refreshProfile();
-  }, [token, refreshProfile]);
+
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setToken("");
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+      try {
+        const [idToken, profile] = await Promise.all([
+          fbUser.getIdToken(),
+          fetchUserProfile(fbUser.uid)
+        ]);
+        setToken(idToken);
+        setUser(
+          profile || {
+            id: fbUser.uid,
+            uid: fbUser.uid,
+            username: fbUser.email?.split("@")[0] || "user",
+            email: fbUser.email || "",
+            full_name: fbUser.displayName || "",
+            class_name: "",
+            roles: ["student"]
+          }
+        );
+      } catch {
+        setToken("");
+        setUser(null);
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   const roles = useMemo(() => normalizeRoles(user?.roles), [user]);
 
@@ -96,6 +111,7 @@ export function AuthProvider({ children }) {
       user,
       roles,
       loading,
+      isFirebaseConfigured,
       isAuthenticated: Boolean(token && user),
       completeLogin,
       logout,

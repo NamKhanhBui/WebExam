@@ -1764,6 +1764,11 @@
   gap: var(--space-md);
 }
 
+.modal-panel > .modal-head:last-child {
+  border-block-end: 0;
+  border-block-start: var(--rule-hair) solid var(--color-rule);
+}
+
 .modal-scroll {
   padding: var(--space-lg);
   overflow-y: auto;
@@ -1974,6 +1979,12 @@
   border-radius: var(--radius-card);
   background: var(--color-paper);
   text-align: center;
+  transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+}
+
+.upload-zone.is-dragging {
+  border-color: var(--color-accent);
+  background: var(--color-accent-wash);
 }
 
 .scroll-box {

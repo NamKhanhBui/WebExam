@@ -1,7 +1,11 @@
 import React, { useState, useEffect } from "react";
-import axios from "axios";
-import { API } from "../../config";
 import { useAuth } from "../../context/AuthContext";
+import {
+  listAllUsers,
+  adminCreateUser,
+  adminUpdateUserRole,
+  adminDeleteUser
+} from "../../services/firebaseApi";
 import {
   RefreshCwIcon,
   DownloadIcon,
@@ -49,10 +53,9 @@ export function AdminUsersPage() {
   const loadUsers = () => {
     setLoading(true);
     setError("");
-    axios
-      .get(`${API}/auth/users`, { headers: { Authorization: "Bearer " + token } })
-      .then((r) => setAllUsers(Array.isArray(r.data) ? r.data : []))
-      .catch(() => setError("Không thể tải danh sách tài khoản toàn trường."))
+    listAllUsers()
+      .then((list) => setAllUsers(Array.isArray(list) ? list : []))
+      .catch(() => setError("Không thể tải danh sách tài khoản toàn trường từ Firestore."))
       .finally(() => setLoading(false));
   };
 
@@ -74,18 +77,14 @@ export function AdminUsersPage() {
 
     setCreating(true);
     try {
-      await axios.post(
-        `${API}/auth/users`,
-        {
-          role: newUser.role,
-          full_name: newUser.full_name.trim(),
-          class_name: newUser.class_name.trim() || null,
-          username: newUser.username.trim(),
-          email: newUser.email.trim() || null,
-          password: newUser.password
-        },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await adminCreateUser({
+        role: newUser.role,
+        full_name: newUser.full_name.trim(),
+        class_name: newUser.class_name.trim(),
+        username: newUser.username.trim(),
+        email: newUser.email.trim(),
+        password: newUser.password
+      });
       toast.success(
         `Đã tạo tài khoản ${
           newUser.role === "teacher" ? "Giáo viên" : "Học sinh"
@@ -103,7 +102,7 @@ export function AdminUsersPage() {
       loadUsers();
     } catch (err) {
       setCreateError(
-        err?.response?.data?.error || "Không thể tạo tài khoản. Tên đăng nhập hoặc email đã tồn tại."
+        err?.message || "Không thể tạo tài khoản. Tên đăng nhập hoặc email đã tồn tại."
       );
     } finally {
       setCreating(false);
@@ -121,11 +120,7 @@ export function AdminUsersPage() {
     if (!ok) return;
 
     try {
-      await axios.put(
-        `${API}/auth/users/${userObj.id}/role`,
-        { role: newRole },
-        { headers: { Authorization: "Bearer " + token } }
-      );
+      await adminUpdateUserRole(userObj.id, newRole);
       toast.success(`Đã cập nhật quyền cho ${userObj.username}.`);
       loadUsers();
     } catch {
@@ -144,13 +139,11 @@ export function AdminUsersPage() {
     if (!ok) return;
 
     try {
-      await axios.delete(`${API}/auth/users/${userObj.id}`, {
-        headers: { Authorization: "Bearer " + token }
-      });
+      await adminDeleteUser(userObj.id);
       toast.success(`Đã xóa tài khoản ${userObj.username}.`);
       loadUsers();
     } catch (err) {
-      toast.error(err?.response?.data?.error || "Không thể xóa tài khoản này.");
+      toast.error(err?.message || "Không thể xóa tài khoản này.");
     }
   };
 

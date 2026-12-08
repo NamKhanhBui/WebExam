@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import axios from "axios";
-import { API } from "../../config";
 import { useAuth } from "../../context/AuthContext";
+import { listBankSubjects } from "../../services/firebaseApi";
 import { getGradeLabel } from "../../constants/thpt2018";
 import {
   PlusCircleIcon,
@@ -29,12 +28,9 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
 
   useEffect(() => {
     let active = true;
-    axios
-      .get(`${API}/exams/banks/list/subjects`, {
-        headers: { Authorization: "Bearer " + token }
-      })
-      .then((r) => {
-        if (active) setBankSubjects(Array.isArray(r.data) ? r.data : []);
+    listBankSubjects()
+      .then((list) => {
+        if (active) setBankSubjects(Array.isArray(list) ? list : []);
       })
       .catch(() => {
         if (active) setBankSubjects([]);
