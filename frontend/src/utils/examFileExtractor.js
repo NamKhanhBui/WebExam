@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import * as mammoth from "mammoth";
 import { parseExamDocument, STYLE_MARKERS } from "./examImportParser.js";
+import { convertOmmlToLatex } from "./ommlToLatex.js";
 
 function decodeXmlEntities(str) {
   if (!str) return "";
@@ -73,7 +74,10 @@ function extractParagraphRuns(pXml, inheritedHighlight = false) {
   }
 
   let result = "";
-  const runRe = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>|<w:hyperlink\b[^>]*>([\s\S]*?)<\/w:hyperlink>/g;
+  // Quét tuần tự theo đúng thứ tự xuất hiện của <m:oMath>, <w:hyperlink> và <w:r> trong đoạn văn
+  // (bỏ qua <w:r> nằm bên trong <m:oMath> hoặc <w:hyperlink> vì chúng đã được xử lý trong nhánh tương ứng)
+  const tokenRe =
+    /<m:oMath\b[^>]*>[\s\S]*?<\/m:oMath>|<w:hyperlink\b[^>]*>([\s\S]*?)<\/w:hyperlink>|<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
   let rm;
 
   const processSingleRun = (rBody) => {
@@ -96,9 +100,9 @@ function extractParagraphRuns(pXml, inheritedHighlight = false) {
     const hasBold = !bDisable && /<w:b(?:\s+[^>]*)?\/?>/.test(rPr);
 
     let runText = "";
-    const tokenRe = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>/g;
+    const innerTokenRe = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>/g;
     let tm;
-    while ((tm = tokenRe.exec(rBody)) !== null) {
+    while ((tm = innerTokenRe.exec(rBody)) !== null) {
       if (tm[1] !== undefined) {
         runText += decodeXmlEntities(tm[1]);
       } else if (tm[0].startsWith("<w:tab")) {
@@ -108,7 +112,6 @@ function extractParagraphRuns(pXml, inheritedHighlight = false) {
       }
     }
 
-    // Hỗ trợ công thức OMML cơ bản <m:t> nếu có ngoài <w:r>
     if (!runText) return "";
     if (!runText.trim()) return runText;
 
@@ -120,24 +123,27 @@ function extractParagraphRuns(pXml, inheritedHighlight = false) {
     });
   };
 
-  while ((rm = runRe.exec(pXml)) !== null) {
-    if (rm[1] !== undefined) {
-      result += processSingleRun(rm[1]);
-    } else if (rm[2] !== undefined) {
+  while ((rm = tokenRe.exec(pXml)) !== null) {
+    if (rm[0].startsWith("<m:oMath")) {
+      const latex = convertOmmlToLatex(rm[0]);
+      if (latex) {
+        const hasMathHl =
+          paraHighlight ||
+          /<w:highlight\b[^>]*w:val="(?!none|white)[^"]+"/i.test(rm[0]) ||
+          /<w:shd\b[^>]*w:fill="([^"]+)"/.test(rm[0]);
+        result += hasMathHl
+          ? wrapWithStyles(latex, { highlight: true, underline: false, color: false, bold: false })
+          : latex;
+      }
+    } else if (rm[1] !== undefined) {
       const innerRe = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
       let im;
-      while ((im = innerRe.exec(rm[2])) !== null) {
+      while ((im = innerRe.exec(rm[1])) !== null) {
         result += processSingleRun(im[1]);
       }
+    } else if (rm[2] !== undefined) {
+      result += processSingleRun(rm[2]);
     }
-  }
-
-  // Nếu đoạn có công thức Word Equation (<m:oMath>) xen kẽ, gom <m:t> dự phòng khi đoạn rỗng
-  if (!result.trim() && /<m:t\b/.test(pXml)) {
-    const mathTokens = Array.from(pXml.matchAll(/<m:t(?:\s+[^>]*)?>([\s\S]*?)<\/m:t>/g)).map((m) =>
-      decodeXmlEntities(m[1])
-    );
-    result = mathTokens.join("");
   }
 
   return result;

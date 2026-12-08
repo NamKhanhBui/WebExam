@@ -367,10 +367,27 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
         continue;
       }
 
+      // Kiểm tra hàng Đúng/Sai theo từng câu: ["Câu 1", "Đ", "S", "Đ", "Đ"] hoặc ["1", "Đúng", "Sai", "Đúng", "Sai"]
+      if (cells.length === 5) {
+        const rowQMatch = cells[0].match(/^(?:C(?:â|a)u\s*)?(\d{1,3})$/i);
+        const tfCols = cells.slice(1);
+        if (rowQMatch && tfCols.every((c) => /^(?:Đúng|Sai|Đ|S|True|False|T|F)$/i.test(c))) {
+          const obj = {
+            a: /^(?:Đúng|Đ|True|T)$/i.test(tfCols[0]),
+            b: /^(?:Đúng|Đ|True|T)$/i.test(tfCols[1]),
+            c: /^(?:Đúng|Đ|True|T)$/i.test(tfCols[2]),
+            d: /^(?:Đúng|Đ|True|T)$/i.test(tfCols[3])
+          };
+          setMap(tfAnswers, tablePart || "true_false", Number(rowQMatch[1]), obj);
+          continue;
+        }
+      }
+
       // Kiểm tra hàng tiêu đề số câu: ["Câu", "1", "2", "3", "4"] hoặc ["1", "2", "3", "4"]
-      const maybeNums = cells[0] && /^Câu$/i.test(cells[0]) ? cells.slice(1) : cells;
+      const hasCauLabel = Boolean(cells[0] && /^C(?:â|a)u$/i.test(cells[0]));
+      const maybeNums = hasCauLabel ? cells.slice(1) : cells;
       if (
-        maybeNums.length >= 2 &&
+        maybeNums.length >= (hasCauLabel ? 1 : 2) &&
         maybeNums.every((c) => /^\d{1,3}$/.test(c))
       ) {
         currentHeaderNums = maybeNums.map((c) => Number(c));
@@ -378,7 +395,7 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
       }
 
       // Nếu hàng trước là dãy số câu (1, 2, 3...) thì đối chiếu từng cột
-      if (currentHeaderNums && currentHeaderNums.length >= 2) {
+      if (currentHeaderNums && currentHeaderNums.length >= 1) {
         const valueCells =
           cells.length === currentHeaderNums.length + 1 &&
           /^(?:Đáp\s*án|ĐA|Mã\s*đề|\d{3,4})/i.test(cells[0])

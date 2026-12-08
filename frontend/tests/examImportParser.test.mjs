@@ -193,6 +193,75 @@ async function runTests() {
     passed++;
   }
 
+  // TEST 4B: Công thức Word Equation OMML (<m:oMath> xen kẽ chữ thường) + Bảng đáp án Phần II theo hàng (Câu 1 | Đ | S | Đ | Đ)
+  {
+    const ommlXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+        <w:body>
+          <w:p><w:r><w:t>PHẦN I</w:t></w:r></w:p>
+          <w:p>
+            <w:r><w:t>Câu 1. Nghiệm của phương trình </w:t></w:r>
+            <m:oMath>
+              <m:sSub><m:e><m:r><m:t>log</m:t></m:r></m:e><m:sub><m:r><m:t>3</m:t></m:r></m:sub></m:sSub>
+              <m:d><m:e><m:r><m:t>x−1</m:t></m:r></m:e></m:d>
+              <m:r><m:t>=1</m:t></m:r>
+            </m:oMath>
+            <w:r><w:t> là</w:t></w:r>
+          </w:p>
+          <w:p>
+            <w:r><w:t>A. </w:t></w:r><m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath><w:r><w:t>.</w:t><w:tab/><w:t>B. </w:t></w:r><m:oMath><m:r><m:t>x=2</m:t></m:r></m:oMath><w:r><w:t>.</w:t><w:tab/><w:t>C. </w:t></w:r><m:oMath><m:r><m:t>x=3</m:t></m:r></m:oMath><w:r><w:t>.</w:t><w:tab/><w:t>D. </w:t></w:r><m:oMath><m:r><m:t>x=4</m:t></m:r></m:oMath><w:r><w:t>.</w:t></w:r>
+          </w:p>
+          <w:p><w:r><w:t>PHẦN II</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Câu 1. Vectơ </w:t></w:r><m:oMath><m:acc><m:accPr><m:chr m:val="⃗"/></m:accPr><m:e><m:r><m:t>AB</m:t></m:r></m:e></m:acc></m:oMath><w:r><w:t> thỏa mãn:</w:t></w:r></w:p>
+          <w:p><w:r><w:t>a) Ý 1</w:t></w:r></w:p>
+          <w:p><w:r><w:t>b) Ý 2</w:t></w:r></w:p>
+          <w:p><w:r><w:t>c) Ý 3</w:t></w:r></w:p>
+          <w:p><w:r><w:t>d) Ý 4</w:t></w:r></w:p>
+          <w:p><w:r><w:t>--- HẾT ---</w:t></w:r></w:p>
+          <w:p><w:r><w:t>ĐÁP ÁN THAM KHẢO</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Phần I</w:t></w:r></w:p>
+          <w:tbl>
+            <w:tr><w:tc><w:p><w:r><w:t>Câu</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:tc><w:p><w:r><w:t>Đáp án</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc></w:tr>
+          </w:tbl>
+          <w:p><w:r><w:t>Phần II</w:t></w:r></w:p>
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>Câu</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>a)</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>b)</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>c)</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>d)</w:t></w:r></w:p></w:tc>
+            </w:tr>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>Câu 1</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Đ</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>S</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Đ</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Đ</w:t></w:r></w:p></w:tc>
+            </w:tr>
+          </w:tbl>
+        </w:body>
+      </w:document>`;
+
+    const zip = new JSZip();
+    zip.file("word/document.xml", ommlXml);
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const extracted = await extractFromDocxBuffer(buf);
+    const parsed = parseExamDocument(extracted);
+
+    assert.equal(parsed.questions.length, 2);
+    assert.ok(parsed.questions[0].text.includes("log_{3}"), `Expected OMML log_3 in text, got: ${parsed.questions[0].text}`);
+    assert.ok(parsed.questions[0].options[3].text.includes("x=4"), `Expected OMML x=4 in option D, got: ${parsed.questions[0].options[3].text}`);
+    assert.equal(parsed.questions[0].options.find((o) => o.is_correct)?.code, "D");
+    assert.ok(parsed.questions[1].text.includes("\\overrightarrow{AB}"), `Expected OMML vector AB, got: ${parsed.questions[1].text}`);
+    assert.deepEqual(
+      parsed.questions[1].options.map((o) => o.is_correct),
+      [true, false, true, true]
+    );
+    passed++;
+  }
+
   // TEST 5: Tệp PDF 2 trang thực tế (kiểm thử PDF.js với hình chữ nhật tô nền vàng RGB, Annotation /Highlight, /Underline và trang Bảng đáp án riêng)
   {
     const buildTestPdfBuffer = () => {
