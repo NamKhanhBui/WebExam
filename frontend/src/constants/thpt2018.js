@@ -82,6 +82,14 @@ export const GDPT_2018_PRESETS = [
     sa: 0
   },
   {
+    id: "eng_tn",
+    label: "Đề chuẩn TN THPT môn Tiếng Anh (40 + 0 + 0, 50 phút)",
+    duration: 50,
+    mc: 40,
+    tf: 0,
+    sa: 0
+  },
+  {
     id: "quiz_45",
     label: "Kiểm tra định kỳ 45 phút (12 + 2 + 4, 45 phút)",
     duration: 45,
