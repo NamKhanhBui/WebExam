@@ -1486,6 +1486,41 @@
   gap: var(--space-2xs);
 }
 
+.passage-box {
+  padding: var(--space-md);
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-inline-start: 3px solid var(--color-accent);
+  border-radius: var(--radius-input);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.passage-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.passage-box-body {
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  color: var(--color-ink);
+  white-space: pre-line;
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: var(--space-xs);
+}
+
+.passage-textarea {
+  min-height: 140px;
+  line-height: 1.6;
+}
+
 .question-figure {
   margin: var(--space-sm) 0 0;
   padding: var(--space-sm);

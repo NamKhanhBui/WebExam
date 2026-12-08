@@ -398,6 +398,33 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
     }
   };
 
+  const handleUpdatePassage = async (qId, oldPassage, newPassage) => {
+    const cleaned = (newPassage || "").trim() || null;
+    if (cleaned === (oldPassage || null)) return;
+    try {
+      const targetIds = oldPassage
+        ? (data?.questions || []).filter((item) => item.passage === oldPassage).map((item) => item.id)
+        : [qId];
+      const uniqueIds = targetIds.length > 0 ? targetIds : [qId];
+      await Promise.all(
+        uniqueIds.map((id) => updateExamQuestionField(examId, id, { passage: cleaned }))
+      );
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              questions: prev.questions.map((item) =>
+                uniqueIds.includes(item.id) ? { ...item, passage: cleaned } : item
+              )
+            }
+          : prev
+      );
+      markSaved();
+    } catch {
+      toast.error("Không thể lưu đoạn văn đọc hiểu.");
+    }
+  };
+
   const handleUpdateImage = async (qId, file, fromClipboard = false) => {
     try {
       setLoading(true);
@@ -618,6 +645,9 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
             const hasMedia = Boolean(q.imageUrl || q.image_url || q.svgCode || q.svg_code);
             const isPasteActive = activePasteQId === q.id;
             const noteText = q.imageNote || q.image_note || "";
+            const hasPassage = Boolean(q.passage && String(q.passage).trim());
+            const isSharedPassageWithPrev =
+              hasPassage && i > 0 && data.questions[i - 1]?.passage === q.passage;
             return (
               <section
                 key={q.id}
@@ -627,11 +657,30 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                 <div className="row-wrap">
                   <span className="question-number">Câu {i + 1}</span>
                   <span className="tag tag-accent">{typeMeta.partLabel}: {typeMeta.shortLabel}</span>
+                  {hasPassage ? (
+                    <span className="tag">
+                      {isSharedPassageWithPrev ? "Dùng chung đoạn văn phía trên" : "Có đoạn văn đọc hiểu"}
+                    </span>
+                  ) : null}
                   {needsImg ? <span className="tag tag-warning">Cần bổ sung hình</span> : null}
                   {q.svgCode && !(q.imageUrl || q.image_url) ? (
                     <span className="tag">SVG tự động</span>
                   ) : null}
                 </div>
+                {hasPassage && !isSharedPassageWithPrev ? (
+                  <div className="field">
+                    <label className="field-label" htmlFor={`edit-passage-${q.id}`}>
+                      Đoạn văn / Ngữ liệu đọc hiểu (lưu khi rời ô)
+                    </label>
+                    <textarea
+                      id={`edit-passage-${q.id}`}
+                      className="field-textarea passage-textarea"
+                      rows={6}
+                      defaultValue={q.passage || ""}
+                      onBlur={(e) => handleUpdatePassage(q.id, q.passage, e.target.value)}
+                    />
+                  </div>
+                ) : null}
                 <div className="field">
                   <label className="sr-only" htmlFor={`edit-q-${q.id}`}>
                     Nội dung câu {i + 1}
@@ -1143,6 +1192,7 @@ export function TeacherPanel({ token, me, refresh }) {
   const sanitizeImportedPayload = (list) =>
     list.map((q) => ({
       question_type: q.question_type || "multiple_choice",
+      passage: q.passage ? String(q.passage).trim() : null,
       text: (q.text || "").trim(),
       options: Array.isArray(q.options) ? q.options : [],
       short_answer: q.question_type === "short_answer" ? sanitizeShortAnswer(q.short_answer || "") : null,
@@ -1665,6 +1715,7 @@ export function QuestionBankManager({ token }) {
     try {
       const payload = previewQuestions.map((q) => ({
         question_type: q.question_type || "multiple_choice",
+        passage: q.passage ? String(q.passage).trim() : null,
         text: (q.text || "").trim(),
         options: Array.isArray(q.options) ? q.options : [],
         short_answer:

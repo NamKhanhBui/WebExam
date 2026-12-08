@@ -57,6 +57,7 @@ function normalizeQuestionDoc(id, data) {
 
   return {
     id,
+    passage: data.passage ?? null,
     text: data.text || "",
     question_type: data.question_type || "multiple_choice",
     points: Number(data.points) || (data.question_type === "true_false" ? 1.0 : data.question_type === "short_answer" ? 0.5 : 0.25),
@@ -387,6 +388,7 @@ export async function addQuestionsBatchToExam(examId, questions) {
     const note = rawQ.imageNote ?? rawQ.image_note ?? null;
 
     const item = {
+      passage: rawQ.passage ? String(rawQ.passage).trim() : null,
       text: String(rawQ.text || "").trim(),
       question_type: qType,
       points: qType === "true_false" ? 1.0 : qType === "short_answer" ? 0.5 : 0.25,
@@ -427,6 +429,7 @@ export async function getExamForStudent(examId) {
     const q = normalizeQuestionDoc(d.id, d.data());
     return {
       id: q.id,
+      passage: q.passage,
       text: q.text,
       question_type: q.question_type,
       points: q.points,
@@ -609,6 +612,7 @@ export async function createBankQuestion(payload) {
     subject: payload.subject,
     grade_level: String(payload.grade_level || "12"),
     question_type: qType,
+    passage: payload.passage ? String(payload.passage).trim() : null,
     text: String(payload.text || "").trim(),
     options: Array.isArray(payload.options) ? payload.options : [],
     short_answer: qType === "short_answer" ? sanitizeShortAnswer(payload.short_answer || "") : null,
@@ -638,6 +642,7 @@ export async function createBankQuestionsBatch(subject, gradeLevel, questions) {
       subject,
       grade_level: String(gradeLevel || "12"),
       question_type: qType,
+      passage: rawQ.passage ? String(rawQ.passage).trim() : null,
       text: String(rawQ.text || "").trim(),
       options: Array.isArray(rawQ.options) ? rawQ.options : [],
       short_answer: qType === "short_answer" ? sanitizeShortAnswer(rawQ.short_answer || "") : null,
@@ -665,6 +670,7 @@ export async function updateBankQuestion(bankId, payload) {
     subject: payload.subject,
     grade_level: String(payload.grade_level || "12"),
     question_type: qType,
+    passage: payload.passage ? String(payload.passage).trim() : null,
     text: String(payload.text || "").trim(),
     options: Array.isArray(payload.options) ? payload.options : [],
     short_answer: qType === "short_answer" ? sanitizeShortAnswer(payload.short_answer || "") : null,

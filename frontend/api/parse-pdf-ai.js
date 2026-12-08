@@ -12,6 +12,7 @@ const EXAM_JSON_SCHEMA = {
             type: "string",
             enum: ["multiple_choice", "true_false", "short_answer"]
           },
+          passage: { type: ["string", "null"] },
           text: { type: "string" },
           options: {
             type: "array",
@@ -53,7 +54,9 @@ Quy tắc BẮT BUỘC:
    - Nếu tìm thấy đáp án, đặt answer_detected = true và điền đúng is_correct hoặc short_answer. Nếu tài liệu hoàn toàn không có đáp án cho câu đó, đặt answer_detected = false.
    - Nếu có lời giải chi tiết trong tài liệu, tóm gọn ngắn gọn vào trường explanation (giữ công thức LaTeX $...$).
 4. Hình vẽ minh họa (đồ thị, bảng biến thiên, hình học không gian, mạch điện...):
-   - Nếu câu hỏi có hình vẽ/đồ thị minh họa, ghi mô tả ngắn vào image_note (VD: "Hình lập phương ABCD.A'B'C'D' — cần dán ảnh từ đề gốc"). Không vẽ ASCII art vào text.`;
+   - Nếu câu hỏi có hình vẽ/đồ thị minh họa, ghi mô tả ngắn vào image_note (VD: "Hình lập phương ABCD.A'B'C'D' — cần dán ảnh từ đề gốc"). Không vẽ ASCII art vào text.
+5. Đoạn văn đọc hiểu / bài điền từ (Reading Passage, Advertisement, Leaflet... trong môn Tiếng Anh / Ngữ văn):
+   - Nếu nhiều câu hỏi dùng chung 1 đoạn văn (VD: "Read the following passage... from 1 to 10"), BẮT BUỘC chép đầy đủ toàn bộ đoạn văn đó vào trường passage của TỪNG câu hỏi thuộc phạm vi đó để khi học sinh làm bài luôn nhìn thấy đoạn văn.`;
 
 function sanitizeShort(val) {
   if (val === null || val === undefined) return "";
@@ -150,6 +153,7 @@ export default async function handler(req, res) {
         return {
           question_type: qType,
           points: qType === "true_false" ? 1.0 : qType === "short_answer" ? 0.5 : 0.25,
+          passage: q.passage ? String(q.passage).trim() : null,
           text: String(q.text || "").trim(),
           options,
           short_answer: shortAns,

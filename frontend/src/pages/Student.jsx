@@ -687,9 +687,40 @@ export function ExamReview({ token, submissionId, onClose }) {
                     </span>
                   ) : null}
                 </div>
-                {sec.items.map((q, i) => (
-                  <ReviewQuestion key={q.id} q={q} index={i} />
-                ))}
+                {sec.items.map((q, i) => {
+                  const hasPassage = Boolean(q.passage && String(q.passage).trim());
+                  const showPassage =
+                    hasPassage && (i === 0 || sec.items[i - 1]?.passage !== q.passage);
+                  let groupEnd = i;
+                  if (showPassage) {
+                    while (
+                      groupEnd + 1 < sec.items.length &&
+                      sec.items[groupEnd + 1]?.passage === q.passage
+                    ) {
+                      groupEnd += 1;
+                    }
+                  }
+                  return (
+                    <React.Fragment key={q.id}>
+                      {showPassage ? (
+                        <section className="passage-box" aria-label="Đoạn văn đọc hiểu">
+                          <div className="passage-box-head">
+                            <span className="tag tag-accent">Đoạn văn / Ngữ liệu đọc hiểu</span>
+                            <span className="page-sub num">
+                              {groupEnd > i
+                                ? `Áp dụng cho Câu ${i + 1} đến Câu ${groupEnd + 1}`
+                                : `Áp dụng cho Câu ${i + 1}`}
+                            </span>
+                          </div>
+                          <div className="passage-box-body">
+                            <MathText text={q.passage} />
+                          </div>
+                        </section>
+                      ) : null}
+                      <ReviewQuestion q={q} index={i} />
+                    </React.Fragment>
+                  );
+                })}
               </div>
             ))
           )}
@@ -848,9 +879,10 @@ export function ExamTake({ token, examId, me, onClose }) {
         const shuffle = (array) => [...array].sort(() => Math.random() - 0.5);
         const all = r.questions || [];
         const sections = QUESTION_TYPES.map((t) => {
-          const items = shuffle(
-            all.filter((q) => (q.question_type || "multiple_choice") === t.value)
-          ).map((q) =>
+          const filtered = all.filter((q) => (q.question_type || "multiple_choice") === t.value);
+          const hasPassages = filtered.some((q) => Boolean(q.passage && String(q.passage).trim()));
+          const ordered = hasPassages ? filtered : shuffle(filtered);
+          const items = ordered.map((q) =>
             t.value === "multiple_choice" ? { ...q, options: shuffle(q.options || []) } : q
           );
           return { ...t, items };
@@ -1240,12 +1272,39 @@ export function ExamTake({ token, examId, me, onClose }) {
           {section.items.map((q, i) => {
             const isQFlagged = !!flagged[q.id];
             const st = stateOf(q);
+            const hasPassage = Boolean(q.passage && String(q.passage).trim());
+            const showPassage =
+              hasPassage && (i === 0 || section.items[i - 1]?.passage !== q.passage);
+            let groupEnd = i;
+            if (showPassage) {
+              while (
+                groupEnd + 1 < section.items.length &&
+                section.items[groupEnd + 1]?.passage === q.passage
+              ) {
+                groupEnd += 1;
+              }
+            }
             return (
-              <article
-                key={q.id}
-                id={`question-${q.id}`}
-                className={`surface-card question-block ${isQFlagged ? "is-flagged" : ""}`}
-              >
+              <React.Fragment key={q.id}>
+                {showPassage ? (
+                  <section className="passage-box" aria-label="Đoạn văn đọc hiểu">
+                    <div className="passage-box-head">
+                      <span className="tag tag-accent">Đoạn văn / Ngữ liệu đọc hiểu</span>
+                      <span className="page-sub num">
+                        {groupEnd > i
+                          ? `Áp dụng cho Câu ${i + 1} đến Câu ${groupEnd + 1}`
+                          : `Áp dụng cho Câu ${i + 1}`}
+                      </span>
+                    </div>
+                    <div className="passage-box-body">
+                      <MathText text={q.passage} />
+                    </div>
+                  </section>
+                ) : null}
+                <article
+                  id={`question-${q.id}`}
+                  className={`surface-card question-block ${isQFlagged ? "is-flagged" : ""}`}
+                >
                 <div className="question-head">
                   <div>
                     <div className="question-number">
@@ -1315,7 +1374,8 @@ export function ExamTake({ token, examId, me, onClose }) {
                     })}
                   </div>
                 )}
-              </article>
+                </article>
+              </React.Fragment>
             );
           })}
 

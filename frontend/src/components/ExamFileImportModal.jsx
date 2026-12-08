@@ -158,6 +158,9 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
 
           const meta = getQuestionTypeMeta(q.question_type);
           const sourceLabel = SOURCE_LABELS[q.answerSource] || SOURCE_LABELS.missing;
+          const prevPassage = idx > 0 ? questions[idx - 1]?.passage : null;
+          const hasPassage = Boolean(q.passage && String(q.passage).trim());
+          const isSharedWithPrev = hasPassage && prevPassage === q.passage;
 
           return (
             <article key={idx} className="surface-card stack-sm">
@@ -167,6 +170,11 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                   <span className="tag tag-accent">
                     {meta.partLabel}: {meta.shortLabel}
                   </span>
+                  {hasPassage ? (
+                    <span className="tag">
+                      {isSharedWithPrev ? "Dùng chung đoạn văn phía trên" : "Có đoạn văn đọc hiểu"}
+                    </span>
+                  ) : null}
                   <span className={`tag ${needsAttention ? "tag-warning" : "tag-success"}`}>
                     {isInvalidSa ? "Cần nhập đáp số (tối đa 4 ký tự)" : sourceLabel}
                   </span>
@@ -180,6 +188,31 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                   <TrashIcon size={16} />
                 </button>
               </div>
+
+              {hasPassage && !isSharedWithPrev ? (
+                <div className="field">
+                  <label className="field-label" htmlFor={`imp-q-passage-${idx}`}>
+                    Đoạn văn / Ngữ liệu đọc hiểu (áp dụng cho nhóm câu hỏi cùng đoạn)
+                  </label>
+                  <textarea
+                    id={`imp-q-passage-${idx}`}
+                    className="field-textarea passage-textarea"
+                    rows={6}
+                    value={q.passage || ""}
+                    onChange={(e) => {
+                      const oldVal = q.passage;
+                      const nextVal = e.target.value;
+                      onChange(
+                        questions.map((item, k) =>
+                          k === idx || (oldVal && item.passage === oldVal)
+                            ? { ...item, passage: nextVal }
+                            : item
+                        )
+                      );
+                    }}
+                  />
+                </div>
+              ) : null}
 
               <div className="field">
                 <label className="sr-only" htmlFor={`imp-q-text-${idx}`}>

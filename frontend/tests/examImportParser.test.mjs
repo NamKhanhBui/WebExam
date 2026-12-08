@@ -399,6 +399,38 @@ async function runTests() {
     passed++;
   }
 
+  // TEST 7: Đề Tiếng Anh có nhiều đoạn văn đọc hiểu (Reading Passage / Advertisement) trước Câu 1 và giữa đề
+  {
+    const res = parseExamDocument({
+      lines: [
+        "BỘ GIÁO DỤC VÀ ĐÀO TẠO",
+        "Read the following passage and mark the letter A, B, C or D on your answer sheet to indicate the best answer to each of the following questions from 1 to 2.",
+        "Laptops have become common in university classrooms. Many students believe typing notes is faster.",
+        "However, researchers tracked two groups of undergraduates and found handwriting improves recall.",
+        "Question 1. In paragraph 1, the writer is ______.",
+        "A. warning against a common habit   B. questioning laptops   C. arguing in favour   D. contrasting methods",
+        "Question 2. The word tracked in paragraph 2 is closest in meaning to ______.",
+        "A. examined   B. represented   C. controlled   D. copied",
+        "Read the following advertisement and mark the letter A, B, C or D to indicate the option that best fits each of the numbered blanks from 3 to 4.",
+        "JOIN OUR GREEN CLUB! We organize weekly clean-up events (3) ______ local parks.",
+        "Question 3. A. in   B. on   C. at   D. by",
+        "Question 4. A. help   B. helps   C. helping   D. helped",
+        "--- HẾT ---",
+        "BẢNG ĐÁP ÁN",
+        "1.A  2.A  3.A  4.C"
+      ]
+    });
+
+    assert.equal(res.questions.length, 4);
+    assert.ok(res.questions[0].passage?.includes("Laptops have become common"), "Passage 1 missing on Q1");
+    assert.equal(res.questions[0].passage, res.questions[1].passage, "Q1 and Q2 should share Passage 1");
+    assert.ok(!res.questions[1].options[3].text.includes("JOIN OUR GREEN CLUB"), "Q2 option D must not swallow Passage 2");
+    assert.ok(res.questions[2].passage?.includes("JOIN OUR GREEN CLUB"), "Passage 2 missing on Q3");
+    assert.equal(res.questions[2].passage, res.questions[3].passage, "Q3 and Q4 should share Passage 2");
+    assert.equal(res.stats.missingAnswers, 0);
+    passed++;
+  }
+
   console.log(`ALL_PARSER_TESTS_PASSED (${passed} suites)`);
 }
 

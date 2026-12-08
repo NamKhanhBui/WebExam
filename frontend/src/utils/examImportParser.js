@@ -85,6 +85,35 @@ function isNoiseFooterLine(cleanLine) {
   return false;
 }
 
+// Nhận diện dòng mở đầu một đoạn văn đọc hiểu / bài điền từ / quảng cáo / tờ rơi (Tiếng Anh & Tiếng Việt)
+function parsePassageIntro(cleanLine) {
+  const t = cleanLine.trim();
+  const isEnglishIntro =
+    /^Read\s+the\s+following\s+(?:passage|advertisement|announcement|leaflet|article|text|letter|email|blog|notice|extract|brochure|story|review|report)/i.test(
+      t
+    );
+  const isVietnameseIntro =
+    /^(?:Đọc\s+(?:đoạn\s+văn|văn\s+bản|bài\s+đọc|thông\s+tin|ngữ\s+liệu)|Dựa\s+vào\s+(?:đoạn\s+văn|thông\s+tin|ngữ\s+liệu))\s+sau/i.test(
+      t
+    );
+  if (!isEnglishIntro && !isVietnameseIntro) return null;
+
+  const enRange = t.match(/from\s+(?:question\s+)?(\d{1,3})\s+to\s+(?:question\s+)?(\d{1,3})/i);
+  const viRange = t.match(/từ\s+câu\s+(\d{1,3})\s+đến\s+(?:câu\s+)?(\d{1,3})/i);
+  const rm = enRange || viRange;
+  return {
+    start: rm ? Number(rm[1]) : null,
+    end: rm ? Number(rm[2]) : null
+  };
+}
+
+function isExamMetaHeaderLine(cleanLine) {
+  const t = cleanLine.trim();
+  return /^(?:BỘ\s+GIÁO\s+DỤC|SỞ\s+GIÁO\s+DỤC|KỲ\s+THI|ĐỀ\s+THI|Họ,?\s*tên\s+thí\s+sinh|Số\s+báo\s+danh|Mã\s+đề|Thời\s+gian\s+làm\s+bài|Môn\s+thi)/i.test(
+    t
+  );
+}
+
 // Tách các phương án A. B. C. D. hoặc a) b) c) d) nằm trên cùng 1 dòng mà vẫn giữ nguyên style markers
 export function expandInlineOptionLines(rawLines) {
   const out = [];
@@ -114,12 +143,20 @@ export function expandInlineOptionLines(rawLines) {
     if (!clean) continue;
 
     // Nếu 1 dòng chứa cả A. B. C. D. chỉ cách nhau 1 dấu cách (thường gặp trong PDF), chuẩn hóa thành 2 dấu cách trước B/C/D
+    // Và nếu "Question 3. A. in   B. on..." dính liền "Question 3." với "A." chỉ bằng 1 dấu cách, tách trước A.
     let working = rawLine;
     if (
       /\bA[\.\)]\s+\S/.test(clean) &&
       /\bB[\.\)]\s+\S/.test(clean) &&
       (/\bC[\.\)]\s+\S/.test(clean) || /\s{2,}/.test(rawLine))
     ) {
+      working = working.replace(
+        new RegExp(
+          `^(${OPEN_TAGS}(?:C(?:â|a)u|Question|B(?:à|a)i)\\s*\\d{1,3}(?:\\s*\\([^)]*\\))?\\s*[:.]${CLOSE_TAGS})\\s+(${OPEN_TAGS}[*✓✔]?\\s*${OPEN_TAGS}A${CLOSE_TAGS}\\s*\\*?${CLOSE_TAGS}[\\.\\)]${CLOSE_TAGS}\\s+)`,
+          "i"
+        ),
+        "$1   $2"
+      );
       working = working.replace(singleSpaceMcNormRe, "$1   $2");
     }
 
@@ -680,12 +717,31 @@ export function parseExamDocument({ lines = [], tables = [] }) {
   let current = null;
   let activePart = "multiple_choice";
   let inInlineSolution = false;
+  let collectingPassage = false;
+  let passageLines = [];
+  let pendingPassageRange = null;
+  let activePassage = null; // { text, start, end }
 
   const flushCurrent = () => {
     if (!current) return;
     rawQuestions.push(current);
     current = null;
     inInlineSolution = false;
+  };
+
+  const finalizeCollectedPassage = () => {
+    if (!collectingPassage) return;
+    const text = passageLines.join("\n").trim();
+    if (text) {
+      activePassage = {
+        text,
+        start: pendingPassageRange?.start ?? null,
+        end: pendingPassageRange?.end ?? null
+      };
+    }
+    collectingPassage = false;
+    passageLines = [];
+    pendingPassageRange = null;
   };
 
   for (const rawLine of questionLines) {
@@ -695,13 +751,27 @@ export function parseExamDocument({ lines = [], tables = [] }) {
     const sec = detectSectionHeader(clean);
     if (sec) {
       flushCurrent();
+      finalizeCollectedPassage();
+      activePassage = null;
       activePart = sec;
       continue;
     }
 
-    // Bỏ qua dòng mô tả hướng dẫn dưới tiêu đề PHẦN I / II / III
+    // Nhận diện bắt đầu một đoạn văn đọc hiểu / ngữ liệu chung (Read the following passage... / Đọc đoạn văn sau...)
+    const pIntro = parsePassageIntro(clean);
+    if (pIntro) {
+      flushCurrent();
+      collectingPassage = true;
+      passageLines = [clean];
+      pendingPassageRange = pIntro;
+      activePassage = null;
+      continue;
+    }
+
+    // Bỏ qua dòng mô tả hướng dẫn chung dưới tiêu đề PHẦN I / II / III (khi không đang gom đoạn văn)
     if (
       !current &&
+      !collectingPassage &&
       /^(?:Thí\s+sinh\s+trả\s+lời\s+từ\s+câu|Mỗi\s+câu\s+hỏi\s+thí\s+sinh|Trong\s+mỗi\s+ý\s+a\),\s*b\))/i.test(
         clean
       )
@@ -714,24 +784,40 @@ export function parseExamDocument({ lines = [], tables = [] }) {
       /^(?:(?:C(?:â|a)u|Question|B(?:à|a)i)\s*(\d{1,3})(?:\s*\([^)]*\))?\s*[:.]?\s*|(\d{1,3})[\.\)]\s+)(.*)$/i
     );
     if (qHeader) {
-      // Tránh nhầm dòng số thập phân hoặc danh sách con khi chưa phải câu mới
+      // Tránh nhầm dòng số thập phân hoặc danh sách con trong đoạn văn khi chưa phải câu mới
       const qNum = Number(qHeader[1] || qHeader[2]);
       const remainder = (qHeader[3] || "").trim();
       const isBareNumber = Boolean(qHeader[2]);
-      // Nếu là số trần "1. ..." thì chỉ mở câu mới khi chưa có current hoặc current đã có đủ phương án / đáp số
+      const matchesPendingPassageStart =
+        !collectingPassage ||
+        !pendingPassageRange?.start ||
+        qNum === pendingPassageRange.start ||
+        !isBareNumber;
       const allowBareNewQuestion =
         !isBareNumber ||
-        !current ||
-        current.options.length >= 2 ||
-        Boolean(current.inlineAnswer);
+        (!collectingPassage && (!current || current.options.length >= 2 || Boolean(current.inlineAnswer))) ||
+        (collectingPassage && Boolean(pendingPassageRange?.start) && qNum === pendingPassageRange.start);
 
-      if (allowBareNewQuestion && qNum >= 1) {
+      if (allowBareNewQuestion && matchesPendingPassageStart && qNum >= 1) {
+        finalizeCollectedPassage();
         flushCurrent();
+
+        // Kiểm tra xem activePassage còn áp dụng cho câu qNum này không
+        let attachedPassage = null;
+        if (activePassage) {
+          if (activePassage.end && qNum > activePassage.end) {
+            activePassage = null;
+          } else if (!activePassage.start || qNum >= activePassage.start) {
+            attachedPassage = activePassage.text;
+          }
+        }
+
         current = {
           localNum: qNum,
           globalNum: rawQuestions.length + 1,
           part: activePart,
           question_type: activePart,
+          passage: attachedPassage,
           textLines: remainder ? [remainder] : [],
           options: [],
           inlineAnswer: null,
@@ -739,6 +825,14 @@ export function parseExamDocument({ lines = [], tables = [] }) {
         };
         continue;
       }
+    }
+
+    // Nếu đang gom nội dung đoạn văn đọc hiểu thì giữ nguyên từng đoạn (kể cả khi chưa gặp Question 1)
+    if (collectingPassage) {
+      if (!isExamMetaHeaderLine(clean)) {
+        passageLines.push(clean);
+      }
+      continue;
     }
 
     if (!current) continue;
@@ -800,8 +894,14 @@ export function parseExamDocument({ lines = [], tables = [] }) {
   const finalized = [];
 
   for (const rq of rawQuestions) {
-    const text = rq.textLines.join("\n").trim();
-    if (!text) continue;
+    let text = rq.textLines.join("\n").trim();
+    if (!text) {
+      if (rq.passage && rq.options.length >= 2) {
+        text = `Chọn đáp án đúng cho vị trí (${rq.localNum}) trong đoạn văn.`;
+      } else {
+        continue;
+      }
+    }
 
     let qType = rq.question_type;
     if (rq.options.length === 4 && rq.options.every((o) => /^[a-d]$/.test(o.code))) {
@@ -857,6 +957,7 @@ export function parseExamDocument({ lines = [], tables = [] }) {
       finalized.push({
         question_type: "short_answer",
         points: 0.5,
+        passage: rq.passage || null,
         text,
         short_answer: shortAns,
         options: [],
@@ -918,6 +1019,7 @@ export function parseExamDocument({ lines = [], tables = [] }) {
       finalized.push({
         question_type: "true_false",
         points: 1.0,
+        passage: rq.passage || null,
         text,
         short_answer: null,
         options: rq.options.slice(0, 4).map((o, idx) => ({
@@ -988,6 +1090,7 @@ export function parseExamDocument({ lines = [], tables = [] }) {
     finalized.push({
       question_type: "multiple_choice",
       points: 0.25,
+      passage: rq.passage || null,
       text,
       short_answer: null,
       options: rq.options.map((o, idx) => {
