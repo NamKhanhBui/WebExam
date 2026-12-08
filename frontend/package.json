@@ -10,6 +10,7 @@
     "test": "node tests/examImportParser.test.mjs"
   },
   "dependencies": {
+    "@google/genai": "^3.8.0",
     "axios": "^1.4.0",
     "firebase": "^11.3.1",
     "jszip": "^3.10.1",

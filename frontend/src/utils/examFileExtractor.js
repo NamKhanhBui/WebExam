@@ -668,3 +668,53 @@ export async function parseExamFile(file) {
     fileName: file.name
   };
 }
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function parseExamFileWithAI(file) {
+  if (!file) {
+    throw new Error("Vui lòng chọn tệp PDF hoặc ảnh chụp đề thi.");
+  }
+  const name = String(file.name || "").toLowerCase();
+  const type = String(file.type || "").toLowerCase();
+  const isPdf = name.endsWith(".pdf") || type === "application/pdf";
+  const isImg =
+    type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(name);
+
+  if (!isPdf && !isImg) {
+    throw new Error(
+      "Chế độ AI hỗ trợ tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp). Nếu là Word MathType, hãy lưu sang PDF rồi tải lên bằng AI."
+    );
+  }
+  if (file.size > 3.8 * 1024 * 1024) {
+    throw new Error("Tệp vượt quá 3,8MB. Vui lòng nén nhẹ PDF trước khi gửi AI phân tích.");
+  }
+
+  const ab = await file.arrayBuffer();
+  const fileBase64 = arrayBufferToBase64(ab);
+  const mimeType = isPdf ? "application/pdf" : type || "image/png";
+
+  const resp = await fetch("/api/parse-pdf-ai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fileName: file.name,
+      mimeType,
+      fileBase64
+    })
+  });
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || "Không thể phân tích tệp bằng AI lúc này.");
+  }
+  return data;
+}

@@ -14,11 +14,12 @@ const SOURCE_LABELS = {
   inline: "Nhận diện: Dòng Đáp án",
   answer_table: "Nhận diện: Bảng đáp án riêng",
   solution: "Nhận diện: Lời giải chi tiết",
+  ai: "Nhận diện: AI Gemini",
   manual: "Đã chỉnh tay",
   missing: "Chưa rõ đáp án"
 };
 
-export function ExamUploadDropzone({ onFileSelected, loading, label, hint }) {
+export function ExamUploadDropzone({ onFileSelected, onAiFileSelected, loading, label, hint }) {
   const [dragging, setDragging] = useState(false);
 
   const handleDrop = (e) => {
@@ -45,20 +46,38 @@ export function ExamUploadDropzone({ onFileSelected, loading, label, hint }) {
         {hint ||
           "Tự động nhận diện 3 phần GDPT 2018 và mọi kiểu đáp án: dấu *, highlight/tô màu, gạch chân, in đậm, dòng Đáp án hoặc Bảng đáp án riêng cuối đề."}
       </p>
-      <label className="btn btn-secondary btn-sm">
-        <span>{loading ? "Đang phân tích tệp…" : "Chọn tệp .docx hoặc .pdf"}</span>
-        <input
-          type="file"
-          accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          disabled={loading}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = "";
-            if (f) onFileSelected(f);
-          }}
-          className="sr-only"
-        />
-      </label>
+      <div className="row-wrap">
+        <label className="btn btn-secondary btn-sm">
+          <span>{loading ? "Đang phân tích tệp…" : "Chọn tệp .docx / .pdf"}</span>
+          <input
+            type="file"
+            accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            disabled={loading}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) onFileSelected(f);
+            }}
+            className="sr-only"
+          />
+        </label>
+        {onAiFileSelected ? (
+          <label className="btn btn-primary btn-sm">
+            <span>{loading ? "AI đang đọc đề…" : "Đọc PDF / Ảnh bằng AI"}</span>
+            <input
+              type="file"
+              accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"
+              disabled={loading}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) onAiFileSelected(f);
+              }}
+              className="sr-only"
+            />
+          </label>
+        ) : null}
+      </div>
     </div>
   );
 }

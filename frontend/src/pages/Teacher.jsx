@@ -25,7 +25,7 @@ import {
   updateBankQuestion,
   deleteBankQuestion
 } from "../services/firebaseApi";
-import { parseExamFile } from "../utils/examFileExtractor";
+import { parseExamFile, parseExamFileWithAI } from "../utils/examFileExtractor";
 import {
   ExamUploadDropzone,
   ImportedQuestionsEditor,
@@ -1102,10 +1102,10 @@ export function TeacherPanel({ token, me, refresh }) {
     toast.info(`Đã bốc ngẫu nhiên ${picked.length} câu hỏi theo ma trận 3 phần.`);
   };
 
-  const handleExamFileSelected = async (file) => {
+  const handleExamFileSelected = async (file, useAi = false) => {
     setParsingFile(true);
     try {
-      const result = await parseExamFile(file);
+      const result = useAi ? await parseExamFileWithAI(file) : await parseExamFile(file);
       if (!result.questions || result.questions.length === 0) {
         toast.warning("Không tìm thấy câu hỏi đúng cấu trúc trong tệp vừa tải lên.");
         return;
@@ -1114,7 +1114,7 @@ export function TeacherPanel({ token, me, refresh }) {
       setImportedFileName(result.fileName);
       if (!form.title.trim()) {
         const baseTitle = file.name
-          .replace(/\.(docx|pdf)$/i, "")
+          .replace(/\.(docx|pdf|png|jpe?g|webp)$/i, "")
           .replace(/[_-]+/g, " ")
           .trim();
         if (baseTitle) {
@@ -1128,7 +1128,9 @@ export function TeacherPanel({ token, me, refresh }) {
         );
       } else {
         toast.success(
-          `Đã bóc tách ${result.questions.length} câu hỏi và nhận diện đủ 100% đáp án.`
+          useAi
+            ? `AI Gemini đã bóc tách ${result.questions.length} câu hỏi kèm công thức LaTeX và nhận diện đủ 100% đáp án.`
+            : `Đã bóc tách ${result.questions.length} câu hỏi và nhận diện đủ 100% đáp án.`
         );
       }
     } catch (err) {
@@ -1413,10 +1415,11 @@ export function TeacherPanel({ token, me, refresh }) {
 
           {importedQuestions.length === 0 ? (
             <ExamUploadDropzone
-              onFileSelected={handleExamFileSelected}
+              onFileSelected={(f) => handleExamFileSelected(f, false)}
+              onAiFileSelected={(f) => handleExamFileSelected(f, true)}
               loading={parsingFile}
               label="Kéo thả hoặc chọn tệp đề thi Word (.docx) / PDF (.pdf)"
-              hint="Hỗ trợ đề 3 phần chuẩn GDPT 2018 và mọi kiểu ký hiệu đáp án (*A, highlight, gạch chân, màu đỏ/xanh, bảng đáp án riêng, lời giải chi tiết)."
+              hint="Dùng nút Đọc PDF / Ảnh bằng AI cho đề Toán, Lí, Hóa, Sinh có công thức phức tạp, MathType hoặc PDF ảnh scan."
             />
           ) : (
             <ImportedQuestionsEditor
@@ -1618,7 +1621,7 @@ export function QuestionBankManager({ token }) {
     if (selectedSub) loadQs(selectedSub);
   }, [selectedSub]);
 
-  const handleBankFileSelected = async (file) => {
+  const handleBankFileSelected = async (file, useAi = false) => {
     const sub = newSub.trim() || selectedSub;
     if (!sub) {
       toast.warning("Vui lòng chọn môn học có sẵn hoặc nhập tên môn mới trước khi tải tệp.");
@@ -1627,7 +1630,7 @@ export function QuestionBankManager({ token }) {
 
     setParsingImport(true);
     try {
-      const result = await parseExamFile(file);
+      const result = useAi ? await parseExamFileWithAI(file) : await parseExamFile(file);
       if (!result.questions || result.questions.length === 0) {
         toast.warning("Không tìm thấy câu hỏi đúng định dạng GDPT 2018 trong tệp vừa chọn.");
         return;
@@ -2151,10 +2154,11 @@ export function QuestionBankManager({ token }) {
           </form>
 
           <ExamUploadDropzone
-            onFileSelected={handleBankFileSelected}
+            onFileSelected={(f) => handleBankFileSelected(f, false)}
+            onAiFileSelected={(f) => handleBankFileSelected(f, true)}
             loading={parsingImport}
             label="Nhập nhanh từ tệp Word (.docx) hoặc PDF (.pdf) đủ 3 phần"
-            hint="Hỗ trợ nhận diện dấu *, highlight/tô nền, gạch chân, màu chữ, in đậm, dòng Đáp án và Bảng đáp án riêng cuối đề."
+            hint="Hỗ trợ đọc nhanh Word/PDF và nút Đọc PDF / Ảnh bằng AI cho đề Toán, Lí, Hóa, Sinh, MathType hoặc PDF scan."
           />
 
           <ExamFileImportModal

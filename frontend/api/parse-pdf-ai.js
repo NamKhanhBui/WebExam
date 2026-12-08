@@ -1,0 +1,187 @@
+import { GoogleGenAI } from "@google/genai";
+
+const EXAM_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    questions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          question_type: {
+            type: "string",
+            enum: ["multiple_choice", "true_false", "short_answer"]
+          },
+          text: { type: "string" },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                code: { type: "string" },
+                text: { type: "string" },
+                is_correct: { type: "boolean" }
+              },
+              required: ["code", "text", "is_correct"]
+            }
+          },
+          short_answer: { type: ["string", "null"] },
+          explanation: { type: ["string", "null"] },
+          image_note: { type: ["string", "null"] },
+          answer_detected: { type: "boolean" }
+        },
+        required: ["question_type", "text", "options", "answer_detected"]
+      }
+    }
+  },
+  required: ["questions"]
+};
+
+const EXTRACTION_PROMPT = `Bạn là chuyên gia số hóa đề thi THPT Việt Nam theo Chương trình GDPT 2018 (Toán, Vật lí, Hóa học, Sinh học, Tiếng Anh...).
+Hãy đọc kỹ TẤT CẢ các trang của tài liệu đính kèm (kể cả trang ảnh scan, công thức MathType, bảng đáp án cuối đề và lời giải chi tiết) và trích xuất toàn bộ câu hỏi thành JSON chuẩn theo schema.
+
+Quy tắc BẮT BUỘC:
+1. Phân loại đúng 3 phần:
+   - Phần I (4 lựa chọn A, B, C, D): question_type = "multiple_choice", options gồm 4 phần tử code "A", "B", "C", "D".
+   - Phần II (Đúng/Sai 4 ý a, b, c, d): question_type = "true_false", options gồm 4 phần tử code "a", "b", "c", "d", is_correct = true nếu ý đó Đúng, false nếu Sai.
+   - Phần III (Trả lời ngắn): question_type = "short_answer", options = [], short_answer là đáp số tối đa 4 ký tự (VD: "7,35", "-2,5", "1990", dùng dấu phẩy thập phân kiểu Việt Nam nếu có).
+2. Định dạng công thức Toán/Lí/Hóa chuẩn KaTeX:
+   - Bọc MỌI công thức, ký hiệu, phân số, lũy thừa, chỉ số, vectơ, tích phân, công thức hóa học trong dấu $...$ (VD: $\\log_3(x-1)=1$, $\\overrightarrow{AB}$, $\\frac{x^2+1}{x-1}$, $\\text{Fe}_2\\text{O}_3$, $10^{-6}$).
+   - Không bỏ sót công thức nào ở cả đề bài lẫn phương án A, B, C, D, a), b), c), d).
+3. Nhận diện mọi kiểu đáp án:
+   - Tự động đối chiếu dấu *, highlight/tô màu, gạch chân, khoanh tròn, chữ màu đỏ/xanh, dòng "Đáp án:", BẢNG ĐÁP ÁN riêng ở cuối tài liệu và phần HƯỚNG DẪN GIẢI / LỜI GIẢI CHI TIẾT.
+   - Nếu tìm thấy đáp án, đặt answer_detected = true và điền đúng is_correct hoặc short_answer. Nếu tài liệu hoàn toàn không có đáp án cho câu đó, đặt answer_detected = false.
+   - Nếu có lời giải chi tiết trong tài liệu, tóm gọn ngắn gọn vào trường explanation (giữ công thức LaTeX $...$).
+4. Hình vẽ minh họa (đồ thị, bảng biến thiên, hình học không gian, mạch điện...):
+   - Nếu câu hỏi có hình vẽ/đồ thị minh họa, ghi mô tả ngắn vào image_note (VD: "Hình lập phương ABCD.A'B'C'D' — cần dán ảnh từ đề gốc"). Không vẽ ASCII art vào text.`;
+
+function sanitizeShort(val) {
+  if (val === null || val === undefined) return "";
+  return String(val).trim().replace(/\s+/g, "").slice(0, 4);
+}
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return res.status(500).json({
+      error: "Máy chủ chưa cấu hình GEMINI_API_KEY trên Vercel Environment Variables."
+    });
+  }
+
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
+    const { fileBase64, mimeType = "application/pdf", fileName = "de-thi.pdf" } = body;
+
+    if (!fileBase64 || typeof fileBase64 !== "string") {
+      return res.status(400).json({ error: "Thiếu dữ liệu tệp PDF gửi lên." });
+    }
+
+    if (fileBase64.length > 5_600_000) {
+      return res.status(413).json({
+        error: "Tệp PDF quá lớn (tối đa ~3,8MB). Vui lòng nén nhẹ PDF trước khi phân tích AI."
+      });
+    }
+
+    const allowedMimes = new Set([
+      "application/pdf",
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ]);
+    const safeMime = allowedMimes.has(mimeType) ? mimeType : "application/pdf";
+
+    const client = new GoogleGenAI({ apiKey });
+    const contentBlock =
+      safeMime === "application/pdf"
+        ? { type: "document", data: fileBase64, mime_type: "application/pdf" }
+        : { type: "image", data: fileBase64, mime_type: safeMime };
+
+    const interaction = await client.interactions.create({
+      model: "gemini-4-hydrogen",
+      store: false,
+      input: [
+        contentBlock,
+        {
+          type: "text",
+          text: EXTRACTION_PROMPT
+        }
+      ],
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: EXAM_JSON_SCHEMA
+      }
+    });
+
+    const rawText = interaction.output_text || "";
+    const parsed = JSON.parse(rawText);
+    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : [];
+
+    const questions = rawQuestions
+      .map((q) => {
+        const qType = ["multiple_choice", "true_false", "short_answer"].includes(q.question_type)
+          ? q.question_type
+          : "multiple_choice";
+        const detected = Boolean(q.answer_detected);
+        const options =
+          qType === "short_answer"
+            ? []
+            : (Array.isArray(q.options) ? q.options : []).map((o, idx) => ({
+                code:
+                  o.code ||
+                  (qType === "true_false"
+                    ? ["a", "b", "c", "d"][idx] || "a"
+                    : ["A", "B", "C", "D"][idx] || "A"),
+                text: String(o.text || "").trim(),
+                is_correct: detected ? Boolean(o.is_correct) : false
+              }));
+        const shortAns = qType === "short_answer" ? sanitizeShort(q.short_answer) : null;
+        const finalDetected =
+          qType === "short_answer"
+            ? Boolean(shortAns)
+            : qType === "true_false"
+              ? detected && options.length === 4
+              : detected && options.some((o) => o.is_correct);
+
+        return {
+          question_type: qType,
+          points: qType === "true_false" ? 1.0 : qType === "short_answer" ? 0.5 : 0.25,
+          text: String(q.text || "").trim(),
+          options,
+          short_answer: shortAns,
+          explanation: q.explanation ? String(q.explanation).trim() : null,
+          image_note: q.image_note ? String(q.image_note).trim() : null,
+          imageNote: q.image_note ? String(q.image_note).trim() : null,
+          answerDetected: finalDetected,
+          answerSource: finalDetected ? "ai" : "missing"
+        };
+      })
+      .filter((q) => q.text.length > 0);
+
+    const stats = {
+      total: questions.length,
+      mc: questions.filter((q) => q.question_type === "multiple_choice").length,
+      tf: questions.filter((q) => q.question_type === "true_false").length,
+      sa: questions.filter((q) => q.question_type === "short_answer").length,
+      detectedAnswers: questions.filter((q) => q.answerDetected).length,
+      missingAnswers: questions.filter((q) => !q.answerDetected).length
+    };
+
+    return res.status(200).json({
+      questions,
+      stats,
+      fileName,
+      fileType: "pdf",
+      poweredBy: "gemini-4-hydrogen"
+    });
+  } catch (err) {
+    console.error("[parse-pdf-ai] Error:", err);
+    return res.status(500).json({
+      error: err?.message || "Lỗi khi phân tích đề thi bằng AI. Vui lòng thử lại."
+    });
+  }
+}

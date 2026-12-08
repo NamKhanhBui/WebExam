@@ -1,7 +1,12 @@
 {
+  "functions": {
+    "api/parse-pdf-ai.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]
