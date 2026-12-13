@@ -80,8 +80,12 @@ function isAnswerKeySectionHeading(cleanLine) {
 function isNoiseFooterLine(cleanLine) {
   const t = cleanLine.trim();
   if (!t) return true;
-  if (/^[-–—_=\s]*H(?:Ế|E)T[-–—_=\s]*$/i.test(t)) return true;
+  if (/^[-–—_=\s]*(?:H(?:Ế|E)T|THE\s+END)[-–—_=\s]*$/i.test(t)) return true;
   if (/^Trang\s+\d+\s*(?:\/\s*\d+)?(?:\s*[-–—]\s*M(?:ã|a)\s+(?:đ|d)(?:ề|e).*)?$/i.test(t)) return true;
+  if (/^(?:[•\-–]\s*)?(?:Thí\s+sinh\s+không\s+được\s+sử\s+dụng\s+tài\s+liệu|Giám\s+thị\s+không\s+giải\s+thích\s+gì\s+thêm)\s*[;.]?$/i.test(t)) {
+    return true;
+  }
+  if (/^(?:https?:\/\/)?(?:www\.)?thuvienhoclieu\.com$/i.test(t)) return true;
   return false;
 }
 
@@ -89,7 +93,7 @@ function isNoiseFooterLine(cleanLine) {
 function parsePassageIntro(cleanLine) {
   const t = cleanLine.trim();
   const isEnglishIntro =
-    /^Read\s+the\s+following\s+(?:passage|advertisement|announcement|leaflet|article|text|letter|email|blog|notice|extract|brochure|story|review|report)/i.test(
+    /^Read\s+the\s+(?:following\s+)?(?:passage|advertisement|announcement|leaflet|flyer|article|text|letter|email|blog|notice|extract|brochure|story|review|report)\b/i.test(
       t
     );
   const isVietnameseIntro =
@@ -105,6 +109,11 @@ function parsePassageIntro(cleanLine) {
     start: rm ? Number(rm[1]) : null,
     end: rm ? Number(rm[2]) : null
   };
+}
+
+function isStandaloneInstructionLine(cleanLine) {
+  const t = cleanLine.trim();
+  return /^Mark\s+the\s+letter\s+A,\s*B,\s*C\s+or\s+D\b/i.test(t);
 }
 
 function isExamMetaHeaderLine(cleanLine) {
@@ -404,6 +413,37 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
         continue;
       }
 
+      // Bỏ qua hàng tiêu đề lặp nhiều cột kiểu ["Câu", "Đáp án", "Câu", "Đáp án", ...]
+      if (
+        cells.length >= 2 &&
+        cells.length % 2 === 0 &&
+        cells.every((c, idx) =>
+          idx % 2 === 0 ? /^C(?:â|a)u$/i.test(c) : /^(?:Đáp\s*án|ĐA)$/i.test(c)
+        )
+      ) {
+        continue;
+      }
+
+      // Kiểm tra hàng cặp dọc nhiều cột: ["1", "A", "11", "A", "21", "A", "31", "D"]
+      if (
+        cells.length >= 2 &&
+        cells.length % 2 === 0 &&
+        cells.every((c, idx) =>
+          idx % 2 === 0
+            ? /^(?:C(?:â|a)u\s*)?\d{1,3}$/i.test(c.replace(/\s+/g, ""))
+            : /^[A-D]$/i.test(c.trim())
+        )
+      ) {
+        for (let c = 0; c < cells.length; c += 2) {
+          const qNum = Number(cells[c].replace(/\D+/g, ""));
+          const ansLetter = cells[c + 1].trim().toUpperCase();
+          if (qNum >= 1) {
+            setMap(mcAnswers, tablePart || "multiple_choice", qNum, ansLetter);
+          }
+        }
+        continue;
+      }
+
       // Kiểm tra hàng Đúng/Sai theo từng câu: ["Câu 1", "Đ", "S", "Đ", "Đ"] hoặc ["1", "Đúng", "Sai", "Đúng", "Sai"]
       if (cells.length === 5) {
         const rowQMatch = cells[0].match(/^(?:C(?:â|a)u\s*)?(\d{1,3})$/i);
@@ -421,8 +461,9 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
       }
 
       // Kiểm tra hàng tiêu đề số câu: ["Câu", "1", "2", "3", "4"] hoặc ["1", "2", "3", "4"]
+      // Ghép các chữ số bị xuống dòng trong ô bảng Word (VD: "1 1" -> "11")
       const hasCauLabel = Boolean(cells[0] && /^C(?:â|a)u$/i.test(cells[0]));
-      const maybeNums = hasCauLabel ? cells.slice(1) : cells;
+      const maybeNums = (hasCauLabel ? cells.slice(1) : cells).map((c) => c.replace(/\s+/g, ""));
       if (
         maybeNums.length >= (hasCauLabel ? 1 : 2) &&
         maybeNums.every((c) => /^\d{1,3}$/.test(c))
@@ -529,7 +570,7 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
         tfAnswers.set(currentSolKey, obj);
       }
 
-      const saRes = text.match(/(?:Kết\s*quả|Đáp\s*số)\s*[:=]\s*\$?(-?[0-9]+(?:[.,][0-9]+)?)\$?/i);
+      const saRes = text.match(/(?:Kết\s*quả|Đáp\s*số|Đáp\s*án)\s*[:=]\s*\$?(-?[0-9]+(?:[.,][0-9]+)?)\$?/i);
       if (saRes && normalizeShortNumeric(saRes[1]) && !saAnswers.has(currentSolKey)) {
         saAnswers.set(currentSolKey, normalizeShortNumeric(saRes[1]));
       }
@@ -542,7 +583,11 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
     const line = stripStyleMarkers(rawLine);
     if (!line || isNoiseFooterLine(line)) continue;
 
-    if (/^(?:LỜI\s+GIẢI\s+CHI\s+TIẾT|HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?)\b/i.test(line)) {
+    if (
+      /^(?:LỜI\s+GIẢI(?:\s+CHI\s+TIẾT|\s+THAM\s+KHẢO)?|HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?)\s*[:.]?$/i.test(
+        line
+      )
+    ) {
       flushSolution();
       inDetailedSolutions = true;
       headerCols = null;
@@ -555,6 +600,22 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
       activePart = sec;
       headerCols = null;
       continue;
+    }
+
+    // Tự động nhận diện bắt đầu phần Lời giải chi tiết khi gặp "Câu 1" / "Câu 1. Chọn A" (không có tiêu đề "LỜI GIẢI CHI TIẾT")
+    if (!inDetailedSolutions && !headerCols) {
+      const autoSolStart = line.match(/^C(?:â|a)u\s+(\d{1,3})(?:\s*[:.]\s*(.*))?$/i);
+      if (autoSolStart) {
+        const rem = (autoSolStart[2] || "").trim();
+        const isCompactAnswerKey =
+          Boolean(rem) &&
+          (Boolean(parseTrueFalseAnswerString(rem)) ||
+            /^[A-D]$/i.test(rem) ||
+            Boolean(normalizeShortNumeric(rem)));
+        if (!isCompactAnswerKey && (rem === "" || /^Chọn\s+[A-D]\b/i.test(rem))) {
+          inDetailedSolutions = true;
+        }
+      }
     }
 
     // Nếu đang ở phần Lời giải chi tiết
@@ -700,7 +761,7 @@ export function parseExamDocument({ lines = [], tables = [] }) {
     }
     if (
       seenAnyQuestion &&
-      (isAnswerKeySectionHeading(clean) || /^[-–—_=\s]*H(?:Ế|E)T[-–—_=\s]*$/i.test(clean))
+      (isAnswerKeySectionHeading(clean) || /^[-–—_=\s]*(?:H(?:Ế|E)T|THE\s+END)[-–—_=\s]*$/i.test(clean))
     ) {
       splitIdx = i;
       break;
@@ -757,13 +818,21 @@ export function parseExamDocument({ lines = [], tables = [] }) {
       continue;
     }
 
-    // Nhận diện bắt đầu một đoạn văn đọc hiểu / ngữ liệu chung (Read the following passage... / Đọc đoạn văn sau...)
+    // Nhận diện bắt đầu một đoạn văn đọc hiểu / ngữ liệu chung (Read the passage... / Read the following flyer... / Đọc đoạn văn sau...)
     const pIntro = parsePassageIntro(clean);
     if (pIntro) {
       flushCurrent();
       collectingPassage = true;
       passageLines = [clean];
       pendingPassageRange = pIntro;
+      activePassage = null;
+      continue;
+    }
+
+    // Dòng chỉ dẫn độc lập cho nhóm câu hỏi không có đoạn văn chung (VD: "Mark the letter A, B, C or D... from 25 to 29.")
+    if (isStandaloneInstructionLine(clean)) {
+      flushCurrent();
+      finalizeCollectedPassage();
       activePassage = null;
       continue;
     }
