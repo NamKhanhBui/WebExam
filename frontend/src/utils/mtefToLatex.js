@@ -475,7 +475,7 @@ class MtefReader {
     skipNibbleArray();
     const styleCount = this.readU8();
     for (let i = 0; i < styleCount && !this.eof(); i++) {
-      const fontIdx = this.readU8();
+      const fontIdx = this.readUnsignedInt();
       if (fontIdx !== 0) {
         this.readU8(); // charStyle
       }
@@ -615,54 +615,56 @@ class MtefReader {
         return `\\left[${s0}\\right[`;
       case 9: // tmRBRB ]a, b]
         return `\\left]${s0}\\right]`;
-      case 10: // tmRBLB ]a, b[
-        return `\\left]${s0}\\right[`;
-      case 11: // tmLBRP [a, b)
-        return `\\left[${s0}\\right)`;
-      case 12: // tmLPRB (a, b]
-        return `\\left(${s0}\\right]`;
-      case 13: // tmROOT
+      case 10: // tmROOT (MTEF 5 official selector = 10)
         return s1 ? `\\sqrt[${s1}]{${s0}}` : `\\sqrt{${s0}}`;
-      case 14: // tmFRACT
+      case 11: // tmFRACT (MTEF 5 official selector = 11)
         return `\\frac{${s0}}{${s1}}`;
-      case 15: // tmUBAR
+      case 12: // tmUBAR
         return `\\underline{${s0}}`;
-      case 16: // tmOBAR
+      case 13: // tmOBAR
       case 41:
       case 42:
         return `\\overline{${s0}}`;
-      case 17: {
+      case 14: {
         // tmARROW (mũi tên phản ứng hóa học hoặc vectơ trên)
         if (s1 && s0) return `\\xrightarrow[${s1}]{${s0}}`;
         if (s0) return `\\xrightarrow{${s0}}`;
         return "\\to ";
       }
-      case 18:
-      case 24: {
-        // tmINTEG / tmINTOP
+      case 15:
+      case 21: {
+        // tmINTEG (15) / tmINTOP (21)
         let op = "\\int";
         if ((variation & 0x03) === 0x02) op = "\\iint";
         else if ((variation & 0x03) === 0x03) op = "\\iiint";
         else if (variation & 0x04) op = "\\oint";
         return `${op}${s1 ? `_{${s1}}` : ""}${s2 ? `^{${s2}}` : ""}${s0 ? ` ${s0}` : ""}`;
       }
-      case 19:
-      case 25: // tmSUM / tmSUMOP
+      case 16:
+      case 22: // tmSUM (16) / tmSUMOP (22)
         return `\\sum${s1 ? `_{${s1}}` : ""}${s2 ? `^{${s2}}` : ""}${s0 ? ` ${s0}` : ""}`;
-      case 20: // tmPROD
+      case 17: // tmPROD
         return `\\prod${s1 ? `_{${s1}}` : ""}${s2 ? `^{${s2}}` : ""}${s0 ? ` ${s0}` : ""}`;
-      case 21: // tmCOPROD
+      case 18: // tmCOPROD
         return `\\coprod${s1 ? `_{${s1}}` : ""}${s2 ? `^{${s2}}` : ""}${s0 ? ` ${s0}` : ""}`;
-      case 22: // tmUNION
+      case 19: // tmUNION
         return `\\bigcup${s1 ? `_{${s1}}` : ""}${s2 ? `^{${s2}}` : ""}${s0 ? ` ${s0}` : ""}`;
-      case 23: // tmINTER
+      case 20: // tmINTER
         return `\\bigcap${s1 ? `_{${s1}}` : ""}${s2 ? `^{${s2}}` : ""}${s0 ? ` ${s0}` : ""}`;
-      case 26: // tmLIM
+      case 23: // tmLIM
         return `${s0 || "\\lim"}${s1 ? `_{${s1}}` : ""}${s2 ? `^{${s2}}` : ""}`;
+      case 24: // tmHBRACE
+        return variation & 0x01
+          ? `\\overbrace{${s0}}^{${s1}}`
+          : `\\underbrace{${s0}}_{${s1}}`;
+      case 25: // tmHBRACK
+        return s0;
+      case 26: // tmLDIV
+        return s1 ? `\\frac{${s0}}{${s1}}` : s0;
       case 27: // tmSUB
-        return s0 ? `_{${s0}}` : "";
+        return s0 || s1 ? `_{${s0 || s1}}` : "";
       case 28: // tmSUP
-        return s0 ? `^{${s0}}` : "";
+        return s0 || s1 ? `^{${s0 || s1}}` : "";
       case 29: // tmSUBSUP
         return `${s0 ? `_{${s0}}` : ""}${s1 ? `^{${s1}}` : ""}`;
       case 30: // tmDIRAC
@@ -673,10 +675,12 @@ class MtefReader {
         return s0.length === 1 ? `\\hat{${s0}}` : `\\widehat{${s0}}`;
       case 33: // tmARC
         return `\\overset{\\frown}{${s0}}`;
-      case 38: // tmHBRACE
-        return variation & 0x01
-          ? `\\overbrace{${s0}}^{${s1}}`
-          : `\\underbrace{${s0}}_{${s1}}`;
+      case 37: // tmRBLB ]a, b[
+        return `\\left]${s0}\\right[`;
+      case 38: // tmLBRP [a, b)
+        return `\\left[${s0}\\right)`;
+      case 39: // tmLPRB (a, b]
+        return `\\left(${s0}\\right]`;
       default:
         return slots.filter(Boolean).join(" ");
     }
@@ -698,14 +702,14 @@ class MtefReader {
       if (recType === 0) break; // END
 
       if (recType === 1) {
-        // LINE
+        // LINE (MTEF 5 official option bits: 0x01=xfNULL, 0x02=xfRULER, 0x04=xfLSPACE, 0x08=xfLMOVE)
         const opts = this.mtefVer >= 5 ? this.readU8() : (tag >> 4) & 0x0f;
         if (this.mtefVer >= 5) {
           if (opts & 0x08) this.readNudge();
-          if (opts & 0x01) this.readU16(); // line spacing
-          if (opts & 0x02) this.skipRuler();
-          if (opts & 0x04) {
-            items.push(""); // xfNULL -> ô rỗng
+          if (opts & 0x04) this.readU16(); // xfLSPACE
+          if (opts & 0x02) this.skipRuler(); // xfRULER
+          if (opts & 0x01) {
+            items.push(""); // xfNULL -> ô rỗng, không có END theo sau
             continue;
           }
         } else {

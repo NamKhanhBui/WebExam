@@ -14,9 +14,10 @@ export const STYLE_MARKERS = {
   B_END: "⟦/B⟧"
 };
 
-const ANY_MARKER_RE = /⟦\/?(?:HL|UL|CLR|B)⟧|⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧|⟦MATH_WARN⟧/g;
+const ANY_MARKER_RE = /⟦\/?(?:HL|UL|CLR|B)⟧|⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧|⟦IMG_CHART⟧|⟦MATH_WARN⟧/g;
 const IMG_TOKEN_RE = /⟦IMG:([^⟧]+)⟧/g;
 const IMG_UNSUPPORTED_TOKEN_RE = /⟦IMG_UNSUPPORTED:([^⟧]+)⟧/g;
+const IMG_CHART_MARKER = "⟦IMG_CHART⟧";
 const MATH_WARN_MARKER = "⟦MATH_WARN⟧";
 
 export function stripStyleMarkers(input) {
@@ -153,9 +154,15 @@ export function expandInlineOptionLines(rawLines) {
     const rawLine = coalesceAdjacentStyleMarkers(rawInputLine);
     const clean = stripStyleMarkers(rawLine);
     if (!clean) {
-      if (/⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/.test(rawLine)) {
+      if (/⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧|⟦IMG_CHART⟧|⟦MATH_WARN⟧/.test(rawLine)) {
         out.push(rawLine.trim());
       }
+      continue;
+    }
+
+    // Giữ nguyên dòng bảng số liệu Markdown (| ... |) không tách thành phương án
+    if (clean.startsWith("|") && clean.endsWith("|")) {
+      out.push(rawLine.trim());
       continue;
     }
 
@@ -819,6 +826,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
     const lineUnsupportedImgs = Array.from(
       String(rawLine || "").matchAll(IMG_UNSUPPORTED_TOKEN_RE)
     ).map((m) => m[1]);
+    const hasChartMarker = String(rawLine || "").includes(IMG_CHART_MARKER);
     const hasMathWarn = String(rawLine || "").includes(MATH_WARN_MARKER);
 
     const attachLineMedia = (targetQ) => {
@@ -833,6 +841,10 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
           targetQ.localPreviewUrl = entry.previewUrl || null;
         }
       }
+      if (hasChartMarker && !targetQ.localImageBlob && !targetQ.imageNote) {
+        targetQ.imageNote =
+          "Câu hỏi có biểu đồ hoặc hình vẽ gốc trong Word. Chọn ảnh chụp biểu đồ hoặc lưu tệp sang PDF để tự cắt hình.";
+      }
       if (lineUnsupportedImgs.length > 0 && !targetQ.localImageBlob && !targetQ.imageNote) {
         targetQ.imageNote =
           "Tệp Word chứa hình định dạng cũ (WMF/EMF) không hiển thị trực tiếp trên web. Chọn ảnh thay thế hoặc lưu sang PDF để cắt hình.";
@@ -841,7 +853,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
 
     const clean = stripStyleMarkers(rawLine);
     if (!clean) {
-      if (current && (lineImgIds.length > 0 || lineUnsupportedImgs.length > 0 || hasMathWarn)) {
+      if (current && (lineImgIds.length > 0 || lineUnsupportedImgs.length > 0 || hasChartMarker || hasMathWarn)) {
         attachLineMedia(current);
       }
       continue;

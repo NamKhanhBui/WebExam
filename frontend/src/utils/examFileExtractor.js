@@ -69,10 +69,17 @@ function parseVmlDimensionsEmu(shapeXml) {
 }
 
 function extractImageMarkersFromRun(rBody, mediaCtx) {
-  if (!mediaCtx || !mediaCtx.relsMap || mediaCtx.relsMap.size === 0) return "";
-  if (!rBody.includes("a:blip") && !rBody.includes("v:imagedata")) return "";
+  if (!mediaCtx) return "";
+  const hasChart = rBody.includes("<c:chart") || rBody.includes("<wpg:wgp");
+  const hasImg = rBody.includes("a:blip") || rBody.includes("v:imagedata");
+  if (!hasImg && !hasChart) return "";
 
   const tokens = [];
+  if (hasChart && !hasImg) {
+    tokens.push("⟦IMG_CHART⟧");
+    return ` ${tokens.join(" ")} `;
+  }
+  if (!mediaCtx.relsMap || mediaCtx.relsMap.size === 0) return "";
   const registerRid = (rId, cx, cy) => {
     if (!rId) return;
     // Bỏ qua mảnh công thức/icon nhỏ nếu có kích thước rõ ràng dưới ngưỡng
@@ -198,8 +205,19 @@ function wrapWithStyles(text, { highlight, underline, color, bold }) {
 }
 
 function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null) {
+  // Loại bỏ <mc:Fallback> khi đã có <mc:Choice> trong <mc:AlternateContent> để tránh trùng lặp hình/công thức
+  const cleanPXml = pXml.includes("<mc:AlternateContent")
+    ? pXml.replace(
+        /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
+        (full, inner) => {
+          const choice = inner.match(/<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/);
+          return choice ? choice[1] : full;
+        }
+      )
+    : pXml;
+
   // Kiểm tra shading cấp đoạn văn <w:pPr><w:shd w:fill="..."/></w:pPr>
-  const pPrMatch = pXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/);
+  const pPrMatch = cleanPXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/);
   let paraHighlight = inheritedHighlight;
   if (pPrMatch) {
     const shd = pPrMatch[1].match(/<w:shd\b[^>]*w:fill="([^"]+)"/);
@@ -294,7 +312,7 @@ function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null)
     return imageMarkers ? `${styled}${imageMarkers}` : styled;
   };
 
-  while ((rm = tokenRe.exec(pXml)) !== null) {
+  while ((rm = tokenRe.exec(cleanPXml)) !== null) {
     if (rm[0].startsWith("<m:oMath")) {
       const latex = convertOmmlToLatex(rm[0]);
       if (latex) {
@@ -327,6 +345,58 @@ function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null)
   return result;
 }
 
+function isOptionOrAnswerTable(parsedTable) {
+  if (!Array.isArray(parsedTable) || parsedTable.length === 0) return true;
+  const flatCells = parsedTable
+    .flat()
+    .map((c) => String(c || "").replace(/⟦\/?(?:HL|UL|CLR|B)⟧|⟦IMG[^⟧]*⟧|⟦MATH_WARN⟧/g, "").trim())
+    .filter(Boolean);
+  if (flatCells.length === 0) return true;
+
+  // Bảng 2x2 phương án A/B/C/D hoặc mệnh đề a/b/c/d
+  const optionStartCount = flatCells.filter((c) =>
+    /^(?:[*✓✔\[\]xX()\s]*)?(?:[A-D][\.\)]|[a-d]\))\s*/.test(c)
+  ).length;
+  if (optionStartCount >= 2) return true;
+
+  // Bảng đáp án cuối đề (Câu | 1 | 2 | 3..., Đáp án | A | B | C..., hoặc cặp 1.A / 2.B)
+  const firstRow = parsedTable[0].map((c) =>
+    String(c || "").replace(/⟦\/?(?:HL|UL|CLR|B)⟧/g, "").trim()
+  );
+  if (firstRow.some((c) => /^(?:C(?:â|a)u|Đáp\s*án|ĐA)$/i.test(c))) return true;
+  const answerPairCount = flatCells.filter((c) =>
+    /^(?:C(?:â|a)u\s*)?\d{1,3}\s*[\.\):\-–—]\s*[A-D]$/i.test(c)
+  ).length;
+  if (answerPairCount >= 2) return true;
+
+  // Bảng chứa toàn chữ cái đáp án A/B/C/D hoặc Đ/S
+  const allSingleChoice = flatCells.every((c) =>
+    /^(?:[A-D]|Đ|S|Đúng|Sai|\d{1,3})$/i.test(c)
+  );
+  if (allSingleChoice) return true;
+
+  return false;
+}
+
+function formatTableAsMarkdownLines(parsedTable) {
+  const maxCols = Math.max(...parsedTable.map((r) => r.length), 0);
+  if (maxCols < 2) return [];
+  const escapeCell = (c) =>
+    String(c || "")
+      .replace(/⟦\/?(?:HL|UL|CLR|B)⟧/g, "")
+      .replace(/\|/g, "\\|")
+      .replace(/\s+/g, " ")
+      .trim() || " ";
+  const mdLines = [];
+  parsedTable.forEach((row, rIdx) => {
+    const padded = Array.from({ length: maxCols }, (_, ci) => escapeCell(row[ci]));
+    mdLines.push(`| ${padded.join(" | ")} |`);
+    if (rIdx === 0) {
+      mdLines.push(`| ${Array.from({ length: maxCols }, () => "---").join(" | ")} |`);
+    }
+  });
+  return mdLines;
+}
 export function extractDocxXmlContent(documentXml, { relsMap = null, oleMathMap = null } = {}) {
   const lines = [];
   const tables = [];
@@ -371,6 +441,8 @@ export function extractDocxXmlContent(documentXml, { relsMap = null, oleMathMap 
 
       const tblXml = bodyXml.slice(nextTbl, tblEnd);
       const parsedTable = [];
+      const rowLinesPending = [];
+      let isTwoColQuestionFigureTbl = false;
       const rowRe = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
       let trm;
       while ((trm = rowRe.exec(tblXml)) !== null) {
@@ -400,16 +472,17 @@ export function extractDocxXmlContent(documentXml, { relsMap = null, oleMathMap 
           parsedTable.push(rowCells);
 
           // Hỗ trợ bố cục bảng 2 cột phổ biến (cột trái là đề bài + A/B/C/D, cột phải là hình minh họa)
-          const hasImageMarkerInRow = rowCells.some((c) => /⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/.test(c));
+          const hasImageMarkerInRow = rowCells.some((c) => /⟦IMG(?:_UNSUPPORTED|_CHART)?:?[^⟧]*⟧/.test(c));
           const hasMultiParaQuestionCell = rowCellParas.some((paras) => paras.length >= 2);
           if (hasImageMarkerInRow && rowCells.length === 2 && hasMultiParaQuestionCell) {
+            isTwoColQuestionFigureTbl = true;
             const imgTokens = [];
             const textParas = [];
             for (const paras of rowCellParas) {
               for (const p of paras) {
-                const found = p.match(/⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/g);
+                const found = p.match(/⟦IMG(?:_UNSUPPORTED|_CHART)?:?[^⟧]*⟧/g);
                 if (found) imgTokens.push(...found);
-                const withoutImg = p.replace(/⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/g, "").trim();
+                const withoutImg = p.replace(/⟦IMG(?:_UNSUPPORTED|_CHART)?:?[^⟧]*⟧/g, "").trim();
                 if (withoutImg) {
                   for (const sub of withoutImg.split("\n")) {
                     if (sub.trim()) textParas.push(sub.trim());
@@ -418,25 +491,33 @@ export function extractDocxXmlContent(documentXml, { relsMap = null, oleMathMap 
               }
             }
             if (textParas.length > 0) {
-              // Gắn marker hình ngay sau dòng đầu của câu hỏi ở cột trái để không rơi sang câu kế tiếp
-              lines.push(textParas[0]);
+              rowLinesPending.push(textParas[0]);
               if (imgTokens.length > 0) {
-                lines.push(imgTokens.join(" "));
+                rowLinesPending.push(imgTokens.join(" "));
               }
               for (let ti = 1; ti < textParas.length; ti++) {
-                lines.push(textParas[ti]);
+                rowLinesPending.push(textParas[ti]);
               }
             } else if (imgTokens.length > 0) {
-              lines.push(imgTokens.join(" "));
+              rowLinesPending.push(imgTokens.join(" "));
             }
           } else {
-            // Đẩy cả hàng bảng vào luồng dòng văn bản để hỗ trợ đề trình bày phương án A/B/C/D trong bảng 2x2
-            lines.push(rowCells.filter((c) => c.trim().length > 0).join("   "));
+            rowLinesPending.push(rowCells.filter((c) => c.trim().length > 0).join("   "));
           }
         }
       }
       if (parsedTable.length > 0) {
         tables.push(parsedTable);
+        const isDataTbl =
+          !isTwoColQuestionFigureTbl &&
+          parsedTable.length >= 2 &&
+          parsedTable.some((r) => r.length >= 2) &&
+          !isOptionOrAnswerTable(parsedTable);
+        if (isDataTbl) {
+          lines.push(...formatTableAsMarkdownLines(parsedTable));
+        } else {
+          lines.push(...rowLinesPending);
+        }
       }
       pos = tblEnd;
     } else {

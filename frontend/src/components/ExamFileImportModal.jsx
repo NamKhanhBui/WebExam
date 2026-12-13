@@ -558,7 +558,7 @@ export function ImportedQuestionsEditor({
                     updateAt(idx, (cur) => ({ ...cur, text: e.target.value }))
                   }
                 />
-                {/[$\\]/.test(q.text || "") ? (
+                {/[$\\]|\n\|/.test(q.text || "") ? (
                   <div className="math-preview-box">
                     <MathText text={q.text} />
                   </div>

@@ -3378,3 +3378,32 @@
     padding: var(--space-lg);
   }
 }
+
+/* Bảng số liệu chuẩn GDPT 2018 hiển thị trong câu hỏi (thống kê ghép nhóm, bảng biến thiên) */
+.math-table-wrap {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  margin: 10px 0;
+}
+
+.math-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94em;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #cbd5e1);
+}
+
+.math-data-table th,
+.math-data-table td {
+  border: 1px solid var(--border, #cbd5e1);
+  padding: 6px 10px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.math-data-table th {
+  background: var(--surface-muted, #f8fafc);
+  font-weight: 600;
+}

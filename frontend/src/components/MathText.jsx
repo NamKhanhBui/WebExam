@@ -79,37 +79,139 @@ function renderTextWithPlaceholders(value, keyPrefix) {
   });
 }
 
-export const MathText = React.memo(function MathText({ text, className = "" }) {
-  const rendered = useMemo(() => {
-    const tokens = tokenizeMath(text);
-    return tokens.map((tok, idx) => {
-      if (tok.type === "text") {
-        return <React.Fragment key={idx}>{renderTextWithPlaceholders(tok.value, idx)}</React.Fragment>;
-      }
+function renderInlineMathSegment(segment, keyPrefix) {
+  const tokens = tokenizeMath(segment);
+  return tokens.map((tok, idx) => {
+    if (tok.type === "text") {
+      return (
+        <React.Fragment key={`${keyPrefix}-${idx}`}>
+          {renderTextWithPlaceholders(tok.value, `${keyPrefix}-${idx}`)}
+        </React.Fragment>
+      );
+    }
 
-      const html = katex.renderToString(tok.value, {
-        displayMode: tok.display,
-        throwOnError: false,
-        strict: false,
-        trust: false
-      });
+    const html = katex.renderToString(tok.value, {
+      displayMode: tok.display,
+      throwOnError: false,
+      strict: false,
+      trust: false
+    });
 
-      if (tok.display) {
-        return (
-          <span
-            key={idx}
-            className="math-block"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        );
-      }
-
+    if (tok.display) {
       return (
         <span
-          key={idx}
-          className="math-inline"
+          key={`${keyPrefix}-${idx}`}
+          className="math-block"
           dangerouslySetInnerHTML={{ __html: html }}
         />
+      );
+    }
+
+    return (
+      <span
+        key={`${keyPrefix}-${idx}`}
+        className="math-inline"
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    );
+  });
+}
+
+function splitMarkdownTableRow(line) {
+  return String(line || "")
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.replace(/\\\|/g, "|").trim());
+}
+
+function isMarkdownDividerRow(line) {
+  const cells = splitMarkdownTableRow(line);
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function splitTextAndTables(rawText) {
+  const lines = String(rawText || "").split("\n");
+  const blocks = [];
+  let textBuf = [];
+  let i = 0;
+
+  const flushText = () => {
+    if (textBuf.length > 0) {
+      blocks.push({ type: "text", value: textBuf.join("\n") });
+      textBuf = [];
+    }
+  };
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    const nextLine = i + 1 < lines.length ? lines[i + 1].trim() : "";
+    if (
+      line.startsWith("|") &&
+      line.endsWith("|") &&
+      nextLine.startsWith("|") &&
+      nextLine.endsWith("|") &&
+      isMarkdownDividerRow(nextLine)
+    ) {
+      flushText();
+      const headers = splitMarkdownTableRow(line);
+      const rows = [];
+      i += 2;
+      while (i < lines.length) {
+        const rowLine = lines[i].trim();
+        if (!rowLine.startsWith("|") || !rowLine.endsWith("|")) break;
+        rows.push(splitMarkdownTableRow(rowLine));
+        i += 1;
+      }
+      blocks.push({ type: "table", headers, rows });
+      continue;
+    }
+    textBuf.push(lines[i]);
+    i += 1;
+  }
+  flushText();
+  return blocks;
+}
+
+export const MathText = React.memo(function MathText({ text, className = "" }) {
+  const rendered = useMemo(() => {
+    const raw = String(text ?? "");
+    if (!raw.includes("\n|")) {
+      return renderInlineMathSegment(raw, "m");
+    }
+    const blocks = splitTextAndTables(raw);
+    return blocks.map((blk, bIdx) => {
+      if (blk.type === "table") {
+        return (
+          <div key={`tbl-${bIdx}`} className="math-table-wrap">
+            <table className="math-data-table">
+              <thead>
+                <tr>
+                  {blk.headers.map((h, hIdx) => (
+                    <th key={hIdx}>{renderInlineMathSegment(h, `th-${bIdx}-${hIdx}`)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {blk.rows.map((row, rIdx) => (
+                  <tr key={rIdx}>
+                    {blk.headers.map((_, cIdx) => (
+                      <td key={cIdx}>
+                        {renderInlineMathSegment(row[cIdx] || "", `td-${bIdx}-${rIdx}-${cIdx}`)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      }
+      return (
+        <React.Fragment key={`txt-${bIdx}`}>
+          {renderInlineMathSegment(blk.value, `t-${bIdx}`)}
+        </React.Fragment>
       );
     });
   }, [text]);

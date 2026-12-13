@@ -34,7 +34,7 @@ function mtefLine(childrenBytes) {
 }
 
 function mtefNullLine() {
-  return [1, 0x04];
+  return [1, 0x01]; // MTEF 5 official xfNULL = 0x01
 }
 
 function mtefTmpl(selector, variation, slotsBytes) {
@@ -126,10 +126,10 @@ async function runTests() {
   // Suite 1: MTEF v5 Binary -> LaTeX (5 classic THPT math patterns)
   // ===============================================================
 
-  // 1a. Phân số & lũy thừa: (x^2 + 1) / (x - 1)
+  // 1a. Phân số & lũy thừa: (x^2 + 1) / (x - 1) (tmFRACT = 11)
   {
     const ole = buildMathOle(
-      mtefTmpl(14, 0, [
+      mtefTmpl(11, 0, [
         ...mtefLine([
           ...mtefText("x"),
           ...mtefTmpl(28, 0, mtefLine(mtefText("2"))),
@@ -143,15 +143,15 @@ async function runTests() {
     assert.equal(res.latex, "$\\frac{x^{2}+1}{x-1}$");
   }
 
-  // 1b. Căn bậc hai & căn bậc 3: \sqrt{x+2} và \sqrt[3]{2x-1}
+  // 1b. Căn bậc hai & căn bậc 3: \sqrt{x+2} và \sqrt[3]{2x-1} (tmROOT = 10)
   {
     const oleSqrt = buildMathOle(
-      mtefTmpl(13, 0, [...mtefLine(mtefText("x+2")), ...mtefNullLine()])
+      mtefTmpl(10, 0, [...mtefLine(mtefText("x+2")), ...mtefNullLine()])
     );
     assert.equal(convertMtefOleToLatex(oleSqrt).latex, "$\\sqrt{x+2}$");
 
     const oleCube = buildMathOle(
-      mtefTmpl(13, 1, [...mtefLine(mtefText("2x-1")), ...mtefLine(mtefText("3"))])
+      mtefTmpl(10, 1, [...mtefLine(mtefText("2x-1")), ...mtefLine(mtefText("3"))])
     );
     assert.equal(convertMtefOleToLatex(oleCube).latex, "$\\sqrt[3]{2x-1}$");
   }
@@ -197,10 +197,10 @@ async function runTests() {
     assert.ok(res.latex.includes("\\mathbb{R}"));
   }
 
-  // 1e. Tích phân có cận: \int_{0}^{1} x dx
+  // 1e. Tích phân có cận: \int_{0}^{1} x dx (tmINTEG = 15)
   {
     const oleInt = buildMathOle(
-      mtefTmpl(18, 0, [
+      mtefTmpl(15, 0, [
         ...mtefLine(mtefText("x dx")),
         ...mtefLine(mtefText("0")),
         ...mtefLine(mtefText("1"))
@@ -304,7 +304,54 @@ async function runTests() {
     assert.equal(detectComplexMathTypePdf(["Câu 1. Đạo hàm của hàm số là", "A. 1   B. 2"]), false);
   }
 
-  console.log("mathtypeExtractor.test.mjs: 3 test suites passed.");
+  // ===============================================================
+  // Suite 4: Word Data Table (bảng số liệu ghép nhóm) & Office Chart (<c:chart>)
+  // ===============================================================
+  {
+    const tableAndChartXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <w:document
+        xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <w:body>
+          <w:p><w:r><w:t>PHẦN I</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Câu 1. Cho bảng thống kê mẫu số liệu ghép nhóm như sau:</w:t></w:r></w:p>
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>Nhóm</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>[10; 20)</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>[20; 30)</w:t></w:r></w:p></w:tc>
+            </w:tr>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>Tần số</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>5</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>8</w:t></w:r></w:p></w:tc>
+            </w:tr>
+          </w:tbl>
+          <w:p><w:r><w:t>A. 10   *B. 13   C. 15   D. 20</w:t></w:r></w:p>
+          <w:p>
+            <w:r><w:t>Câu 2. Quan sát biểu đồ cột sau:</w:t></w:r>
+            <w:r><w:drawing><c:chart r:id="rIdChart1"/></w:drawing></w:r>
+          </w:p>
+          <w:p><w:r><w:t>*A. Tăng   B. Giảm   C. Không đổi   D. Không xác định</w:t></w:r></w:p>
+        </w:body>
+      </w:document>`;
+
+    const zip = new JSZip();
+    zip.file("word/document.xml", tableAndChartXml);
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const extracted = await extractFromDocxBuffer(buf);
+    const parsed = parseExamDocument(extracted);
+
+    assert.equal(parsed.questions.length, 2);
+    assert.ok(parsed.questions[0].text.includes("| Nhóm | [10; 20) | [20; 30) |"));
+    assert.ok(parsed.questions[0].text.includes("| --- | --- | --- |"));
+    assert.ok(parsed.questions[0].text.includes("| Tần số | 5 | 8 |"));
+    assert.equal(parsed.questions[0].options.find((o) => o.is_correct)?.code, "B");
+    assert.ok(parsed.questions[1].imageNote && parsed.questions[1].imageNote.includes("biểu đồ"));
+  }
+
+  console.log("mathtypeExtractor.test.mjs: 4 test suites passed.");
 }
 
 runTests().catch((err) => {
