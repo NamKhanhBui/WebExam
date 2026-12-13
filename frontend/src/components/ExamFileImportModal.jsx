@@ -5,9 +5,12 @@ import { useFeedback } from "./Feedback";
 import { FigureRegionCropModal } from "./FigureRegionCropModal";
 import {
   canCropFromSourceFile,
+  getPdfPageCount,
+  isPdfSourceFile,
   revokePreviewUrl,
   revokeQuestionsPreviewUrls
 } from "../utils/examFigureCropper";
+import { parsePageRangeSpec } from "../utils/pdfAiChunking";
 import {
   TrashIcon,
   UploadIcon,
@@ -60,17 +63,72 @@ export function ExamUploadDropzone({
   onAiFileSelected,
   loadingMode = null,
   loading = false,
+  aiProgress = null,
   scannedPdfFile = null,
   onSwitchToAi,
   label,
   hint
 }) {
   const [dragging, setDragging] = useState(false);
+  const [pendingPdf, setPendingPdf] = useState(null); // { file, totalPages }
+  const [pageRangeInput, setPageRangeInput] = useState("");
+  const [pageRangeError, setPageRangeError] = useState("");
+  const [inspectingPdf, setInspectingPdf] = useState(false);
 
   const activeMode = loadingMode || (loading ? "local" : null);
-  const isBusy = Boolean(activeMode);
+  const isBusy = Boolean(activeMode) || inspectingPdf;
   const isLocalBusy = activeMode === "local";
   const isAiBusy = activeMode === "ai";
+
+  const inspectAndStagePdf = async (file) => {
+    setInspectingPdf(true);
+    setPageRangeError("");
+    try {
+      const totalPages = await getPdfPageCount(file);
+      if (totalPages > 0) {
+        setPendingPdf({ file, totalPages });
+        setPageRangeInput(totalPages > 6 ? "1-4" : "");
+      } else {
+        setPendingPdf(null);
+        if (onAiFileSelected) onAiFileSelected(file, { pageRange: "" });
+        else onFileSelected(file);
+      }
+    } catch {
+      setPendingPdf(null);
+      if (onAiFileSelected) onAiFileSelected(file, { pageRange: "" });
+      else onFileSelected(file);
+    } finally {
+      setInspectingPdf(false);
+    }
+  };
+
+  const handleChosenFile = (file, forceAi = false) => {
+    if (!file || isBusy) return;
+    if (isImageFile(file)) {
+      setPendingPdf(null);
+      if (onAiFileSelected) onAiFileSelected(file);
+      else onFileSelected(file);
+      return;
+    }
+    if (isPdfSourceFile(file) && onAiFileSelected) {
+      inspectAndStagePdf(file);
+      return;
+    }
+    setPendingPdf(null);
+    if (forceAi && onAiFileSelected) onAiFileSelected(file);
+    else onFileSelected(file);
+  };
+
+  const handleConfirmPdfAi = () => {
+    if (!pendingPdf || !onAiFileSelected || isBusy) return;
+    try {
+      parsePageRangeSpec(pageRangeInput, pendingPdf.totalPages);
+      setPageRangeError("");
+      onAiFileSelected(pendingPdf.file, { pageRange: pageRangeInput.trim() });
+    } catch (err) {
+      setPageRangeError(err?.message || "Phạm vi trang không hợp lệ.");
+    }
+  };
 
   const handleDrop = (e) => {
     e.preventDefault();
@@ -78,11 +136,7 @@ export function ExamUploadDropzone({
     if (isBusy) return;
     const f = e.dataTransfer?.files?.[0];
     if (!f) return;
-    if (isImageFile(f) && onAiFileSelected) {
-      onAiFileSelected(f);
-      return;
-    }
-    onFileSelected(f);
+    handleChosenFile(f, false);
   };
 
   return (
@@ -108,7 +162,13 @@ export function ExamUploadDropzone({
           aria-disabled={isBusy ? "true" : undefined}
           aria-busy={isLocalBusy ? "true" : undefined}
         >
-          <span>{isLocalBusy ? "Đang đọc tệp…" : "Chọn tệp Word / PDF"}</span>
+          <span>
+            {isLocalBusy
+              ? "Đang đọc tệp…"
+              : inspectingPdf
+                ? "Đang kiểm tra PDF…"
+                : "Chọn tệp Word / PDF"}
+          </span>
           <input
             type="file"
             accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -116,7 +176,7 @@ export function ExamUploadDropzone({
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f) onFileSelected(f);
+              if (f) handleChosenFile(f, false);
             }}
             className="sr-only"
           />
@@ -127,7 +187,7 @@ export function ExamUploadDropzone({
             aria-disabled={isBusy ? "true" : undefined}
             aria-busy={isAiBusy ? "true" : undefined}
           >
-            <span>{isAiBusy ? "AI đang phân tích đề…" : "Đọc PDF scan / Ảnh bằng AI"}</span>
+            <span>{isAiBusy ? "AI đang phân tích đề…" : "Đọc PDF / Ảnh bằng AI"}</span>
             <input
               type="file"
               accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"
@@ -135,7 +195,7 @@ export function ExamUploadDropzone({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";
-                if (f) onAiFileSelected(f);
+                if (f) handleChosenFile(f, true);
               }}
               className="sr-only"
             />
@@ -143,12 +203,135 @@ export function ExamUploadDropzone({
         ) : null}
       </div>
 
+      {pendingPdf && !isAiBusy ? (
+        <div className="upload-pdf-config" role="region" aria-label="Tùy chọn nhập tệp PDF">
+          <div className="upload-pdf-config-head">
+            <div>
+              <strong>{pendingPdf.file.name}</strong>
+              <span className="upload-pdf-pages-badge">{pendingPdf.totalPages} trang</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={isBusy}
+              onClick={() => {
+                setPendingPdf(null);
+                setPageRangeError("");
+              }}
+            >
+              <XIcon size={14} /> Hủy
+            </button>
+          </div>
+
+          <p className="page-sub" style={{ margin: 0, textAlign: "left" }}>
+            Với đề Toán/Lí/Hóa có công thức MathType, bảng biến thiên, đồ thị hoặc bảng số liệu,
+            nên đọc bằng AI theo từng cụm 2 trang để giữ nguyên công thức và tự cắt hình vẽ.
+          </p>
+
+          <div className="upload-pdf-range-row">
+            <label htmlFor="pdf-page-range-input" className="upload-pdf-range-label">
+              Phạm vi trang cần đọc:
+            </label>
+            <input
+              id="pdf-page-range-input"
+              type="text"
+              className="input"
+              value={pageRangeInput}
+              disabled={isBusy}
+              onChange={(e) => {
+                setPageRangeInput(e.target.value);
+                if (pageRangeError) setPageRangeError("");
+              }}
+              placeholder={`VD: 1-4 (để trống = tất cả ${pendingPdf.totalPages} trang)`}
+            />
+            {pendingPdf.totalPages > 4 ? (
+              <div className="row-wrap">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setPageRangeInput("1-4");
+                    setPageRangeError("");
+                  }}
+                >
+                  Trang 1–4
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setPageRangeInput("");
+                    setPageRangeError("");
+                  }}
+                >
+                  Tất cả ({pendingPdf.totalPages} trang)
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          {pageRangeError ? (
+            <div className="field-error" role="alert">
+              {pageRangeError}
+            </div>
+          ) : null}
+
+          <div className="row-wrap" style={{ justifyContent: "flex-start" }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={isBusy}
+              onClick={handleConfirmPdfAi}
+            >
+              Đọc PDF bằng AI (công thức, hình vẽ, bảng biểu)
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={isBusy}
+              onClick={() => {
+                const f = pendingPdf.file;
+                setPendingPdf(null);
+                onFileSelected(f);
+              }}
+            >
+              Đọc nhanh cục bộ (chỉ chữ thuần)
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {isAiBusy && aiProgress ? (
+        <div className="upload-ai-progress" role="status" aria-live="polite">
+          <div className="upload-ai-progress-head">
+            <span>{aiProgress.message || "AI đang phân tích đề thi…"}</span>
+            {Number.isFinite(aiProgress.percent) ? (
+              <strong>{Math.max(0, Math.min(100, aiProgress.percent))}%</strong>
+            ) : null}
+          </div>
+          <div
+            className="upload-ai-progress-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.max(0, Math.min(100, Number(aiProgress.percent) || 0))}
+          >
+            <div
+              className="upload-ai-progress-fill"
+              style={{ width: `${Math.max(6, Math.min(100, Number(aiProgress.percent) || 10))}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+
       <ul className="upload-zone-specs">
         <li>
-          <strong>Đọc nhanh:</strong> tệp <code>.docx</code>, <code>.pdf</code> xuất từ Word/LaTeX (có lớp văn bản).
+          <strong>File Word (.docx):</strong> tự giải mã công thức MathType, OMML, ảnh và bảng trực tiếp.
         </li>
         <li>
-          <strong>Đọc bằng AI:</strong> tệp <code>.pdf</code> bản scan, ảnh <code>.png/.jpg/.webp</code> hoặc đề Toán/Lí/Hóa có công thức MathType (tối đa 3,8 MB).
+          <strong>File PDF / Ảnh:</strong> đọc bằng AI theo từng cụm 2 trang — hỗ trợ tệp nhiều trang không giới hạn 3,8 MB, tự cắt đồ thị &amp; bảng biến thiên, giữ nguyên bảng số liệu.
         </li>
       </ul>
 

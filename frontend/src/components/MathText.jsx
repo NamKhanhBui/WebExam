@@ -118,12 +118,31 @@ function renderInlineMathSegment(segment, keyPrefix) {
 }
 
 function splitMarkdownTableRow(line) {
-  return String(line || "")
+  const trimmed = String(line || "")
     .trim()
     .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split(/(?<!\\)\|/)
-    .map((cell) => cell.replace(/\\\|/g, "|").trim());
+    .replace(/\|$/, "");
+  const cells = [];
+  let buf = "";
+  let inMath = false;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    const prev = i > 0 ? trimmed[i - 1] : "";
+    if (ch === "$" && prev !== "\\") {
+      inMath = !inMath;
+      buf += ch;
+      continue;
+    }
+    if (ch === "|" && prev !== "\\" && !inMath) {
+      cells.push(buf.replace(/\\\|/g, "|").trim());
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  cells.push(buf.replace(/\\\|/g, "|").trim());
+  return cells;
 }
 
 function isMarkdownDividerRow(line) {
@@ -132,7 +151,7 @@ function isMarkdownDividerRow(line) {
 }
 
 function splitTextAndTables(rawText) {
-  const lines = String(rawText || "").split("\n");
+  const lines = String(rawText || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
   let textBuf = [];
   let i = 0;

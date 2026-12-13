@@ -1452,6 +1452,7 @@ export function TeacherPanel({ token, me, refresh }) {
   const [importedComplexMathPdf, setImportedComplexMathPdf] = useState(false);
   const [savingStatusText, setSavingStatusText] = useState("");
   const [parsingMode, setParsingMode] = useState(null);
+  const [aiProgress, setAiProgress] = useState(null);
   const [scannedPdfFile, setScannedPdfFile] = useState(null);
   const [alsoSaveToBank, setAlsoSaveToBank] = useState(true);
   const [fieldErrors, setFieldErrors] = useState({ title: "", subject: "" });
@@ -1537,12 +1538,20 @@ export function TeacherPanel({ token, me, refresh }) {
     toast.info(`Đã bốc ngẫu nhiên ${picked.length} câu hỏi theo ma trận 3 phần.`);
   };
 
-  const handleExamFileSelected = async (file, useAi = false) => {
+  const handleExamFileSelected = async (file, useAi = false, aiOptions = {}) => {
     setParsingMode(useAi ? "ai" : "local");
+    setAiProgress(
+      useAi ? { stage: "init", percent: 5, message: "Đang khởi tạo trình đọc đề AI…" } : null
+    );
     setScannedPdfFile(null);
     setImportValidationNotice("");
     try {
-      const result = useAi ? await parseExamFileWithAI(file) : await parseExamFile(file);
+      const result = useAi
+        ? await parseExamFileWithAI(file, {
+            ...aiOptions,
+            onProgress: (info) => setAiProgress(info)
+          })
+        : await parseExamFile(file);
       if (!result.questions || result.questions.length === 0) {
         toast.warning(
           "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
@@ -1587,6 +1596,7 @@ export function TeacherPanel({ token, me, refresh }) {
       }
     } finally {
       setParsingMode(null);
+      setAiProgress(null);
     }
   };
 
@@ -1972,12 +1982,13 @@ export function TeacherPanel({ token, me, refresh }) {
           {importedQuestions.length === 0 ? (
             <ExamUploadDropzone
               onFileSelected={(f) => handleExamFileSelected(f, false)}
-              onAiFileSelected={(f) => handleExamFileSelected(f, true)}
+              onAiFileSelected={(f, opts) => handleExamFileSelected(f, true, opts)}
               loadingMode={parsingMode}
+              aiProgress={aiProgress}
               scannedPdfFile={scannedPdfFile}
               onSwitchToAi={(f) => handleExamFileSelected(f, true)}
               label="Kéo thả hoặc chọn tệp đề thi Word / PDF"
-              hint="Chọn chế độ đọc nhanh cho tệp có lớp văn bản, hoặc dùng AI cho PDF scan, ảnh chụp đề và đề có công thức MathType."
+              hint="File Word (.docx) đọc trực tiếp chuẩn MathType; file PDF đọc bằng AI theo từng cụm trang để giữ nguyên công thức, bảng biểu và tự cắt hình vẽ."
             />
           ) : (
             <ImportedQuestionsEditor
@@ -2165,6 +2176,7 @@ export function QuestionBankManager({ token, me }) {
   const [filterText, setFilterText] = useState("");
   const [entryMode, setEntryMode] = useState("import");
   const [parsingImportMode, setParsingImportMode] = useState(null);
+  const [bankAiProgress, setBankAiProgress] = useState(null);
   const [scannedPdfFile, setScannedPdfFile] = useState(null);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewFileName, setPreviewFileName] = useState("");
@@ -2244,13 +2256,21 @@ export function QuestionBankManager({ token, me }) {
     if (selectedSub && !isUnassignedTeacher) loadQs(selectedSub);
   }, [selectedSub, subjectsKey]);
 
-  const handleBankFileSelected = async (file, useAi = false) => {
+  const handleBankFileSelected = async (file, useAi = false, aiOptions = {}) => {
     setParsingImportMode(useAi ? "ai" : "local");
+    setBankAiProgress(
+      useAi ? { stage: "init", percent: 5, message: "Đang khởi tạo trình đọc đề AI…" } : null
+    );
     setScannedPdfFile(null);
     setModalValidationNotice("");
     setModalSubjectError("");
     try {
-      const result = useAi ? await parseExamFileWithAI(file) : await parseExamFile(file);
+      const result = useAi
+        ? await parseExamFileWithAI(file, {
+            ...aiOptions,
+            onProgress: (info) => setBankAiProgress(info)
+          })
+        : await parseExamFile(file);
       if (!result.questions || result.questions.length === 0) {
         toast.warning(
           "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
@@ -2272,6 +2292,7 @@ export function QuestionBankManager({ token, me }) {
       }
     } finally {
       setParsingImportMode(null);
+      setBankAiProgress(null);
     }
   };
 
@@ -2679,8 +2700,9 @@ export function QuestionBankManager({ token, me }) {
           {entryMode === "import" ? (
             <ExamUploadDropzone
               onFileSelected={(f) => handleBankFileSelected(f, false)}
-              onAiFileSelected={(f) => handleBankFileSelected(f, true)}
+              onAiFileSelected={(f, opts) => handleBankFileSelected(f, true, opts)}
               loadingMode={parsingImportMode}
+              aiProgress={bankAiProgress}
               scannedPdfFile={scannedPdfFile}
               onSwitchToAi={(f) => handleBankFileSelected(f, true)}
               label="Kéo thả hoặc chọn tệp đề thi Word / PDF"

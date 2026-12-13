@@ -283,6 +283,66 @@ export async function autoCropFiguresFromFile(sourceFile, questions = []) {
 }
 
 /**
+ * Đọc nhanh tổng số trang của tệp PDF ngay trên trình duyệt.
+ */
+export async function getPdfPageCount(sourceFile) {
+  if (!isPdfSourceFile(sourceFile)) return 0;
+  const pdfjsLib = await loadPdfJs();
+  const arrayBuffer = await sourceFile.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({
+    data: new Uint8Array(arrayBuffer),
+    isEvalSupported: false,
+    useSystemFonts: true
+  }).promise;
+  try {
+    return pdf.numPages || 0;
+  } finally {
+    await pdf.destroy().catch(() => {});
+  }
+}
+
+/**
+ * Render một danh sách trang PDF (1-based) sang ảnh JPEG base64 sắc nét
+ * để gửi theo từng lô nhỏ lên API AI Vision mà không bị giới hạn dung lượng tệp PDF gốc.
+ */
+export async function renderPdfPagesToJpegs(
+  sourceFile,
+  pageNumbers = [],
+  { scale = 1.75, quality = 0.88 } = {}
+) {
+  if (typeof window === "undefined" || typeof document === "undefined" || !isPdfSourceFile(sourceFile)) {
+    throw new Error("Không tìm thấy tệp PDF hợp lệ để render trang.");
+  }
+  const pdfjsLib = await loadPdfJs();
+  const arrayBuffer = await sourceFile.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({
+    data: new Uint8Array(arrayBuffer),
+    isEvalSupported: false,
+    useSystemFonts: true
+  }).promise;
+
+  try {
+    const results = [];
+    for (const rawNum of pageNumbers) {
+      const pageNumber = Math.floor(Number(rawNum));
+      if (!Number.isFinite(pageNumber) || pageNumber < 1 || pageNumber > pdf.numPages) continue;
+      const canvas = await renderPdfPageToCanvas(pdf, pageNumber, scale);
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      const commaIdx = dataUrl.indexOf(",");
+      const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      results.push({
+        pageNumber,
+        mimeType: "image/jpeg",
+        dataBase64
+      });
+    }
+    return results;
+  } finally {
+    await pdf.destroy().catch(() => {});
+  }
+}
+
+/**
  * Render một trang PDF (hoặc tệp Ảnh gốc) ra DataURL để hiển thị trong hộp thoại kéo-thả chọn vùng cắt.
  */
 export async function renderPdfPageToDataUrl(sourceFile, pageNumber = 1, scale = 1.8) {

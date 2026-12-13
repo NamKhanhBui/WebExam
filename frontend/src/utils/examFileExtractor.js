@@ -7,7 +7,17 @@ import {
   mergePdfSuperscriptsAndSubscripts,
   detectComplexMathTypePdf
 } from "./pdfMathNormalizer.js";
-import { autoCropFiguresFromFile } from "./examFigureCropper.js";
+import {
+  autoCropFiguresFromFile,
+  getPdfPageCount,
+  renderPdfPagesToJpegs
+} from "./examFigureCropper.js";
+import {
+  parsePageRangeSpec,
+  chunkPageNumbers,
+  formatPageRangeLabel,
+  computeImportStats
+} from "./pdfAiChunking.js";
 
 const WEB_IMAGE_MIMES = {
   png: "image/png",
@@ -1052,44 +1062,7 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-export async function parseExamFileWithAI(file) {
-  if (!file) {
-    throw new Error("Chọn tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp) trước khi tiếp tục.");
-  }
-  const name = String(file.name || "").toLowerCase();
-  const type = String(file.type || "").toLowerCase();
-  const isPdf = name.endsWith(".pdf") || type === "application/pdf";
-  const isImg =
-    type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(name);
-
-  if (!isPdf && !isImg) {
-    throw new Error(
-      "Định dạng tệp chưa hỗ trợ trong chế độ AI. Chọn tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp); nếu là tệp Word có công thức MathType, lưu sang PDF rồi tải lên."
-    );
-  }
-  if (file.size > 3.8 * 1024 * 1024) {
-    throw new Error(
-      "Tệp vượt giới hạn 3,8 MB của chế độ AI. Nén nhỏ tệp PDF hoặc tách bớt trang trước khi tải lên."
-    );
-  }
-
-  const { auth } = await import("../firebase.js");
-  const currentUser = auth?.currentUser;
-  if (!currentUser) {
-    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
-  }
-
-  let idToken = "";
-  try {
-    idToken = await currentUser.getIdToken();
-  } catch {
-    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
-  }
-
-  const ab = await file.arrayBuffer();
-  const fileBase64 = arrayBufferToBase64(ab);
-  const mimeType = isPdf ? "application/pdf" : type || "image/png";
-
+async function callParsePdfAiEndpoint(idToken, payload) {
   let resp;
   try {
     resp = await fetch("/api/parse-pdf-ai", {
@@ -1098,11 +1071,7 @@ export async function parseExamFileWithAI(file) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${idToken}`
       },
-      body: JSON.stringify({
-        fileName: file.name,
-        mimeType,
-        fileBase64
-      })
+      body: JSON.stringify(payload)
     });
   } catch {
     throw new Error("Không thể kết nối trình đọc đề AI. Kiểm tra mạng và thử lại.");
@@ -1122,20 +1091,164 @@ export async function parseExamFileWithAI(file) {
       data?.error || "Không thể đọc tệp bằng AI lúc này. Kiểm tra kết nối và thử lại."
     );
   }
-  if (Array.isArray(data?.questions) && data.questions.length > 0) {
+  return data;
+}
+
+export async function parseExamFileWithAI(file, options = {}) {
+  if (!file) {
+    throw new Error("Chọn tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp) trước khi tiếp tục.");
+  }
+  const { pageRange = "", batchSize = 2, onProgress = null } = options || {};
+  const name = String(file.name || "").toLowerCase();
+  const type = String(file.type || "").toLowerCase();
+  const isPdf = name.endsWith(".pdf") || type === "application/pdf";
+  const isImg =
+    type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(name);
+
+  if (!isPdf && !isImg) {
+    throw new Error(
+      "Định dạng tệp chưa hỗ trợ trong chế độ AI. Chọn tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp); nếu là tệp Word có công thức MathType, lưu sang PDF rồi tải lên."
+    );
+  }
+
+  const { auth } = await import("../firebase.js");
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  let idToken = "";
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  // Luồng ảnh chụp đơn lẻ (.png, .jpg, .webp)
+  if (isImg) {
+    if (file.size > 3.8 * 1024 * 1024) {
+      throw new Error(
+        "Ảnh vượt giới hạn 3,8 MB của chế độ AI. Nén nhỏ ảnh trước khi tải lên."
+      );
+    }
+    onProgress?.({
+      stage: "analyzing",
+      currentBatch: 1,
+      totalBatches: 1,
+      percent: 30,
+      message: "AI đang phân tích ảnh đề thi…"
+    });
+    const ab = await file.arrayBuffer();
+    const fileBase64 = arrayBufferToBase64(ab);
+    const data = await callParsePdfAiEndpoint(idToken, {
+      fileName: file.name,
+      mimeType: type || "image/png",
+      fileBase64
+    });
+    if (Array.isArray(data?.questions) && data.questions.length > 0) {
+      onProgress?.({
+        stage: "cropping",
+        currentBatch: 1,
+        totalBatches: 1,
+        percent: 85,
+        message: "Đang tự động cắt hình minh họa…"
+      });
+      try {
+        data.questions = await autoCropFiguresFromFile(file, data.questions);
+      } catch {
+        // Giữ nguyên kết quả câu hỏi và image_note nếu cắt ảnh lỗi cục bộ
+      }
+      data.stats = computeImportStats(data.questions);
+    }
+    return data;
+  }
+
+  // Luồng PDF: render từng cụm trang sang JPEG sắc nét và gửi theo lô (không bị giới hạn 3,8 MB)
+  const totalPages = await getPdfPageCount(file);
+  if (totalPages === 0) {
+    throw new Error("Không đọc được trang nào từ tệp PDF này. Kiểm tra lại tệp và thử lại.");
+  }
+
+  const targetPages = parsePageRangeSpec(pageRange, totalPages);
+  const batches = chunkPageNumbers(targetPages, batchSize);
+  const allQuestions = [];
+  let poweredBy = "gemini-4-hydrogen";
+
+  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+    const batchPages = batches[bIdx];
+    const batchLabel = formatPageRangeLabel(batchPages);
+    const basePercent = Math.round((bIdx / batches.length) * 85);
+
+    onProgress?.({
+      stage: "rendering",
+      currentBatch: bIdx + 1,
+      totalBatches: batches.length,
+      pages: batchPages,
+      extractedSoFar: allQuestions.length,
+      percent: Math.max(5, basePercent),
+      message: `Đang chuẩn bị ảnh ${batchLabel} (${bIdx + 1}/${batches.length})…`
+    });
+
+    const pageImages = await renderPdfPagesToJpegs(file, batchPages, {
+      scale: 1.75,
+      quality: 0.88
+    });
+
+    onProgress?.({
+      stage: "analyzing",
+      currentBatch: bIdx + 1,
+      totalBatches: batches.length,
+      pages: batchPages,
+      extractedSoFar: allQuestions.length,
+      percent: Math.min(85, Math.round(((bIdx + 0.45) / batches.length) * 85)),
+      message: `AI đang đọc ${batchLabel} (lô ${bIdx + 1}/${batches.length}${
+        allQuestions.length > 0 ? ` · đã trích ${allQuestions.length} câu` : ""
+      })…`
+    });
+
+    const batchData = await callParsePdfAiEndpoint(idToken, {
+      fileName: file.name,
+      pageImages
+    });
+    if (batchData?.poweredBy) poweredBy = batchData.poweredBy;
+    if (Array.isArray(batchData?.questions) && batchData.questions.length > 0) {
+      allQuestions.push(...batchData.questions);
+    }
+  }
+
+  let finalQuestions = allQuestions;
+  if (finalQuestions.length > 0) {
+    onProgress?.({
+      stage: "cropping",
+      currentBatch: batches.length,
+      totalBatches: batches.length,
+      extractedSoFar: finalQuestions.length,
+      percent: 92,
+      message: `Đang tự động cắt hình vẽ & bảng biến thiên cho ${finalQuestions.length} câu hỏi…`
+    });
     try {
-      const croppedQuestions = await autoCropFiguresFromFile(file, data.questions);
-      data.questions = croppedQuestions;
-      const extractedFigures = croppedQuestions.filter(
-        (q) => Boolean(q?.localImageBlob || q?.localPreviewUrl || q?.image_url || q?.imageUrl)
-      ).length;
-      data.stats = {
-        ...(data.stats || {}),
-        extractedFigures
-      };
+      finalQuestions = await autoCropFiguresFromFile(file, finalQuestions);
     } catch {
       // Nếu cắt tự động gặp lỗi cục bộ vẫn giữ nguyên kết quả câu hỏi và image_note
     }
   }
-  return data;
+
+  onProgress?.({
+    stage: "done",
+    currentBatch: batches.length,
+    totalBatches: batches.length,
+    extractedSoFar: finalQuestions.length,
+    percent: 100,
+    message: `Hoàn tất trích xuất ${finalQuestions.length} câu hỏi.`
+  });
+
+  return {
+    questions: finalQuestions,
+    stats: computeImportStats(finalQuestions),
+    fileName: file.name,
+    fileType: "pdf",
+    totalPages,
+    processedPages: targetPages,
+    poweredBy
+  };
 }
