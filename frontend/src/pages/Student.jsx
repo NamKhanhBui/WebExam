@@ -16,7 +16,8 @@ import {
   normalizeClassCode,
   normalizeTargetClasses,
   parseIsoTimestampMs,
-  formatSessionDateTimeVi
+  formatSessionDateTimeVi,
+  validateExamSessionAccess
 } from "../../api/_examLogic.js";
 import {
   SearchIcon,
@@ -1228,78 +1229,105 @@ export function ExamTake({ token, examId, me, onClose }) {
     [data, isSubmitting, examId, me.id, token]
   );
 
-  // A. TẢI ĐỀ, TRỘN CÂU TRONG TỪNG PHẦN VÀ KHÔI PHỤC NHÁP (SO SÁNH LOCALSTORAGE VS FIRESTORE)
-  const fetchExamAndDraft = () => {
+  // A. XÁC THỰC CA THI TRƯỚC KHI TẢI ĐỀ (CHẶN VÀO SỚM, HẾT HẠN, HẾT LƯỢT, SAI LỚP, SAI PIN)
+  const fetchExamAndDraft = async () => {
     setLoadError("");
-    getExamForStudent(examId)
-      .then(async (r) => {
-        const shuffle = (array) => [...array].sort(() => Math.random() - 0.5);
-        const all = r.questions || [];
-        const sections = QUESTION_TYPES.map((t) => {
-          const filtered = all.filter((q) => (q.question_type || "multiple_choice") === t.value);
-          const hasPassages = filtered.some((q) => Boolean(q.passage && String(q.passage).trim()));
-          const ordered = hasPassages ? filtered : shuffle(filtered);
-          const items = ordered.map((q) =>
-            t.value === "multiple_choice" ? { ...q, options: shuffle(q.options || []) } : q
-          );
-          return { ...t, items };
-        }).filter((s) => s.items.length > 0);
+    let storedPin = "";
+    try {
+      storedPin = sessionStorage.getItem(`webexam_pin_${examId}`) || "";
+    } catch {
+      storedPin = "";
+    }
 
-        setData({ exam: r.exam, sections, questions: sections.flatMap((s) => s.items) });
-        if (!r.exam?.anti_cheat_enabled) {
-          setProctorStarted(true);
-        }
+    try {
+      // 1. Xác thực ca thi trên Server trước khi tải câu hỏi
+      await verifyExamSession({ exam_id: examId, access_code: storedPin });
 
-        const totalDuration = (r.exam?.duration || 50) * 60;
-        let localDraft = null;
-        try {
-          const rawLocal = localStorage.getItem(localDraftKey);
-          if (rawLocal) localDraft = JSON.parse(rawLocal);
-        } catch {
-          localDraft = null;
-        }
+      // 2. Tải đề thi & kiểm tra dự phòng phía client (bảo vệ cả khi chạy local dev không có /api)
+      const r = await getExamForStudent(examId);
+      const clientCheck = validateExamSessionAccess({
+        exam: r.exam,
+        studentProfile: me,
+        existingAttemptCount: 0,
+        providedAccessCode: storedPin,
+        nowMs: Date.now(),
+        isSubmitPhase: false
+      });
+      if (!clientCheck.ok) {
+        setLoadError(clientCheck.error);
+        return;
+      }
 
-        let remoteDraft = null;
-        try {
-          remoteDraft = await getExamDraft(examId, me.id);
-        } catch {
-          remoteDraft = null;
-        }
+      const shuffle = (array) => [...array].sort(() => Math.random() - 0.5);
+      const all = r.questions || [];
+      const sections = QUESTION_TYPES.map((t) => {
+        const filtered = all.filter((q) => (q.question_type || "multiple_choice") === t.value);
+        const hasPassages = filtered.some((q) => Boolean(q.passage && String(q.passage).trim()));
+        const ordered = hasPassages ? filtered : shuffle(filtered);
+        const items = ordered.map((q) =>
+          t.value === "multiple_choice" ? { ...q, options: shuffle(q.options || []) } : q
+        );
+        return { ...t, items };
+      }).filter((s) => s.items.length > 0);
 
-        const localTs = Number(localDraft?.saved_at_ms) || 0;
-        const remoteTs = parseIsoTimestampMs(remoteDraft?.updated_at) || 0;
-        const chosenDraft =
-          localDraft && (!remoteDraft || localTs >= remoteTs) ? localDraft : remoteDraft;
+      setData({ exam: r.exam, sections, questions: sections.flatMap((s) => s.items) });
+      if (!r.exam?.anti_cheat_enabled) {
+        setProctorStarted(true);
+      }
 
-        if (chosenDraft) {
-          const saved =
-            typeof chosenDraft.answers === "string"
-              ? JSON.parse(chosenDraft.answers)
-              : chosenDraft.answers;
-          setAnswers(saved || {});
-          latestAnswers.current = saved || {};
-          const restoredViolations = Array.isArray(chosenDraft.violations)
-            ? chosenDraft.violations
-            : [];
-          setDraftViolations(restoredViolations);
-          latestViolations.current = restoredViolations;
-          const remain =
-            chosenDraft.remaining_seconds !== undefined
-              ? Number(chosenDraft.remaining_seconds)
-              : totalDuration - (chosenDraft.duration_seconds || 0);
-          setTimeLeft(remain > 0 ? remain : 0);
-          isDraftDirtyRef.current = Boolean(localDraft && localTs > remoteTs);
-          setLastSavedText("Đã khôi phục bản nháp");
-        } else {
-          setAnswers({});
-          latestAnswers.current = {};
-          setDraftViolations([]);
-          latestViolations.current = [];
-          isDraftDirtyRef.current = false;
-          setTimeLeft(totalDuration);
-        }
-      })
-      .catch(() => setLoadError("Không thể tải nội dung đề thi. Kiểm tra kết nối và thử lại."));
+      const totalDuration = (r.exam?.duration || 50) * 60;
+      let localDraft = null;
+      try {
+        const rawLocal = localStorage.getItem(localDraftKey);
+        if (rawLocal) localDraft = JSON.parse(rawLocal);
+      } catch {
+        localDraft = null;
+      }
+
+      let remoteDraft = null;
+      try {
+        remoteDraft = await getExamDraft(examId, me.id);
+      } catch {
+        remoteDraft = null;
+      }
+
+      const localTs = Number(localDraft?.saved_at_ms) || 0;
+      const remoteTs = parseIsoTimestampMs(remoteDraft?.updated_at) || 0;
+      const chosenDraft =
+        localDraft && (!remoteDraft || localTs >= remoteTs) ? localDraft : remoteDraft;
+
+      if (chosenDraft) {
+        const saved =
+          typeof chosenDraft.answers === "string"
+            ? JSON.parse(chosenDraft.answers)
+            : chosenDraft.answers;
+        setAnswers(saved || {});
+        latestAnswers.current = saved || {};
+        const restoredViolations = Array.isArray(chosenDraft.violations)
+          ? chosenDraft.violations
+          : [];
+        setDraftViolations(restoredViolations);
+        latestViolations.current = restoredViolations;
+        const remain =
+          chosenDraft.remaining_seconds !== undefined
+            ? Number(chosenDraft.remaining_seconds)
+            : totalDuration - (chosenDraft.duration_seconds || 0);
+        setTimeLeft(remain > 0 ? remain : 0);
+        isDraftDirtyRef.current = Boolean(localDraft && localTs > remoteTs);
+        setLastSavedText("Đã khôi phục bản nháp");
+      } else {
+        setAnswers({});
+        latestAnswers.current = {};
+        setDraftViolations([]);
+        latestViolations.current = [];
+        isDraftDirtyRef.current = false;
+        setTimeLeft(totalDuration);
+      }
+    } catch (err) {
+      setLoadError(
+        err?.message || "Không thể mở phòng thi lúc này. Kiểm tra kết nối và thử lại."
+      );
+    }
   };
 
   useEffect(() => {
@@ -1558,7 +1586,7 @@ export function ExamTake({ token, examId, me, onClose }) {
             </div>
             <h1>{data.exam.title}</h1>
             <p className="page-sub">
-              Đề thi này áp dụng giám sát trực tuyến để đảm bảo công bằng. Vui lòng đọc kỹ quy định trước khi bắt đầu:
+              Đề thi này áp dụng giám sát trực tuyến để đảm bảo công bằng. Đọc kỹ quy định trước khi bắt đầu:
             </p>
             <ul className="proctor-rules-list">
               <li>

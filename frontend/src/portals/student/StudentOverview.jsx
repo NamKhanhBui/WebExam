@@ -2,6 +2,11 @@ import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { listMySubmissions } from "../../services/firebaseApi";
+import {
+  isStudentEligibleForExam,
+  parseIsoTimestampMs,
+  formatSessionDateTimeVi
+} from "../../../api/_examLogic.js";
 import { getGradeLabel } from "../../constants/thpt2018";
 import {
   FileEditIcon,
@@ -28,6 +33,12 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
   const navigate = useNavigate();
   const [mySubs, setMySubs] = useState([]);
   const [loadingSubs, setLoadingSubs] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(tick);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -64,9 +75,54 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
       ? Math.max(...scoredSubs.map((s) => Number(s.score || 0))).toFixed(2)
       : "—";
 
-  const attemptedSet = new Set(mySubs.map((s) => s.exam_id));
-  const pendingExams = exams.filter((ex) => !attemptedSet.has(ex.id));
-  const todoExams = (pendingExams.length > 0 ? pendingExams : exams).slice(0, 4);
+  const attemptsByExam = {};
+  mySubs.forEach((s) => {
+    if (s.exam_id) attemptsByExam[s.exam_id] = (attemptsByExam[s.exam_id] || 0) + 1;
+  });
+  const attemptedSet = new Set(Object.keys(attemptsByExam));
+  const eligibleExams = exams.filter((ex) => isStudentEligibleForExam(ex, user?.class_name));
+  const pendingExams = eligibleExams.filter((ex) => !attemptedSet.has(ex.id));
+  const todoExams = (pendingExams.length > 0 ? pendingExams : eligibleExams).slice(0, 4);
+
+  const getQuickSessionState = (ex) => {
+    const startMs = parseIsoTimestampMs(ex?.start_at);
+    const endMs = parseIsoTimestampMs(ex?.end_at);
+    const maxAttempts = Math.max(0, Math.floor(Number(ex?.max_attempts) || 0));
+    const used = attemptsByExam[ex?.id] || 0;
+    if (startMs !== null && nowMs < startMs) {
+      return {
+        canTake: false,
+        needsPin: false,
+        label: "Chưa tới giờ",
+        note: `Mở lúc ${formatSessionDateTimeVi(ex.start_at)}`
+      };
+    }
+    if (endMs !== null && nowMs > endMs) {
+      return { canTake: false, needsPin: false, label: "Đã đóng", note: "Đã đóng ca thi" };
+    }
+    if (maxAttempts > 0 && used >= maxAttempts) {
+      return {
+        canTake: false,
+        needsPin: false,
+        label: "Hết lượt",
+        note: `Đã làm ${used}/${maxAttempts} lượt`
+      };
+    }
+    if (ex?.has_access_code) {
+      return {
+        canTake: true,
+        needsPin: true,
+        label: "Nhập mã PIN",
+        note: "Yêu cầu Mã PIN phòng thi"
+      };
+    }
+    return {
+      canTake: true,
+      needsPin: false,
+      label: used > 0 ? "Làm lại" : "Làm bài",
+      note: ""
+    };
+  };
 
   const examById = {};
   exams.forEach((ex) => {
@@ -122,7 +178,7 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
           ) : (
             <div className="az-task-list">
               {todoExams.map((ex, idx) => {
-                const done = attemptedSet.has(ex.id);
+                const session = getQuickSessionState(ex);
                 return (
                   <div key={ex.id} className="az-task-row">
                     <span
@@ -137,15 +193,20 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
                       </strong>
                       <span className="az-task-meta num">
                         {ex.subject || "Toán"} · {getGradeLabel(ex.grade_level)} · {ex.duration}{" "}
-                        phút
+                        phút{session.note ? ` · ${session.note}` : ""}
                       </span>
                     </div>
                     <button
                       type="button"
                       className="az-pill-btn"
-                      onClick={() => navigate(`/student/exams/${ex.id}/take`)}
+                      disabled={!session.canTake}
+                      onClick={() =>
+                        session.needsPin
+                          ? navigate("/student/exams")
+                          : navigate(`/student/exams/${ex.id}/take`)
+                      }
                     >
-                      {done ? "Làm lại" : "Làm bài"}
+                      {session.label}
                     </button>
                   </div>
                 );
@@ -289,15 +350,23 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
                         </span>
                       </td>
                       <td className="cell-end">
-                        {ex ? (
-                          <button
-                            type="button"
-                            className="az-pill-btn"
-                            onClick={() => navigate(`/student/exams/${ex.id}/take`)}
-                          >
-                            Làm lại
-                          </button>
-                        ) : null}
+                        {ex ? (() => {
+                          const session = getQuickSessionState(ex);
+                          return (
+                            <button
+                              type="button"
+                              className="az-pill-btn"
+                              disabled={!session.canTake}
+                              onClick={() =>
+                                session.needsPin
+                                  ? navigate("/student/exams")
+                                  : navigate(`/student/exams/${ex.id}/take`)
+                              }
+                            >
+                              {session.label}
+                            </button>
+                          );
+                        })() : null}
                       </td>
                     </tr>
                   );
