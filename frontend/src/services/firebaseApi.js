@@ -30,7 +30,11 @@ import {
   stripQuestionToPublic,
   extractAnswerKeyFromQuestion,
   mergeQuestionsWithAnswerKeys,
-  gradeQuestionsGdpt2018Server
+  gradeQuestionsGdpt2018Server,
+  normalizeExamSessionConfig,
+  normalizeAccessCode,
+  parseIsoTimestampMs,
+  redactReviewIfLocked
 } from "../../api/_examLogic.js";
 
 function assertReady() {
@@ -383,6 +387,16 @@ export async function listExams() {
 
 export async function createExam(payload) {
   assertReady();
+  const sessionCfg = normalizeExamSessionConfig(payload);
+  const startMs = parseIsoTimestampMs(sessionCfg.start_at);
+  const endMs = parseIsoTimestampMs(sessionCfg.end_at);
+  if (startMs !== null && endMs !== null && endMs <= startMs) {
+    throw new Error("Giờ đóng đề phải sau giờ mở đề. Chọn lại mốc thời gian kết thúc ca thi.");
+  }
+
+  const cleanAccessCode = normalizeAccessCode(payload?.access_code);
+  const hasAccessCode = Boolean(cleanAccessCode);
+
   const docRef = await addDoc(collection(db, "exams"), {
     title: String(payload.title || "").trim(),
     subject: payload.subject || "Toán",
@@ -390,6 +404,13 @@ export async function createExam(payload) {
     duration: Number(payload.duration) || 50,
     anti_cheat_enabled: Boolean(payload.anti_cheat_enabled),
     max_violations: Number(payload.max_violations) || 3,
+    exam_mode: sessionCfg.exam_mode,
+    target_classes: sessionCfg.target_classes,
+    start_at: sessionCfg.start_at,
+    end_at: sessionCfg.end_at,
+    max_attempts: sessionCfg.max_attempts,
+    has_access_code: hasAccessCode,
+    show_answers_mode: sessionCfg.show_answers_mode,
     created_by: payload.created_by || auth.currentUser?.uid || "",
     mc_count: 0,
     tf_count: 0,
@@ -398,6 +419,14 @@ export async function createExam(payload) {
     created_at: serverTimestamp(),
     updated_at: serverTimestamp()
   });
+
+  if (hasAccessCode) {
+    await setDoc(doc(db, "exams", docRef.id, "session_secret", "config"), {
+      access_code: cleanAccessCode,
+      updated_at: serverTimestamp()
+    });
+  }
+
   return { id: docRef.id };
 }
 
@@ -653,6 +682,66 @@ export async function updateExamAntiCheat(examId, enabled, maxViolations) {
   return { anti_cheat_enabled: Boolean(enabled), max_violations: safeMax };
 }
 
+export async function getExamSessionSecret(examId) {
+  assertReady();
+  const snap = await getDoc(doc(db, "exams", examId, "session_secret", "config"));
+  if (!snap.exists()) return { access_code: "" };
+  return { access_code: String(snap.data()?.access_code || "") };
+}
+
+export async function updateExamSessionSettings(examId, settings = {}) {
+  assertReady();
+  const sessionCfg = normalizeExamSessionConfig(settings);
+  const startMs = parseIsoTimestampMs(sessionCfg.start_at);
+  const endMs = parseIsoTimestampMs(sessionCfg.end_at);
+  if (startMs !== null && endMs !== null && endMs <= startMs) {
+    throw new Error("Giờ đóng đề phải sau giờ mở đề. Chọn lại mốc thời gian kết thúc ca thi.");
+  }
+
+  const updatePayload = {
+    exam_mode: sessionCfg.exam_mode,
+    target_classes: sessionCfg.target_classes,
+    start_at: sessionCfg.start_at,
+    end_at: sessionCfg.end_at,
+    max_attempts: sessionCfg.max_attempts,
+    show_answers_mode: sessionCfg.show_answers_mode,
+    updated_at: serverTimestamp()
+  };
+
+  if ("anti_cheat_enabled" in settings) {
+    updatePayload.anti_cheat_enabled = Boolean(settings.anti_cheat_enabled);
+  }
+  if ("max_violations" in settings) {
+    updatePayload.max_violations = Math.max(1, Math.min(20, Number(settings.max_violations) || 3));
+  }
+
+  let cleanAccessCode = undefined;
+  if ("access_code" in settings) {
+    cleanAccessCode = normalizeAccessCode(settings.access_code);
+    updatePayload.has_access_code = Boolean(cleanAccessCode);
+  }
+
+  await updateDoc(doc(db, "exams", examId), updatePayload);
+
+  if (cleanAccessCode !== undefined) {
+    await setDoc(doc(db, "exams", examId, "session_secret", "config"), {
+      access_code: cleanAccessCode,
+      updated_at: serverTimestamp()
+    });
+  }
+
+  return {
+    ...sessionCfg,
+    has_access_code:
+      cleanAccessCode !== undefined ? Boolean(cleanAccessCode) : sessionCfg.has_access_code,
+    ...(cleanAccessCode !== undefined ? { access_code: cleanAccessCode || "" } : {}),
+    ...("anti_cheat_enabled" in updatePayload
+      ? { anti_cheat_enabled: updatePayload.anti_cheat_enabled }
+      : {}),
+    ...("max_violations" in updatePayload ? { max_violations: updatePayload.max_violations } : {})
+  };
+}
+
 export async function deleteExam(examId) {
   assertReady();
   const [qSnap, kSnap] = await Promise.all([
@@ -662,6 +751,7 @@ export async function deleteExam(examId) {
   const allRefs = [
     ...qSnap.docs.map((d) => d.ref),
     ...kSnap.docs.map((d) => d.ref),
+    doc(db, "exams", examId, "session_secret", "config"),
     doc(db, "exams", examId)
   ];
   const CHUNK_SIZE = 450;
@@ -855,6 +945,53 @@ export function gradeQuestionsGdpt2018(questions, answers) {
   return gradeQuestionsGdpt2018Server(questions, answers);
 }
 
+export async function verifyExamSession({ exam_id, access_code = "" }) {
+  assertReady();
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  let idToken = "";
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  let resp;
+  try {
+    resp = await fetch("/api/submit-exam", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({
+        action: "verify_session",
+        exam_id,
+        access_code: String(access_code || "").trim()
+      })
+    });
+  } catch {
+    throw new Error("Không thể kết nối máy chủ để kiểm tra ca thi. Kiểm tra mạng và thử lại.");
+  }
+
+  if (resp.status === 404 && import.meta.env.DEV) {
+    return { ok: true, local_dev: true };
+  }
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = new Error(
+      data?.error || "Không thể vào phòng thi lúc này. Kiểm tra thông tin ca thi và thử lại."
+    );
+    err.code = data?.code || "SESSION_VERIFY_FAILED";
+    throw err;
+  }
+  return data;
+}
+
 export async function submitExamAndGrade({
   exam_id,
   user_id,
@@ -862,7 +999,8 @@ export async function submitExamAndGrade({
   duration_seconds,
   violations = [],
   violation_count = 0,
-  auto_submitted_reason = null
+  auto_submitted_reason = null,
+  access_code = ""
 }) {
   assertReady();
   const currentUser = auth?.currentUser;
@@ -892,7 +1030,8 @@ export async function submitExamAndGrade({
         violations: Array.isArray(violations) ? violations : [],
         violation_count:
           Number(violation_count) || (Array.isArray(violations) ? violations.length : 0),
-        auto_submitted_reason: auto_submitted_reason || null
+        auto_submitted_reason: auto_submitted_reason || null,
+        access_code: String(access_code || "").trim()
       })
     });
   } catch {
@@ -905,6 +1044,7 @@ export async function submitExamAndGrade({
   if (resp.status === 404 && import.meta.env.DEV) {
     const { exam, questions } = await getExamWithAnswers(exam_id);
     const graded = gradeQuestionsGdpt2018Server(questions, answers || {});
+    const { answers_locked, review: publicReview } = redactReviewIfLocked(graded.review, exam);
     const subRef = await addDoc(collection(db, "submissions"), {
       exam_id,
       title: exam.title || "",
@@ -923,8 +1063,11 @@ export async function submitExamAndGrade({
       correct_count: graded.correct_count,
       total_questions: graded.total_questions,
       graded_by: "local_dev",
+      answers_locked,
+      show_answers_mode: exam.show_answers_mode || "immediately",
+      exam_end_at: exam.end_at || null,
       breakdown: graded.breakdown,
-      review: graded.review,
+      review: publicReview,
       created_at: serverTimestamp()
     });
     await deleteExamDraft(exam_id, user_id || currentUser.uid);
@@ -932,7 +1075,8 @@ export async function submitExamAndGrade({
       id: subRef.id,
       score: graded.score,
       correct_count: graded.correct_count,
-      total_questions: graded.total_questions
+      total_questions: graded.total_questions,
+      answers_locked
     };
   }
 
@@ -971,11 +1115,38 @@ export async function getSubmissionReview(submissionId) {
   const snap = await getDoc(doc(db, "submissions", submissionId));
   if (!snap.exists()) throw new Error("Không tìm thấy bài làm.");
   const data = snap.data();
-  return {
+  const result = {
     id: snap.id,
     ...data,
     created_at: toIsoDate(data.created_at)
   };
+
+  // If answers were locked at submission time, ask server whether they are now unlocked
+  if (result.answers_locked && auth?.currentUser) {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const resp = await fetch(
+        `/api/submit-exam?submission_id=${encodeURIComponent(submissionId)}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${idToken}` }
+        }
+      );
+      if (resp.ok) {
+        const srv = await resp.json().catch(() => null);
+        if (srv && typeof srv.answers_locked === "boolean") {
+          result.answers_locked = srv.answers_locked;
+          if (Array.isArray(srv.review)) {
+            result.review = srv.review;
+          }
+        }
+      }
+    } catch {
+      // Keep Firestore snapshot if server is unreachable
+    }
+  }
+
+  return result;
 }
 
 export async function getExamResultsAndStats(examId) {
@@ -1037,23 +1208,34 @@ export async function listAllViolations() {
 
 export async function regradeExamSubmissions(examId) {
   assertReady();
-  const { questions } = await getExamWithAnswers(examId);
+  const { exam, questions } = await getExamWithAnswers(examId);
   const q = query(collection(db, "submissions"), where("exam_id", "==", examId));
   const snap = await getDocs(q);
   const batch = writeBatch(db);
   snap.docs.forEach((d) => {
     const data = d.data();
     const graded = gradeQuestionsGdpt2018Server(questions, data.answers || {});
+    const { answers_locked, review: publicReview } = data.answers_locked
+      ? redactReviewIfLocked(graded.review, exam)
+      : { answers_locked: false, review: graded.review };
+
     batch.update(d.ref, {
       score: graded.score,
       raw_earned: graded.raw_earned,
       raw_max: graded.raw_max,
       correct_count: graded.correct_count,
       total_questions: graded.total_questions,
+      answers_locked,
       breakdown: graded.breakdown,
-      review: graded.review,
+      review: publicReview,
       regraded_at: serverTimestamp()
     });
+    if (answers_locked) {
+      batch.set(doc(db, "submissions", d.id, "private_review", "detail"), {
+        review: graded.review,
+        updated_at: serverTimestamp()
+      });
+    }
   });
   await batch.commit();
 }

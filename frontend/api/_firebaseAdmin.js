@@ -476,6 +476,60 @@ export async function firestoreCommitWrites(projectId, writes, bearerToken) {
   return resp.json();
 }
 
+/**
+ * Runs a single-field structured query on a top-level collection (uses automatic
+ * single-field indexes, so no composite index is required).
+ */
+export async function firestoreQueryByField(
+  projectId,
+  collectionId,
+  fieldPath,
+  value,
+  bearerToken,
+  selectFields = null
+) {
+  const url = `${FIRESTORE_BASE_URL}/projects/${projectId}/databases/(default)/documents:runQuery`;
+  const structuredQuery = {
+    from: [{ collectionId }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath },
+        op: "EQUAL",
+        value: toFirestoreValue(value)
+      }
+    }
+  };
+  if (Array.isArray(selectFields) && selectFields.length > 0) {
+    structuredQuery.select = {
+      fields: selectFields.map((f) => ({ fieldPath: f }))
+    };
+  }
+
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearerToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ structuredQuery })
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    throw new Error(`Firestore QUERY ${collectionId} failed (${resp.status}): ${errText}`);
+  }
+  const rows = await resp.json();
+  const docs = [];
+  if (Array.isArray(rows)) {
+    for (const row of rows) {
+      if (row && row.document) {
+        const parsed = fromFirestoreDoc(row.document);
+        if (parsed) docs.push(parsed);
+      }
+    }
+  }
+  return docs;
+}
+
 // ===============================================================
 // Request Authentication & Role Guards
 // ===============================================================

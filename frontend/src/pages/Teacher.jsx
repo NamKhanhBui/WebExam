@@ -12,6 +12,8 @@ import {
   uploadBankImageToStorage,
   removeQuestionMediaFromFirestore,
   updateExamAntiCheat,
+  getExamSessionSecret,
+  updateExamSessionSettings,
   setExamCorrectOption,
   setExamTrueFalseOption,
   listExams,
@@ -58,6 +60,11 @@ import {
 } from "../components/Feedback";
 import { MathText } from "../components/MathText";
 import { QuestionMedia } from "../components/QuestionMedia";
+import {
+  ExamSessionConfigPanel,
+  getScheduleRangeError
+} from "../components/ExamSessionConfigPanel";
+import { formatSessionDateTimeVi } from "../../api/_examLogic.js";
 import {
   GRADE_LEVELS,
   getGradeLabel,
@@ -350,13 +357,73 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
   const [activePasteQId, setActivePasteQId] = useState(null);
   const [onlyMissingImg, setOnlyMissingImg] = useState(false);
   const [openPassageIds, setOpenPassageIds] = useState({});
+  const [sessionForm, setSessionForm] = useState({
+    exam_mode: "practice",
+    target_classes: [],
+    start_at: null,
+    end_at: null,
+    max_attempts: 0,
+    access_code: "",
+    has_access_code: false,
+    show_answers_mode: "immediately",
+    anti_cheat_enabled: false,
+    max_violations: 3
+  });
+  const [savingSession, setSavingSession] = useState(false);
   const { toast } = useFeedback();
 
   const fetchFullExam = () => {
     setError("");
-    getExamWithAnswers(examId)
-      .then((r) => setData(r))
+    Promise.all([
+      getExamWithAnswers(examId),
+      getExamSessionSecret(examId).catch(() => ({ access_code: "" }))
+    ])
+      .then(([r, secret]) => {
+        setData(r);
+        const ex = r?.exam || {};
+        setSessionForm({
+          exam_mode: ex.exam_mode === "official" ? "official" : "practice",
+          target_classes: Array.isArray(ex.target_classes) ? ex.target_classes : [],
+          start_at: ex.start_at || null,
+          end_at: ex.end_at || null,
+          max_attempts: Number(ex.max_attempts) || 0,
+          access_code: secret?.access_code || "",
+          has_access_code: Boolean(ex.has_access_code || secret?.access_code),
+          show_answers_mode: ex.show_answers_mode || "immediately",
+          anti_cheat_enabled: Boolean(ex.anti_cheat_enabled),
+          max_violations: Number(ex.max_violations) || 3
+        });
+      })
       .catch(() => setError("Không thể tải danh sách câu hỏi của đề thi. Kiểm tra kết nối và thử lại."));
+  };
+
+  const handleSaveSessionSettings = async () => {
+    const rangeErr = getScheduleRangeError(sessionForm.start_at, sessionForm.end_at);
+    if (rangeErr) {
+      toast.error(rangeErr);
+      return;
+    }
+    setSavingSession(true);
+    try {
+      const updated = await updateExamSessionSettings(examId, sessionForm);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              exam: {
+                ...prev.exam,
+                ...updated
+              }
+            }
+          : prev
+      );
+      markSaved();
+      toast.success("Đã lưu cấu hình ca thi.");
+    } catch (err) {
+      toast.error(err?.message || "Không thể lưu cấu hình ca thi. Kiểm tra kết nối và thử lại.");
+    } finally {
+      setSavingSession(false);
+    }
   };
 
   useEffect(() => {
@@ -613,6 +680,26 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                   }
                 />
               </label>
+            </div>
+          </section>
+
+          <section className="surface-card stack-md" aria-label="Cấu hình ca thi và phân lớp">
+            <ExamSessionConfigPanel
+              idPrefix="edit-session"
+              value={sessionForm}
+              onChange={(next) => setSessionForm(next)}
+              disabled={savingSession || loading}
+            />
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={savingSession || loading || Boolean(getScheduleRangeError(sessionForm.start_at, sessionForm.end_at))}
+                onClick={handleSaveSessionSettings}
+              >
+                <SaveIcon size={16} />
+                <span>{savingSession ? "Đang lưu…" : "Lưu cấu hình ca thi"}</span>
+              </button>
             </div>
           </section>
           {(() => {
@@ -1048,6 +1135,43 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
                 <tr key={ex.id}>
                   <td>
                     <strong>{ex.title}</strong>
+                    {(() => {
+                      const badges = [];
+                      if (ex.exam_mode === "official") {
+                        badges.push({ key: "mode", cls: "tag-accent", text: "Kiểm tra lấy điểm" });
+                      }
+                      if (Array.isArray(ex.target_classes) && ex.target_classes.length > 0) {
+                        const shown = ex.target_classes.slice(0, 3).join(", ");
+                        const extra = ex.target_classes.length > 3 ? ` +${ex.target_classes.length - 3}` : "";
+                        badges.push({ key: "cls", cls: "", text: `Lớp: ${shown}${extra}` });
+                      }
+                      if (ex.start_at || ex.end_at) {
+                        const startTxt = ex.start_at ? formatSessionDateTimeVi(ex.start_at) : "Mở ngay";
+                        const endTxt = ex.end_at ? formatSessionDateTimeVi(ex.end_at) : "Không đóng";
+                        badges.push({ key: "time", cls: "num", text: `${startTxt} – ${endTxt}` });
+                      }
+                      if (ex.has_access_code) {
+                        badges.push({ key: "pin", cls: "tag-warning", text: "Mã PIN phòng thi" });
+                      }
+                      if (Number(ex.max_attempts) > 0) {
+                        badges.push({ key: "att", cls: "num", text: `Tối đa ${ex.max_attempts} lượt` });
+                      }
+                      if (ex.show_answers_mode === "after_close") {
+                        badges.push({ key: "ans", cls: "", text: "Mở đáp án sau giờ đóng" });
+                      } else if (ex.show_answers_mode === "score_only") {
+                        badges.push({ key: "ans", cls: "", text: "Chỉ công bố điểm" });
+                      }
+                      if (badges.length === 0) return null;
+                      return (
+                        <div className="row-wrap" style={{ marginTop: "6px" }}>
+                          {badges.map((b) => (
+                            <span key={b.key} className={`tag ${b.cls}`}>
+                              {b.text}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td>
                     <div className="row-wrap">
@@ -1119,7 +1243,15 @@ export function TeacherPanel({ token, me, refresh }) {
     grade_level: "12",
     duration: 50,
     anti_cheat_enabled: false,
-    max_violations: 3
+    max_violations: 3,
+    exam_mode: "practice",
+    target_classes: [],
+    start_at: null,
+    end_at: null,
+    max_attempts: 0,
+    access_code: "",
+    has_access_code: false,
+    show_answers_mode: "immediately"
   });
   const [subjects, setSubjects] = useState([]);
   const [bank, setBank] = useState([]);
@@ -1264,6 +1396,17 @@ export function TeacherPanel({ token, me, refresh }) {
       if (el) {
         el.focus();
         el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+
+    const scheduleErr = getScheduleRangeError(form.start_at, form.end_at);
+    if (scheduleErr) {
+      toast.error(scheduleErr);
+      const endEl = document.getElementById("create-session-end-at");
+      if (endEl) {
+        endEl.focus();
+        endEl.scrollIntoView({ behavior: "smooth", block: "center" });
       }
       return;
     }
@@ -1529,6 +1672,15 @@ export function TeacherPanel({ token, me, refresh }) {
             </label>
           ) : null}
         </div>
+      </section>
+
+      <section className="surface-card stack-md" aria-label="Cấu hình ca thi và phân lớp">
+        <ExamSessionConfigPanel
+          idPrefix="create-session"
+          value={form}
+          onChange={(next) => setForm(next)}
+          disabled={saving}
+        />
       </section>
 
       {sourceMode === "file" ? (

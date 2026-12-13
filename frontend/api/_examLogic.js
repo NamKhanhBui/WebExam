@@ -340,3 +340,281 @@ export function gradeQuestionsGdpt2018Server(mergedQuestions, answers = {}) {
     review
   };
 }
+
+// ===============================================================
+// Stage 3: Exam Session Scheduling, Class Assignment, PIN & Answer Lock
+// ===============================================================
+
+export const VALID_EXAM_MODES = ["practice", "official"];
+export const VALID_SHOW_ANSWERS_MODES = ["immediately", "after_close", "score_only"];
+
+/**
+ * Normalizes a class code so variations like "Lớp 12a1", "lop 12 A 1", "12a1"
+ * all resolve cleanly to "12A1".
+ */
+export function normalizeClassCode(raw) {
+  let s = String(raw ?? "").trim();
+  if (!s) return "";
+  s = s.replace(/^l[oóòỏõọôốồổỗộơớờởỡợ]p\s+/i, "");
+  s = s.replace(/\s+/g, "").toUpperCase();
+  return s.slice(0, 32);
+}
+
+/**
+ * Normalizes an array (or comma/newline-separated string) of class codes.
+ * Deduplicates and caps at 100 entries.
+ */
+export function normalizeTargetClasses(rawList) {
+  const arr = Array.isArray(rawList)
+    ? rawList
+    : typeof rawList === "string"
+      ? rawList.split(/[,;\n]+/)
+      : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const code = normalizeClassCode(item);
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    out.push(code);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+export function normalizeAccessCode(raw) {
+  const s = String(raw ?? "").replace(/\s+/g, "").trim().slice(0, 32);
+  return s || null;
+}
+
+export function parseIsoTimestampMs(raw) {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  if (raw instanceof Date) {
+    const t = raw.getTime();
+    return Number.isFinite(t) ? t : null;
+  }
+  if (typeof raw?.toDate === "function") {
+    const t = raw.toDate().getTime();
+    return Number.isFinite(t) ? t : null;
+  }
+  const parsed = Date.parse(String(raw).trim());
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function normalizeExamSessionConfig(raw = {}) {
+  const exam_mode = VALID_EXAM_MODES.includes(raw?.exam_mode) ? raw.exam_mode : "practice";
+  const target_classes = normalizeTargetClasses(raw?.target_classes);
+  const startMs = parseIsoTimestampMs(raw?.start_at);
+  const endMs = parseIsoTimestampMs(raw?.end_at);
+  const start_at = startMs !== null ? new Date(startMs).toISOString() : null;
+  const end_at = endMs !== null ? new Date(endMs).toISOString() : null;
+  const maxRaw = Math.floor(Number(raw?.max_attempts));
+  const max_attempts = Number.isFinite(maxRaw) ? Math.max(0, Math.min(50, maxRaw)) : 0;
+  const has_access_code = Boolean(raw?.has_access_code);
+  const show_answers_mode = VALID_SHOW_ANSWERS_MODES.includes(raw?.show_answers_mode)
+    ? raw.show_answers_mode
+    : "immediately";
+
+  return {
+    exam_mode,
+    target_classes,
+    start_at,
+    end_at,
+    max_attempts,
+    has_access_code,
+    show_answers_mode
+  };
+}
+
+/**
+ * Formats an ISO timestamp as "HH:mm, DD/MM/YYYY" using Intl.DateTimeFormat.
+ */
+export function formatSessionDateTimeVi(isoOrDate) {
+  const ms = parseIsoTimestampMs(isoOrDate);
+  if (ms === null) return "";
+  try {
+    const d = new Date(ms);
+    const parts = new Intl.DateTimeFormat("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour12: false
+    }).formatToParts(d);
+    const get = (type) => parts.find((p) => p.type === type)?.value || "";
+    return `${get("hour")}:${get("minute")}, ${get("day")}/${get("month")}/${get("year")}`;
+  } catch {
+    return String(isoOrDate || "");
+  }
+}
+
+export function isStudentEligibleForExam(exam, studentClassName) {
+  const targets = normalizeTargetClasses(exam?.target_classes);
+  if (targets.length === 0) return true;
+  const studentCode = normalizeClassCode(studentClassName);
+  if (!studentCode) return false;
+  return targets.includes(studentCode);
+}
+
+/**
+ * Pure validator for exam session access (both pre-entry `verify_session` and `submit`).
+ *
+ * Grace periods on submit phase:
+ * - Manual submit: +90s after end_at
+ * - Auto-submitted (timeout / violation): +180s after end_at
+ */
+export function validateExamSessionAccess({
+  exam,
+  sessionSecret = null,
+  studentProfile = null,
+  existingAttemptCount = 0,
+  providedAccessCode = "",
+  nowMs = Date.now(),
+  isSubmitPhase = false,
+  isAutoSubmitted = false
+}) {
+  const targets = normalizeTargetClasses(exam?.target_classes);
+  if (targets.length > 0) {
+    const studentCode = normalizeClassCode(studentProfile?.class_name);
+    if (!studentCode) {
+      return {
+        ok: false,
+        status: 403,
+        code: "CLASS_REQUIRED",
+        error:
+          "Đề thi này chỉ giao cho các lớp cụ thể. Cập nhật lớp trong Hồ sơ học sinh để tiếp tục."
+      };
+    }
+    if (!targets.includes(studentCode)) {
+      return {
+        ok: false,
+        status: 403,
+        code: "CLASS_NOT_ALLOWED",
+        error: "Đề thi này không giao cho lớp của bạn. Chọn đề thi khác phù hợp với lớp."
+      };
+    }
+  }
+
+  const startMs = parseIsoTimestampMs(exam?.start_at);
+  if (startMs !== null && nowMs < startMs) {
+    return {
+      ok: false,
+      status: 403,
+      code: "EXAM_NOT_STARTED",
+      error: `Ca thi chưa bắt đầu. Quay lại vào lúc ${formatSessionDateTimeVi(exam.start_at)} để làm bài.`
+    };
+  }
+
+  const endMs = parseIsoTimestampMs(exam?.end_at);
+  const graceMs = isSubmitPhase ? (isAutoSubmitted ? 180_000 : 90_000) : 0;
+  if (endMs !== null && nowMs > endMs + graceMs) {
+    return {
+      ok: false,
+      status: 403,
+      code: "EXAM_CLOSED",
+      error: `Ca thi đã đóng vào lúc ${formatSessionDateTimeVi(exam.end_at)}. Liên hệ giáo viên nếu cần mở lại ca thi.`
+    };
+  }
+
+  const maxAttempts = Math.max(0, Math.min(50, Math.floor(Number(exam?.max_attempts) || 0)));
+  const usedAttempts = Math.max(0, Math.floor(Number(existingAttemptCount) || 0));
+  if (maxAttempts > 0 && usedAttempts >= maxAttempts) {
+    return {
+      ok: false,
+      status: 403,
+      code: "MAX_ATTEMPTS_REACHED",
+      error: `Bạn đã hoàn thành đủ số lượt làm bài của đề thi này (${usedAttempts}/${maxAttempts} lượt). Mở Kết quả đã thi để xem điểm.`
+    };
+  }
+
+  const expectedCode = normalizeAccessCode(sessionSecret?.access_code);
+  const requiresPin = Boolean(exam?.has_access_code) || Boolean(expectedCode);
+  if (requiresPin && expectedCode) {
+    const provided = normalizeAccessCode(providedAccessCode);
+    if (!provided || provided.toUpperCase() !== expectedCode.toUpperCase()) {
+      return {
+        ok: false,
+        status: 403,
+        code: "INVALID_ACCESS_CODE",
+        error: "Mã PIN phòng thi chưa đúng. Kiểm tra lại mã do giám thị cung cấp rồi nhập lại."
+      };
+    }
+  }
+
+  return { ok: true, status: 200, code: "OK", error: null };
+}
+
+/**
+ * Determines whether answers & explanations should currently be hidden for a student.
+ */
+export function shouldLockSubmissionAnswers(exam, nowMs = Date.now()) {
+  const mode = VALID_SHOW_ANSWERS_MODES.includes(exam?.show_answers_mode)
+    ? exam.show_answers_mode
+    : "immediately";
+  if (mode === "score_only") return true;
+  if (mode === "after_close") {
+    const endMs = parseIsoTimestampMs(exam?.end_at);
+    if (endMs !== null && nowMs < endMs) return true;
+  }
+  return false;
+}
+
+/**
+ * Strips all secret answer keys (`is_correct`, `short_answer`, `explanation`,
+ * `correctChoice`, `correctValue`, `isMatch`) from a graded review array when
+ * the exam's answer disclosure policy is locked.
+ */
+export function redactReviewIfLocked(review, exam, nowMs = Date.now()) {
+  const list = Array.isArray(review) ? review : [];
+  const locked = shouldLockSubmissionAnswers(exam, nowMs);
+  if (!locked) {
+    return {
+      answers_locked: false,
+      review: list
+    };
+  }
+
+  const redacted = list.map((item) => {
+    const qType = item?.question_type || "multiple_choice";
+    const safeOptions = (Array.isArray(item?.options) ? item.options : []).map((o) => ({
+      id: o.id,
+      code: o.code,
+      text: o.text || ""
+    }));
+
+    const out = {
+      id: item.id,
+      order_index: Number(item.order_index) || 0,
+      question_type: qType,
+      passage: item.passage ?? null,
+      text: item.text || "",
+      options: safeOptions,
+      svgCode: item.svgCode ?? null,
+      imageUrl: item.imageUrl ?? null,
+      student_answer: item.student_answer ?? null,
+      studentChoice: item.studentChoice ?? null,
+      earned_points: item.earned_points ?? item.earnedPoints ?? 0,
+      earnedPoints: item.earnedPoints ?? item.earned_points ?? 0,
+      max_points: item.max_points ?? item.maxPoints ?? 0,
+      maxPoints: item.maxPoints ?? item.max_points ?? 0
+    };
+
+    if (qType === "true_false") {
+      out.statements = (Array.isArray(item.statements) ? item.statements : []).map((s) => ({
+        code: s.code,
+        text: s.text || "",
+        studentValue: s.studentValue ?? null
+      }));
+      out.totalStatements = out.statements.length;
+    }
+
+    return out;
+  });
+
+  return {
+    answers_locked: true,
+    review: redacted
+  };
+}

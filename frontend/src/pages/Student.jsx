@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
   listMySubmissions,
@@ -7,8 +8,16 @@ import {
   getExamDraft,
   saveExamDraft,
   submitExamAndGrade,
-  deleteExamDraft
+  deleteExamDraft,
+  verifyExamSession
 } from "../services/firebaseApi";
+import {
+  isStudentEligibleForExam,
+  normalizeClassCode,
+  normalizeTargetClasses,
+  parseIsoTimestampMs,
+  formatSessionDateTimeVi
+} from "../../api/_examLogic.js";
 import {
   SearchIcon,
   StarIcon,
@@ -76,7 +85,12 @@ export function StudentDashboard({
   const [gradeFilter, setGradeFilter] = useState("all");
   const [subjectFilter, setSubjectFilter] = useState("all");
   const [favOnly, setFavOnly] = useState(false);
-  const [attemptedIds, setAttemptedIds] = useState(new Set());
+  const [attemptsByExam, setAttemptsByExam] = useState({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [pinModalExam, setPinModalExam] = useState(null);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [verifyingPin, setVerifyingPin] = useState(false);
   const [favorites, setFavorites] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("favExams") || "[]");
@@ -86,13 +100,120 @@ export function StudentDashboard({
   });
 
   useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
     if (!user?.id) return;
     listMySubmissions(user.id)
       .then((rows) => {
-        setAttemptedIds(new Set((rows || []).map((sub) => sub.exam_id)));
+        const counts = {};
+        (rows || []).forEach((sub) => {
+          if (sub.exam_id) counts[sub.exam_id] = (counts[sub.exam_id] || 0) + 1;
+        });
+        setAttemptsByExam(counts);
       })
       .catch((err) => console.error("Lỗi lấy thống kê:", err));
   }, [user?.id, token]);
+
+  const attemptedIds = new Set(Object.keys(attemptsByExam));
+  const studentClassCode = normalizeClassCode(user?.class_name);
+  const hasClassTargetedExams = exams.some(
+    (e) => normalizeTargetClasses(e.target_classes).length > 0
+  );
+  const eligibleExams = exams.filter((e) => isStudentEligibleForExam(e, user?.class_name));
+
+  const getExamSessionState = (exam) => {
+    const startMs = parseIsoTimestampMs(exam.start_at);
+    const endMs = parseIsoTimestampMs(exam.end_at);
+    const maxAttempts = Math.max(0, Math.floor(Number(exam.max_attempts) || 0));
+    const usedAttempts = attemptsByExam[exam.id] || 0;
+
+    if (startMs !== null && nowMs < startMs) {
+      return {
+        status: "not_started",
+        canEnter: false,
+        badgeClass: "tag-warning",
+        badgeText: `Mở lúc ${formatSessionDateTimeVi(exam.start_at)}`,
+        buttonText: "Ca thi chưa bắt đầu",
+        usedAttempts,
+        maxAttempts
+      };
+    }
+    if (endMs !== null && nowMs > endMs) {
+      return {
+        status: "closed",
+        canEnter: false,
+        badgeClass: "tag-danger",
+        badgeText: "Đã đóng ca thi",
+        buttonText: "Đã đóng ca thi",
+        usedAttempts,
+        maxAttempts
+      };
+    }
+    if (maxAttempts > 0 && usedAttempts >= maxAttempts) {
+      return {
+        status: "exhausted",
+        canEnter: false,
+        badgeClass: "tag-success",
+        badgeText: `Đã làm ${usedAttempts}/${maxAttempts} lượt`,
+        buttonText: `Đã hoàn thành (${usedAttempts}/${maxAttempts} lượt)`,
+        usedAttempts,
+        maxAttempts
+      };
+    }
+    return {
+      status: "open",
+      canEnter: true,
+      badgeClass: "tag-success",
+      badgeText: "Đang mở thi",
+      buttonText: usedAttempts > 0 ? "Làm lại đề" : "Bắt đầu làm bài",
+      usedAttempts,
+      maxAttempts
+    };
+  };
+
+  const handleEnterExam = (exam) => {
+    if (exam.has_access_code) {
+      setPinModalExam(exam);
+      setPinInput("");
+      setPinError("");
+      return;
+    }
+    onTakeExam(exam.id);
+  };
+
+  const handleConfirmPin = async (e) => {
+    e.preventDefault();
+    if (!pinModalExam) return;
+    const cleanPin = pinInput.replace(/\s+/g, "").trim();
+    if (!cleanPin) {
+      setPinError("Nhập Mã PIN phòng thi do giám thị cung cấp.");
+      return;
+    }
+    setVerifyingPin(true);
+    setPinError("");
+    try {
+      await verifyExamSession({ exam_id: pinModalExam.id, access_code: cleanPin });
+      try {
+        sessionStorage.setItem(`webexam_pin_${pinModalExam.id}`, cleanPin);
+      } catch {
+        // ignore storage restrictions
+      }
+      const targetId = pinModalExam.id;
+      setPinModalExam(null);
+      setPinInput("");
+      onTakeExam(targetId);
+    } catch (err) {
+      setPinError(
+        err?.message ||
+          "Mã PIN phòng thi chưa đúng. Kiểm tra lại mã do giám thị cung cấp rồi nhập lại."
+      );
+    } finally {
+      setVerifyingPin(false);
+    }
+  };
 
   const toggleFavorite = (examId) => {
     setFavorites((prev) => {
@@ -106,9 +227,9 @@ export function StudentDashboard({
     });
   };
 
-  const subjects = Array.from(new Set(exams.map((e) => e.subject).filter(Boolean))).sort();
+  const subjects = Array.from(new Set(eligibleExams.map((e) => e.subject).filter(Boolean))).sort();
 
-  const filteredExams = exams.filter((e) => {
+  const filteredExams = eligibleExams.filter((e) => {
     if (favOnly && !favorites.includes(e.id)) return false;
     if (gradeFilter !== "all" && String(e.grade_level || "12") !== gradeFilter) return false;
     if (subjectFilter !== "all" && e.subject !== subjectFilter) return false;
@@ -136,8 +257,10 @@ export function StudentDashboard({
       <section aria-label="Tiến độ luyện đề" className="stat-strip">
         <div className="stat-cell">
           <span className="stat-label">Đề đang mở</span>
-          <strong className="stat-value">{examsLoading ? "…" : exams.length}</strong>
-          <span className="stat-note">Tất cả các khối</span>
+          <strong className="stat-value">{examsLoading ? "…" : eligibleExams.length}</strong>
+          <span className="stat-note">
+            {studentClassCode ? `Phù hợp với lớp ${studentClassCode}` : "Tất cả các khối"}
+          </span>
         </div>
         <div className="stat-cell">
           <span className="stat-label">Đề đã làm</span>
@@ -150,6 +273,18 @@ export function StudentDashboard({
           <span className="stat-note">Lưu trên trình duyệt này</span>
         </div>
       </section>
+
+      {hasClassTargetedExams && !studentClassCode ? (
+        <div className="well auth-row" role="status">
+          <span className="page-sub">
+            Một số đề kiểm tra chỉ hiển thị theo lớp học.{" "}
+            <Link to="/student/profile" className="link-inline">
+              Cập nhật lớp trong Hồ sơ học sinh
+            </Link>{" "}
+            để nhìn thấy đầy đủ đề của lớp bạn.
+          </span>
+        </div>
+      ) : null}
 
       <div className="filter-bar">
         <div className="field-control filter-bar-search">
@@ -232,7 +367,11 @@ export function StudentDashboard({
         <div className="exam-grid">
           {filteredExams.map((exam) => {
             const isFav = favorites.includes(exam.id);
-            const done = attemptedIds.has(exam.id);
+            const session = getExamSessionState(exam);
+            const showStatusBadge =
+              session.status !== "open" ||
+              exam.exam_mode === "official" ||
+              Boolean(exam.start_at || exam.end_at);
             return (
               <article key={exam.id} className="surface-card exam-item">
                 <div>
@@ -240,10 +379,22 @@ export function StudentDashboard({
                     <div className="row-wrap">
                       <span className="tag tag-accent">{getGradeLabel(exam.grade_level)}</span>
                       <span className="tag">{exam.subject || "Toán"}</span>
+                      {showStatusBadge ? (
+                        <span className={`tag ${session.badgeClass} num`}>{session.badgeText}</span>
+                      ) : null}
+                      {exam.has_access_code ? (
+                        <span className="tag tag-warning">Yêu cầu mã PIN</span>
+                      ) : null}
                       {exam.anti_cheat_enabled ? (
                         <span className="tag tag-warning">Giám sát thi</span>
                       ) : null}
-                      {done ? <span className="tag tag-success">Đã làm</span> : null}
+                      {session.status === "open" && session.usedAttempts > 0 ? (
+                        <span className="tag tag-success num">
+                          {session.maxAttempts > 0
+                            ? `Đã làm ${session.usedAttempts}/${session.maxAttempts} lượt`
+                            : "Đã làm"}
+                        </span>
+                      ) : null}
                     </div>
                     <button
                       type="button"
@@ -261,15 +412,21 @@ export function StudentDashboard({
                     <span>{exam.duration} phút</span>
                   </div>
                   <p className="page-sub num">{structureText(exam)}</p>
+                  {exam.end_at && session.status === "open" ? (
+                    <p className="page-sub num">
+                      Đóng ca thi: {formatSessionDateTimeVi(exam.end_at)}
+                    </p>
+                  ) : null}
                 </div>
 
                 <button
                   type="button"
                   className="btn btn-secondary btn-block"
-                  onClick={() => onTakeExam(exam.id)}
+                  disabled={!session.canEnter}
+                  onClick={() => handleEnterExam(exam)}
                 >
                   <FileEditIcon size={16} />
-                  <span>{done ? "Làm lại đề" : "Bắt đầu làm bài"}</span>
+                  <span>{session.buttonText}</span>
                 </button>
               </article>
             );
@@ -302,6 +459,78 @@ export function StudentDashboard({
           }
         />
       )}
+
+      {pinModalExam ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pin-dialog-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !verifyingPin) setPinModalExam(null);
+          }}
+        >
+          <div className="modal-panel modal-panel-sm">
+            <div className="modal-head">
+              <div>
+                <h2 id="pin-dialog-title">Nhập Mã PIN phòng thi</h2>
+                <p className="page-sub">{pinModalExam.title}</p>
+              </div>
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label="Đóng hộp thoại Mã PIN"
+                disabled={verifyingPin}
+                onClick={() => setPinModalExam(null)}
+              >
+                <XIcon size={16} />
+              </button>
+            </div>
+            <form className="modal-scroll stack-md" onSubmit={handleConfirmPin} noValidate>
+              <div className="field">
+                <label className="field-label" htmlFor="student-pin-input">
+                  Mã PIN phòng thi
+                </label>
+                <input
+                  id="student-pin-input"
+                  type="text"
+                  autoFocus
+                  autoComplete="off"
+                  className="field-input num"
+                  placeholder="Ví dụ: 2468"
+                  value={pinInput}
+                  disabled={verifyingPin}
+                  aria-invalid={pinError ? "true" : undefined}
+                  onChange={(e) => {
+                    setPinInput(e.target.value);
+                    if (pinError) setPinError("");
+                  }}
+                />
+                {pinError ? (
+                  <div className="field-error" role="alert">
+                    {pinError}
+                  </div>
+                ) : (
+                  <span className="field-help">Nhập mã do giám thị hoặc giáo viên bộ môn cung cấp.</span>
+                )}
+              </div>
+              <div className="confirm-dialog-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={verifyingPin}
+                  onClick={() => setPinModalExam(null)}
+                >
+                  Hủy
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={verifyingPin}>
+                  {verifyingPin ? "Đang xác thực…" : "Vào phòng thi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -326,7 +555,7 @@ export function StudentHistory({ token, exams = [], onTakeExam }) {
       .then((rows) => {
         setHistory(Array.isArray(rows) ? rows : []);
       })
-      .catch(() => setError("Không thể tải bảng điểm từ Firestore. Vui lòng thử lại sau."))
+      .catch(() => setError("Không thể tải bảng điểm. Kiểm tra kết nối và thử lại."))
       .finally(() => setLoading(false));
   };
 
@@ -364,10 +593,36 @@ export function StudentHistory({ token, exams = [], onTakeExam }) {
     URL.revokeObjectURL(url);
   };
 
+  const latestSub = history
+    .slice()
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+  const latestExam = latestSub ? examOf(latestSub.exam_id) : null;
+  const latestAttemptCount = latestSub
+    ? history.filter((h) => h.exam_id === latestSub.exam_id).length
+    : 0;
+  const latestMaxAttempts = Math.max(0, Math.floor(Number(latestExam?.max_attempts) || 0));
+  const latestEndMs = parseIsoTimestampMs(latestExam?.end_at);
+  const latestStartMs = parseIsoTimestampMs(latestExam?.start_at);
+  const nowCheckMs = Date.now();
+  const canRetakeLatest = Boolean(
+    latestSub &&
+      latestExam &&
+      !latestExam.has_access_code &&
+      (latestMaxAttempts === 0 || latestAttemptCount < latestMaxAttempts) &&
+      (latestEndMs === null || nowCheckMs <= latestEndMs) &&
+      (latestStartMs === null || nowCheckMs >= latestStartMs)
+  );
+
   const handleRetakeLatest = () => {
-    const last = history.slice().sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
-    if (last && onTakeExam) onTakeExam(last.exam_id);
-    else toast.info("Chưa có bài làm nào gần đây.");
+    if (!latestSub || !onTakeExam) {
+      toast.info("Chưa có bài làm nào gần đây.");
+      return;
+    }
+    if (!canRetakeLatest) {
+      toast.info("Đề thi gần nhất đã hết lượt làm bài, yêu cầu Mã PIN phòng thi hoặc đã đóng ca thi.");
+      return;
+    }
+    onTakeExam(latestSub.exam_id);
   };
 
   const scored = history.filter((h) => typeof h.score === "number" || !isNaN(Number(h.score)));
@@ -404,7 +659,7 @@ export function StudentHistory({ token, exams = [], onTakeExam }) {
               type="button"
               className="btn btn-primary"
               onClick={handleRetakeLatest}
-              disabled={history.length === 0}
+              disabled={!canRetakeLatest}
             >
               <FileEditIcon size={16} />
               <span>Làm lại đề gần nhất</span>
@@ -456,7 +711,14 @@ export function StudentHistory({ token, exams = [], onTakeExam }) {
                 return (
                   <tr key={h.id}>
                     <td>
-                      <strong>{ex?.title || "Đề thi đã gỡ"}</strong>
+                      <strong>{ex?.title || h.title || "Đề thi đã gỡ"}</strong>
+                      {h.answers_locked ? (
+                        <div className="page-sub">
+                          {h.show_answers_mode === "after_close" && h.exam_end_at
+                            ? `Đáp án và lời giải mở sau ${formatSessionDateTimeVi(h.exam_end_at)}.`
+                            : "Đề thi này chỉ công bố điểm số."}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       {ex ? (
@@ -510,8 +772,12 @@ function fmtPts(n) {
   return String(Math.round(Number(n || 0) * 100) / 100).replace(".", ",");
 }
 
-function ReviewQuestion({ q, index }) {
-  const statusTag = q.isCorrect ? (
+function ReviewQuestion({ q, index, answersLocked = false }) {
+  const statusTag = answersLocked ? (
+    <span className="tag num">
+      {fmtPts(q.earnedPoints)}/{fmtPts(q.maxPoints)} điểm
+    </span>
+  ) : q.isCorrect ? (
     <span className="tag tag-success">
       <CheckCircleIcon size={14} />
       <span>Đúng</span>
@@ -554,37 +820,51 @@ function ReviewQuestion({ q, index }) {
                 </span>
               </div>
               <div className="tf-controls">
-                <span className={`tag ${s.isMatch ? "tag-success" : "tag-danger"}`}>
+                <span
+                  className={`tag ${
+                    answersLocked ? "" : s.isMatch ? "tag-success" : "tag-danger"
+                  }`}
+                >
                   Bạn chọn: {s.studentValue === null ? "Bỏ trống" : s.studentValue ? "Đúng" : "Sai"}
                 </span>
-                <span className="tag">Đáp án: {s.correctValue ? "Đúng" : "Sai"}</span>
+                {!answersLocked ? (
+                  <span className="tag">Đáp án: {s.correctValue ? "Đúng" : "Sai"}</span>
+                ) : null}
               </div>
             </div>
           ))}
-          <div className="tf-row">
-            <span className="page-sub num">
-              Đúng {q.matchedCount}/{q.totalStatements} ý
-            </span>
-          </div>
+          {!answersLocked ? (
+            <div className="tf-row">
+              <span className="page-sub num">
+                Đúng {q.matchedCount}/{q.totalStatements} ý
+              </span>
+            </div>
+          ) : null}
         </div>
       ) : q.question_type === "short_answer" ? (
         <div className="sa-sheet">
           <div className="stack-sm">
             <span className="field-label">Đáp số của bạn</span>
-            <span className={`tag ${q.isCorrect ? "tag-success" : "tag-danger"} num`}>
+            <span
+              className={`tag ${
+                answersLocked ? "" : q.isCorrect ? "tag-success" : "tag-danger"
+              } num`}
+            >
               {q.studentChoice || "Bỏ trống"}
             </span>
           </div>
-          <div className="stack-sm">
-            <span className="field-label">Đáp số đúng</span>
-            <span className="tag tag-success num">{q.correctChoice || "—"}</span>
-          </div>
+          {!answersLocked ? (
+            <div className="stack-sm">
+              <span className="field-label">Đáp số đúng</span>
+              <span className="tag tag-success num">{q.correctChoice || "—"}</span>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="option-stack">
           {(q.options || []).map((opt) => {
-            const isCorrectOpt = opt.code === q.correctChoice;
-            const isChosenWrong = opt.code === q.studentChoice && !q.isCorrect;
+            const isCorrectOpt = !answersLocked && opt.code === q.correctChoice;
+            const isChosenWrong = !answersLocked && opt.code === q.studentChoice && !q.isCorrect;
             return (
               <div
                 key={opt.code}
@@ -604,7 +884,7 @@ function ReviewQuestion({ q, index }) {
           })}
         </div>
       )}
-      {q.explanation ? (
+      {!answersLocked && q.explanation ? (
         <div className="math-preview-box">
           <strong>Lời giải chi tiết</strong>
           <MathText text={q.explanation} />
@@ -677,7 +957,18 @@ export function ExamReview({ token, submissionId, onClose }) {
           ) : !data ? (
             <TableSkeleton rows={4} cols={2} />
           ) : (
-            sections.map((sec) => (
+            <>
+              {data.answers_locked ? (
+                <div className="well stack-sm" role="status" style={{ marginBottom: "12px" }}>
+                  <strong>Đáp án và lời giải đang tạm khóa</strong>
+                  <p className="page-sub">
+                    {data.show_answers_mode === "after_close" && data.exam_end_at
+                      ? `Đáp án và lời giải mở sau ${formatSessionDateTimeVi(data.exam_end_at)}.`
+                      : "Đề thi này chỉ công bố điểm số và không mở đáp án chi tiết."}
+                  </p>
+                </div>
+              ) : null}
+              {sections.map((sec) => (
               <div key={sec.value} className="stack-md">
                 <div className="section-banner">
                   <strong className="section-banner-title">{sec.sectionTitle}</strong>
@@ -717,12 +1008,17 @@ export function ExamReview({ token, submissionId, onClose }) {
                           </div>
                         </section>
                       ) : null}
-                      <ReviewQuestion q={q} index={i} />
+                      <ReviewQuestion
+                        q={q}
+                        index={i}
+                        answersLocked={Boolean(data.answers_locked)}
+                      />
                     </React.Fragment>
                   );
                 })}
               </div>
-            ))
+              ))}
+            </>
           )}
         </div>
       </div>
@@ -731,7 +1027,7 @@ export function ExamReview({ token, submissionId, onClose }) {
 }
 
 // --- 4. PHÒNG THI 3 PHẦN (EXAM TAKE) ---
-function ShortAnswerSheet({ value, onChange, qNumber }) {
+function ShortAnswerSheet({ value, onChange, qNumber, disabled = false }) {
   const chars = String(value || "").split("");
   const invalid = value && !isValidShortAnswerFormat(value);
   return (
@@ -753,7 +1049,8 @@ function ShortAnswerSheet({ value, onChange, qNumber }) {
           inputMode="decimal"
           autoComplete="off"
           className="field-input num"
-          placeholder="VD: -2,5"
+          placeholder="Ví dụ: -2,5"
+          disabled={disabled}
           value={value || ""}
           onChange={(e) => onChange(sanitizeShortAnswer(e.target.value))}
           aria-invalid={invalid ? "true" : undefined}
@@ -769,9 +1066,10 @@ function ShortAnswerSheet({ value, onChange, qNumber }) {
   );
 }
 
-function TrueFalseSheet({ question, value, onChange }) {
+function TrueFalseSheet({ question, value, onChange, disabled = false }) {
   const map = value && typeof value === "object" ? value : {};
   const setOne = (code, v) => {
+    if (disabled) return;
     const next = { ...map };
     if (next[code] === v) delete next[code];
     else next[code] = v;
@@ -797,6 +1095,7 @@ function TrueFalseSheet({ question, value, onChange }) {
                 className={`tf-choice ${cur === true ? "is-true-selected" : ""}`}
                 aria-pressed={cur === true}
                 aria-label={`Ý ${o.code}: Đúng`}
+                disabled={disabled}
                 onClick={() => setOne(o.code, true)}
               >
                 Đúng
@@ -806,6 +1105,7 @@ function TrueFalseSheet({ question, value, onChange }) {
                 className={`tf-choice ${cur === false ? "is-false-selected" : ""}`}
                 aria-pressed={cur === false}
                 aria-label={`Ý ${o.code}: Sai`}
+                disabled={disabled}
                 onClick={() => setOne(o.code, false)}
               >
                 Sai
@@ -824,6 +1124,7 @@ export function ExamTake({ token, examId, me, onClose }) {
   const [answers, setAnswers] = useState({});
   const [timeLeft, setTimeLeft] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isTimeUp, setIsTimeUp] = useState(false);
   const [flagged, setFlagged] = useState({});
   const [sectionIdx, setSectionIdx] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -835,7 +1136,61 @@ export function ExamTake({ token, examId, me, onClose }) {
   const latestAnswers = useRef(answers);
   const latestTimeLeft = useRef(timeLeft);
   const latestViolations = useRef([]);
+  const isDraftDirtyRef = useRef(false);
+  const syncJitterMsRef = useRef(Math.floor(Math.random() * 5000));
+  const autoSubmitScheduledRef = useRef(false);
+  const autoSubmitTimerRef = useRef(null);
   const { toast, confirm } = useFeedback();
+
+  const localDraftKey = `webexam_draft_${examId}_${me.id}`;
+
+  const writeLocalDraft = useCallback(
+    (nextAnswers, overrideViolations = null) => {
+      try {
+        localStorage.setItem(
+          localDraftKey,
+          JSON.stringify({
+            exam_id: examId,
+            user_id: me.id,
+            answers: nextAnswers,
+            remaining_seconds:
+              latestTimeLeft.current !== null && latestTimeLeft.current >= 0
+                ? latestTimeLeft.current
+                : 0,
+            violations: Array.isArray(overrideViolations)
+              ? overrideViolations
+              : latestViolations.current,
+            saved_at_ms: Date.now()
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [localDraftKey, examId, me.id]
+  );
+
+  const removeLocalDraft = useCallback(() => {
+    try {
+      localStorage.removeItem(localDraftKey);
+    } catch {
+      // ignore storage errors
+    }
+  }, [localDraftKey]);
+
+  const updateAnswers = useCallback(
+    (updater) => {
+      if (isTimeUp || isSubmitting) return;
+      setAnswers((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        latestAnswers.current = next;
+        isDraftDirtyRef.current = true;
+        writeLocalDraft(next);
+        return next;
+      });
+    },
+    [isTimeUp, isSubmitting, writeLocalDraft]
+  );
 
   useEffect(() => {
     latestAnswers.current = answers;
@@ -847,8 +1202,9 @@ export function ExamTake({ token, examId, me, onClose }) {
   const examActive = Boolean(data) && (!antiCheatEnabled || proctorStarted);
 
   const persistDraftNow = useCallback(
-    (overrideViolations) => {
+    (overrideViolations = null, force = false) => {
       if (!data || isSubmitting) return;
+      if (!force && !isDraftDirtyRef.current) return;
       const vList = Array.isArray(overrideViolations) ? overrideViolations : latestViolations.current;
       const currentRemaining = latestTimeLeft.current;
       saveExamDraft({
@@ -859,9 +1215,10 @@ export function ExamTake({ token, examId, me, onClose }) {
         violations: vList
       })
         .then(() => {
+          isDraftDirtyRef.current = false;
           const now = new Date();
           setLastSavedText(
-            `Đã lưu nháp lúc ${String(now.getHours()).padStart(2, "0")}:${String(
+            `Đã đồng bộ lúc ${String(now.getHours()).padStart(2, "0")}:${String(
               now.getMinutes()
             ).padStart(2, "0")}`
           );
@@ -871,7 +1228,7 @@ export function ExamTake({ token, examId, me, onClose }) {
     [data, isSubmitting, examId, me.id, token]
   );
 
-  // A. TẢI ĐỀ, TRỘN CÂU TRONG TỪNG PHẦN VÀ KHÔI PHỤC NHÁP
+  // A. TẢI ĐỀ, TRỘN CÂU TRONG TỪNG PHẦN VÀ KHÔI PHỤC NHÁP (SO SÁNH LOCALSTORAGE VS FIRESTORE)
   const fetchExamAndDraft = () => {
     setLoadError("");
     getExamForStudent(examId)
@@ -894,63 +1251,103 @@ export function ExamTake({ token, examId, me, onClose }) {
         }
 
         const totalDuration = (r.exam?.duration || 50) * 60;
+        let localDraft = null;
         try {
-          const draft = await getExamDraft(examId, me.id);
-          if (draft) {
-            const saved =
-              typeof draft.answers === "string" ? JSON.parse(draft.answers) : draft.answers;
-            setAnswers(saved || {});
-            const restoredViolations = Array.isArray(draft.violations) ? draft.violations : [];
-            setDraftViolations(restoredViolations);
-            latestViolations.current = restoredViolations;
-            const remain =
-              draft.remaining_seconds !== undefined
-                ? Number(draft.remaining_seconds)
-                : totalDuration - (draft.duration_seconds || 0);
-            setTimeLeft(remain > 0 ? remain : 0);
-            setLastSavedText("Đã khôi phục bản nháp");
-          } else {
-            setAnswers({});
-            setDraftViolations([]);
-            latestViolations.current = [];
-            setTimeLeft(totalDuration);
-          }
+          const rawLocal = localStorage.getItem(localDraftKey);
+          if (rawLocal) localDraft = JSON.parse(rawLocal);
         } catch {
+          localDraft = null;
+        }
+
+        let remoteDraft = null;
+        try {
+          remoteDraft = await getExamDraft(examId, me.id);
+        } catch {
+          remoteDraft = null;
+        }
+
+        const localTs = Number(localDraft?.saved_at_ms) || 0;
+        const remoteTs = parseIsoTimestampMs(remoteDraft?.updated_at) || 0;
+        const chosenDraft =
+          localDraft && (!remoteDraft || localTs >= remoteTs) ? localDraft : remoteDraft;
+
+        if (chosenDraft) {
+          const saved =
+            typeof chosenDraft.answers === "string"
+              ? JSON.parse(chosenDraft.answers)
+              : chosenDraft.answers;
+          setAnswers(saved || {});
+          latestAnswers.current = saved || {};
+          const restoredViolations = Array.isArray(chosenDraft.violations)
+            ? chosenDraft.violations
+            : [];
+          setDraftViolations(restoredViolations);
+          latestViolations.current = restoredViolations;
+          const remain =
+            chosenDraft.remaining_seconds !== undefined
+              ? Number(chosenDraft.remaining_seconds)
+              : totalDuration - (chosenDraft.duration_seconds || 0);
+          setTimeLeft(remain > 0 ? remain : 0);
+          isDraftDirtyRef.current = Boolean(localDraft && localTs > remoteTs);
+          setLastSavedText("Đã khôi phục bản nháp");
+        } else {
           setAnswers({});
+          latestAnswers.current = {};
           setDraftViolations([]);
           latestViolations.current = [];
+          isDraftDirtyRef.current = false;
           setTimeLeft(totalDuration);
         }
       })
-      .catch(() => setLoadError("Không thể tải nội dung đề từ Firestore. Vui lòng thử lại."));
+      .catch(() => setLoadError("Không thể tải nội dung đề thi. Kiểm tra kết nối và thử lại."));
   };
 
   useEffect(() => {
     fetchExamAndDraft();
     return () => {
+      if (autoSubmitTimerRef.current) clearTimeout(autoSubmitTimerRef.current);
       safeExitFullscreen();
     };
   }, [examId, token, me.id]);
 
-  // B. ĐỒNG HỒ ĐẾM NGƯỢC (Chỉ chạy sau khi đã vào phòng thi)
+  // B. ĐỒNG HỒ ĐẾM NGƯỢC + AUTO-SUBMIT JITTER (0 - 6.000 MS) CHỐNG NGHẼN ĐỒNG LOẠT
   useEffect(() => {
     if (timeLeft === null || isSubmitting || !examActive) return;
     if (timeLeft <= 0) {
-      submit(true, "timeout");
+      if (!isTimeUp) setIsTimeUp(true);
+      if (!autoSubmitScheduledRef.current) {
+        autoSubmitScheduledRef.current = true;
+        const jitterMs = Math.floor(Math.random() * 6000);
+        autoSubmitTimerRef.current = setTimeout(() => {
+          submit(true, "timeout");
+        }, jitterMs);
+      }
       return;
     }
     const timer = setInterval(() => setTimeLeft((p) => p - 1), 1000);
     return () => clearInterval(timer);
-  }, [timeLeft, isSubmitting, examActive]);
+  }, [timeLeft, isSubmitting, isTimeUp, examActive]);
 
-  // C. TỰ ĐỘNG LƯU NHÁP 30 GIÂY
+  // C. ĐỒNG BỘ NHÁP THÔNG MINH 60 GIÂY (+ 0-5S JITTER) CHỈ KHI CÓ THAY ĐỔI + FLUSH KHI RỜI TAB
   useEffect(() => {
     if (isSubmitting || !examActive) return;
+    const intervalMs = 60000 + syncJitterMsRef.current;
     const autosaveTimer = setInterval(() => {
-      if (Object.keys(latestAnswers.current).length === 0 && latestViolations.current.length === 0) return;
-      persistDraftNow();
-    }, 30000);
-    return () => clearInterval(autosaveTimer);
+      if (!isDraftDirtyRef.current) return;
+      persistDraftNow(null, false);
+    }, intervalMs);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden" && isDraftDirtyRef.current) {
+        persistDraftNow(null, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      clearInterval(autosaveTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [isSubmitting, examActive, persistDraftNow]);
 
   const stateOf = (q) => getQuestionProgressState(q, answers[q.id]);
@@ -975,6 +1372,13 @@ export function ExamTake({ token, examId, me, onClose }) {
     await safeExitFullscreen();
     const vList = Array.isArray(overrideViolations) ? overrideViolations : latestViolations.current;
     const currentRemaining = latestTimeLeft.current;
+    let storedPin = "";
+    try {
+      storedPin = sessionStorage.getItem(`webexam_pin_${examId}`) || "";
+    } catch {
+      storedPin = "";
+    }
+
     try {
       await submitExamAndGrade({
         exam_id: examId,
@@ -983,8 +1387,16 @@ export function ExamTake({ token, examId, me, onClose }) {
         duration_seconds: data.exam.duration * 60 - (currentRemaining < 0 ? 0 : currentRemaining),
         violations: vList,
         violation_count: vList.length,
-        auto_submitted_reason: autoReason || (isAuto ? "timeout" : null)
+        auto_submitted_reason: autoReason || (isAuto ? "timeout" : null),
+        access_code: storedPin
       });
+      removeLocalDraft();
+      isDraftDirtyRef.current = false;
+      try {
+        sessionStorage.removeItem(`webexam_pin_${examId}`);
+      } catch {
+        // ignore storage errors
+      }
       if (autoReason === "violation_limit") {
         toast.warning("Vượt quá số lần vi phạm quy chế cho phép. Hệ thống đã tự động thu bài.");
       } else {
@@ -996,6 +1408,7 @@ export function ExamTake({ token, examId, me, onClose }) {
         err?.message ||
           "Chưa gửi được bài làm do kết nối gián đoạn. Câu trả lời đã được lưu nháp; kiểm tra mạng và bấm Nộp bài lại."
       );
+      autoSubmitScheduledRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -1008,7 +1421,9 @@ export function ExamTake({ token, examId, me, onClose }) {
     initialViolations: draftViolations,
     onViolationRecorded: (nextList) => {
       latestViolations.current = nextList;
-      persistDraftNow(nextList);
+      isDraftDirtyRef.current = true;
+      writeLocalDraft(latestAnswers.current, nextList);
+      persistDraftNow(nextList, true);
     },
     onForceSubmit: (nextList) => {
       latestViolations.current = nextList;
@@ -1062,11 +1477,15 @@ export function ExamTake({ token, examId, me, onClose }) {
     if (!ok) return;
     try {
       await deleteExamDraft(examId, me.id);
+      removeLocalDraft();
+      isDraftDirtyRef.current = false;
       setAnswers({});
+      latestAnswers.current = {};
       setTimeLeft(data ? data.exam.duration * 60 : null);
       setLastSavedText("");
       toast.info("Đã xóa bản nháp và đặt lại thời gian.");
     } catch {
+      removeLocalDraft();
       setAnswers({});
       toast.warning("Đã xóa lựa chọn trên màn hình.");
     }
@@ -1249,6 +1668,11 @@ export function ExamTake({ token, examId, me, onClose }) {
 
       <div className="exam-room-body">
         <div className="question-sheet">
+          {isTimeUp ? (
+            <div className="well" role="status" aria-live="polite">
+              <strong>Đã hết thời gian làm bài. Hệ thống đang thu và chấm bài tự động…</strong>
+            </div>
+          ) : null}
           {data.sections.length > 1 ? (
             <div className="segmented" role="tablist" aria-label="Chuyển phần thi">
               {data.sections.map((s, i) => (
@@ -1335,14 +1759,16 @@ export function ExamTake({ token, examId, me, onClose }) {
                   <TrueFalseSheet
                     question={q}
                     value={answers[q.id]}
-                    onChange={(v) => setAnswers((prev) => ({ ...prev, [q.id]: v }))}
+                    disabled={isTimeUp || isSubmitting}
+                    onChange={(v) => updateAnswers((prev) => ({ ...prev, [q.id]: v }))}
                   />
                 ) : q.question_type === "short_answer" ? (
                   <ShortAnswerSheet
                     qNumber={q.id}
                     value={answers[q.id]}
+                    disabled={isTimeUp || isSubmitting}
                     onChange={(v) =>
-                      setAnswers((prev) => {
+                      updateAnswers((prev) => {
                         const next = { ...prev };
                         if (v) next[q.id] = v;
                         else delete next[q.id];
@@ -1364,7 +1790,8 @@ export function ExamTake({ token, examId, me, onClose }) {
                             className="option-radio-native"
                             name={`question-${q.id}`}
                             checked={isChecked}
-                            onChange={() => setAnswers({...answers, [q.id]: opt.code})}
+                            disabled={isTimeUp || isSubmitting}
+                            onChange={() => updateAnswers((prev) => ({ ...prev, [q.id]: opt.code }))}
                           />
                           <span className="option-keycap" aria-hidden="true">
                             {String.fromCharCode(65 + optIdx)}

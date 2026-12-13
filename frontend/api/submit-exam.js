@@ -7,34 +7,237 @@ import {
   firestoreGetDoc,
   firestoreListCollection,
   firestoreCommitWrites,
+  firestoreQueryByField,
   firestoreDocName,
   toFirestoreFields
 } from "./_firebaseAdmin.js";
 import {
   mergeQuestionsWithAnswerKeys,
-  gradeQuestionsGdpt2018Server
+  gradeQuestionsGdpt2018Server,
+  validateExamSessionAccess,
+  redactReviewIfLocked,
+  normalizeTargetClasses,
+  parseIsoTimestampMs,
+  VALID_SHOW_ANSWERS_MODES
 } from "./_examLogic.js";
+
+// ===============================================================
+// Module-level Exam & Answer-Key Cache (60s TTL, max 50 exams)
+// ===============================================================
+const EXAM_CACHE_TTL_MS = 60_000;
+const EXAM_CACHE_MAX_SIZE = 50;
+const EXAM_CACHE = new Map();
+
+function pruneExamCache(nowMs = Date.now()) {
+  for (const [key, entry] of EXAM_CACHE.entries()) {
+    if (!entry || entry.expiresAt <= nowMs) {
+      EXAM_CACHE.delete(key);
+    }
+  }
+  while (EXAM_CACHE.size > EXAM_CACHE_MAX_SIZE) {
+    const oldestKey = EXAM_CACHE.keys().next().value;
+    if (oldestKey === undefined) break;
+    EXAM_CACHE.delete(oldestKey);
+  }
+}
+
+async function loadExamBundleCached(
+  projectId,
+  examId,
+  adminToken,
+  { needQuestions = true, bypassCache = false } = {}
+) {
+  const nowMs = Date.now();
+  pruneExamCache(nowMs);
+
+  const cacheKey = `${projectId}:${examId}`;
+  const cached = !bypassCache ? EXAM_CACHE.get(cacheKey) : null;
+
+  if (cached && cached.expiresAt > nowMs) {
+    if (!needQuestions || cached.mergedQuestions !== null) {
+      // Touch for LRU ordering
+      EXAM_CACHE.delete(cacheKey);
+      EXAM_CACHE.set(cacheKey, cached);
+      return cached;
+    }
+  }
+
+  // Need to fetch from Firestore (either cache miss, bypass, or needQuestions upgrade)
+  const fetchExamMeta = !cached || cached.expiresAt <= nowMs || bypassCache;
+  let examData = fetchExamMeta ? null : cached.examData;
+  let sessionSecret = fetchExamMeta ? null : cached.sessionSecret;
+  let mergedQuestions = fetchExamMeta ? null : cached.mergedQuestions;
+
+  const promises = [];
+  if (fetchExamMeta) {
+    promises.push(
+      firestoreGetDoc(projectId, `exams/${examId}`, adminToken).then((d) => ({ kind: "exam", d })),
+      firestoreGetDoc(projectId, `exams/${examId}/session_secret/config`, adminToken)
+        .then((d) => ({ kind: "secret", d }))
+        .catch(() => ({ kind: "secret", d: { exists: false, data: null } }))
+    );
+  }
+  if (needQuestions && mergedQuestions === null) {
+    promises.push(
+      firestoreListCollection(projectId, `exams/${examId}/questions`, adminToken).then((docs) => ({
+        kind: "questions",
+        docs
+      })),
+      firestoreListCollection(projectId, `exams/${examId}/answer_keys`, adminToken).then((docs) => ({
+        kind: "keys",
+        docs
+      }))
+    );
+  }
+
+  const results = await Promise.all(promises);
+  let questionDocs = null;
+  let answerKeyDocs = null;
+
+  for (const r of results) {
+    if (r.kind === "exam") {
+      if (!r.d.exists || !r.d.data) return null;
+      examData = r.d.data;
+    } else if (r.kind === "secret") {
+      sessionSecret = r.d.exists ? r.d.data : null;
+    } else if (r.kind === "questions") {
+      questionDocs = r.docs;
+    } else if (r.kind === "keys") {
+      answerKeyDocs = r.docs;
+    }
+  }
+
+  if (!examData) return null;
+
+  if (needQuestions && mergedQuestions === null) {
+    const publicQuestions = (questionDocs || [])
+      .map((d) => ({ id: d.id, ...d.data }))
+      .sort((a, b) => (Number(a.order_index) || 0) - (Number(b.order_index) || 0));
+
+    const answerKeysById = {};
+    for (const kDoc of answerKeyDocs || []) {
+      answerKeysById[kDoc.id] = kDoc.data;
+    }
+    mergedQuestions = mergeQuestionsWithAnswerKeys(publicQuestions, answerKeysById);
+  }
+
+  const entry = {
+    examData,
+    sessionSecret,
+    mergedQuestions,
+    expiresAt: nowMs + EXAM_CACHE_TTL_MS
+  };
+  EXAM_CACHE.set(cacheKey, entry);
+  pruneExamCache(nowMs);
+  return entry;
+}
 
 function sanitizeViolations(raw) {
   if (!Array.isArray(raw)) return [];
   return raw.slice(0, 100);
 }
 
-export default async function handler(req, res) {
-  // Health & security configuration status check (used by Admin Overview)
-  if (req.method === "GET") {
-    return res.status(200).json({
-      ok: true,
-      serverGradingReady: hasServiceAccount(),
-      aiParserReady: Boolean(process.env.GEMINI_API_KEY)
+function isTeacherOrAdminUser(authUser) {
+  const roles = Array.isArray(authUser?.roles) ? authUser.roles : [];
+  return roles.some((r) => r === "teacher" || r === "admin");
+}
+
+async function handleGetSubmissionReview(req, res, submissionId) {
+  if (!submissionId || submissionId.length > 128 || submissionId.includes("/")) {
+    return res.status(400).json({ error: "Mã bài làm không hợp lệ." });
+  }
+
+  const authUser = await verifyAuthUser(req);
+  if (!hasServiceAccount()) {
+    return res.status(503).json({
+      code: "SERVER_GRADING_NOT_CONFIGURED",
+      error: "Hệ thống chấm bài phía máy chủ chưa được kích hoạt. Liên hệ Quản trị viên để bật tính năng này."
     });
   }
 
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Phương thức gửi yêu cầu không được hỗ trợ." });
+  const adminToken = await getAdminAccessToken();
+  const projectId = authUser.projectId;
+  const subDoc = await firestoreGetDoc(projectId, `submissions/${submissionId}`, adminToken);
+
+  if (!subDoc.exists || !subDoc.data) {
+    return res.status(404).json({ error: "Không tìm thấy bài làm." });
   }
 
+  const sub = subDoc.data;
+  const isStaff = isTeacherOrAdminUser(authUser);
+  if (!isStaff && sub.user_id !== authUser.uid) {
+    return res.status(403).json({
+      error: "Tài khoản hiện tại không có quyền xem bài làm này."
+    });
+  }
+
+  if (!sub.answers_locked) {
+    return res.status(200).json({
+      id: submissionId,
+      answers_locked: false,
+      show_answers_mode: sub.show_answers_mode || "immediately",
+      exam_end_at: sub.exam_end_at || null,
+      review: Array.isArray(sub.review) ? sub.review : []
+    });
+  }
+
+  const showMode = VALID_SHOW_ANSWERS_MODES.includes(sub.show_answers_mode)
+    ? sub.show_answers_mode
+    : "score_only";
+  const endMs = parseIsoTimestampMs(sub.exam_end_at);
+  const canUnlockForStudent =
+    showMode === "immediately" ||
+    (showMode === "after_close" && endMs !== null && Date.now() >= endMs);
+
+  if (isStaff || canUnlockForStudent) {
+    const privDoc = await firestoreGetDoc(
+      projectId,
+      `submissions/${submissionId}/private_review/detail`,
+      adminToken
+    );
+    const fullReview =
+      privDoc.exists && Array.isArray(privDoc.data?.review)
+        ? privDoc.data.review
+        : Array.isArray(sub.review)
+          ? sub.review
+          : [];
+    return res.status(200).json({
+      id: submissionId,
+      answers_locked: false,
+      show_answers_mode: showMode,
+      exam_end_at: sub.exam_end_at || null,
+      review: fullReview
+    });
+  }
+
+  return res.status(200).json({
+    id: submissionId,
+    answers_locked: true,
+    show_answers_mode: showMode,
+    exam_end_at: sub.exam_end_at || null,
+    review: Array.isArray(sub.review) ? sub.review : []
+  });
+}
+
+export default async function handler(req, res) {
   try {
+    if (req.method === "GET") {
+      const submissionId = String(req.query?.submission_id || "").trim();
+      if (submissionId) {
+        return await handleGetSubmissionReview(req, res, submissionId);
+      }
+      // Health & security configuration status check (used by Admin Overview)
+      return res.status(200).json({
+        ok: true,
+        serverGradingReady: hasServiceAccount(),
+        aiParserReady: Boolean(process.env.GEMINI_API_KEY)
+      });
+    }
+
+    if (req.method !== "POST") {
+      return res.status(405).json({ error: "Phương thức gửi yêu cầu không được hỗ trợ." });
+    }
+
     const authUser = await verifyAuthUser(req);
 
     if (!hasServiceAccount()) {
@@ -46,10 +249,81 @@ export default async function handler(req, res) {
     }
 
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
+    const action = body.action === "verify_session" ? "verify_session" : "submit";
     const examId = String(body.exam_id || "").trim();
     if (!examId || examId.length > 128 || examId.includes("/")) {
       return res.status(400).json({
-        error: "Mã đề thi không hợp lệ. Tải lại trang và thử nộp bài lại."
+        error: "Mã đề thi không hợp lệ. Tải lại trang và thử lại."
+      });
+    }
+
+    const adminToken = await getAdminAccessToken();
+    const projectId = authUser.projectId;
+    const bypassCache = Boolean(body.bypass_cache);
+
+    const bundle = await loadExamBundleCached(projectId, examId, adminToken, {
+      needQuestions: action !== "verify_session",
+      bypassCache
+    });
+
+    if (!bundle || !bundle.examData) {
+      return res.status(404).json({
+        error: "Không tìm thấy đề thi. Tải lại danh sách đề thi và thử lại."
+      });
+    }
+
+    const { examData, sessionSecret, mergedQuestions } = bundle;
+    const isStaff = isTeacherOrAdminUser(authUser);
+
+    // Enforce session access rules for students (staff can preview/test freely)
+    let existingAttemptCount = 0;
+    if (!isStaff) {
+      const needsClassCheck = normalizeTargetClasses(examData.target_classes).length > 0;
+      const needsAttemptCheck = Math.floor(Number(examData.max_attempts) || 0) > 0;
+
+      const [userDoc, userSubs] = await Promise.all([
+        needsClassCheck
+          ? firestoreGetDoc(projectId, `users/${authUser.uid}`, adminToken)
+          : Promise.resolve({ exists: false, data: null }),
+        needsAttemptCheck
+          ? firestoreQueryByField(projectId, "submissions", "user_id", authUser.uid, adminToken, [
+              "exam_id"
+            ])
+          : Promise.resolve([])
+      ]);
+
+      const studentProfile = userDoc.exists ? userDoc.data : null;
+      existingAttemptCount = (userSubs || []).filter((d) => d.data?.exam_id === examId).length;
+
+      const autoSubmittedReason = body.auto_submitted_reason
+        ? String(body.auto_submitted_reason).slice(0, 300)
+        : null;
+
+      const accessCheck = validateExamSessionAccess({
+        exam: examData,
+        sessionSecret,
+        studentProfile,
+        existingAttemptCount,
+        providedAccessCode: body.access_code || "",
+        nowMs: Date.now(),
+        isSubmitPhase: action !== "verify_session",
+        isAutoSubmitted: Boolean(autoSubmittedReason)
+      });
+
+      if (!accessCheck.ok) {
+        return res.status(accessCheck.status).json({
+          code: accessCheck.code,
+          error: accessCheck.error
+        });
+      }
+    }
+
+    if (action === "verify_session") {
+      return res.status(200).json({
+        ok: true,
+        exam_id: examId,
+        existing_attempts: existingAttemptCount,
+        max_attempts: Math.max(0, Math.floor(Number(examData.max_attempts) || 0))
       });
     }
 
@@ -67,35 +341,20 @@ export default async function handler(req, res) {
       ? String(body.auto_submitted_reason).slice(0, 300)
       : null;
 
-    const adminToken = await getAdminAccessToken();
-    const projectId = authUser.projectId;
-
-    const [examDoc, questionDocs, answerKeyDocs] = await Promise.all([
-      firestoreGetDoc(projectId, `exams/${examId}`, adminToken),
-      firestoreListCollection(projectId, `exams/${examId}/questions`, adminToken),
-      firestoreListCollection(projectId, `exams/${examId}/answer_keys`, adminToken)
-    ]);
-
-    if (!examDoc.exists || !examDoc.data) {
-      return res.status(404).json({
-        error: "Không tìm thấy đề thi. Tải lại danh sách đề thi và thử lại."
-      });
-    }
-
-    const publicQuestions = questionDocs
-      .map((d) => ({ id: d.id, ...d.data }))
-      .sort((a, b) => (Number(a.order_index) || 0) - (Number(b.order_index) || 0));
-
-    const answerKeysById = {};
-    for (const kDoc of answerKeyDocs) {
-      answerKeysById[kDoc.id] = kDoc.data;
-    }
-
-    const mergedQuestions = mergeQuestionsWithAnswerKeys(publicQuestions, answerKeysById);
     const graded = gradeQuestionsGdpt2018Server(mergedQuestions, answers);
+    const nowMs = Date.now();
+    const showAnswersMode = VALID_SHOW_ANSWERS_MODES.includes(examData.show_answers_mode)
+      ? examData.show_answers_mode
+      : "immediately";
+    const examEndAt = examData.end_at || null;
+    const { answers_locked, review: publicReview } = redactReviewIfLocked(
+      graded.review,
+      examData,
+      nowMs
+    );
 
     const submissionId = crypto.randomBytes(12).toString("hex");
-    const examData = examDoc.data;
+    const nowDate = new Date(nowMs);
 
     const submissionPayload = {
       exam_id: examId,
@@ -114,9 +373,12 @@ export default async function handler(req, res) {
       correct_count: graded.correct_count,
       total_questions: graded.total_questions,
       graded_by: "server",
+      answers_locked,
+      show_answers_mode: showAnswersMode,
+      exam_end_at: examEndAt,
       breakdown: graded.breakdown,
-      review: graded.review,
-      created_at: new Date()
+      review: publicReview,
+      created_at: nowDate
     };
 
     const writes = [
@@ -132,6 +394,20 @@ export default async function handler(req, res) {
       }
     ];
 
+    if (answers_locked) {
+      writes.push({
+        update: {
+          name: firestoreDocName(projectId, `submissions/${submissionId}/private_review/detail`),
+          fields: toFirestoreFields({
+            review: graded.review,
+            created_at: nowDate,
+            updated_at: nowDate
+          })
+        },
+        currentDocument: { exists: false }
+      });
+    }
+
     await firestoreCommitWrites(projectId, writes, adminToken);
 
     return res.status(200).json({
@@ -139,7 +415,10 @@ export default async function handler(req, res) {
       score: graded.score,
       correct_count: graded.correct_count,
       total_questions: graded.total_questions,
-      graded_by: "server"
+      graded_by: "server",
+      answers_locked,
+      show_answers_mode: showAnswersMode,
+      exam_end_at: examEndAt
     });
   } catch (err) {
     if (err instanceof ApiAuthError) {

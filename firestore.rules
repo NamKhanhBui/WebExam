@@ -39,7 +39,20 @@ rules_version = '2';
 //   - tf_count: number (required, 0..500)
 //   - sa_count: number (required, 0..500)
 //   - question_count: number (required, 0..500)
+//   - exam_mode: string (optional, in ['practice', 'official'])
+//   - target_classes: list<string> (optional, size <= 100)
+//   - start_at: string | null (optional, <= 64)
+//   - end_at: string | null (optional, <= 64)
+//   - max_attempts: number (optional, 0..50)
+//   - has_access_code: bool (optional)
+//   - show_answers_mode: string (optional, in ['immediately', 'after_close', 'score_only'])
 //   - created_at: timestamp (optional, immutable)
+//   - updated_at: timestamp (optional)
+//
+// Subcollection: exams/{examId}/session_secret (Secret room PIN — Teacher/Admin/Server only)
+// Document ID: {docId} (e.g. "config")
+// Fields:
+//   - access_code: string | null (optional, <= 32)
 //   - updated_at: timestamp (optional)
 //
 // Subcollection: exams/{examId}/questions (Public question payload only — no answers/explanations)
@@ -115,8 +128,18 @@ rules_version = '2';
 //   - graded_by: string (optional, in ['server', 'local_dev'], immutable)
 //   - breakdown: map (required, keys only in ['multiple_choice', 'true_false', 'short_answer'])
 //   - review: list (required, size <= 200)
+//   - answers_locked: bool (optional, teacher/admin updatable on unlock/regrade)
+//   - show_answers_mode: string (optional, in ['immediately', 'after_close', 'score_only'], immutable)
+//   - exam_end_at: string | null (optional, <= 64, immutable)
 //   - created_at: timestamp (optional, immutable)
 //   - regraded_at: timestamp (optional, only set by teacher/admin on update)
+//
+// Subcollection: submissions/{submissionId}/private_review (Delayed answer review — Teacher/Admin/Server only)
+// Document ID: {docId} (e.g. "detail")
+// Fields:
+//   - review: list (required, size <= 200)
+//   - created_at: timestamp (optional)
+//   - updated_at: timestamp (optional)
 //
 // Collection: settings
 // Document ID: school_profile (Singleton public white-label branding & registration config)
@@ -262,6 +285,10 @@ service cloud.firestore {
       return qType in ['multiple_choice', 'true_false', 'short_answer'];
     }
 
+    function isValidShowAnswersMode(mode) {
+      return mode is string && mode in ['immediately', 'after_close', 'score_only'];
+    }
+
     // ===============================================================
     // Domain Validators (Used in BOTH create and update)
     // ===============================================================
@@ -301,6 +328,8 @@ service cloud.firestore {
           'title', 'subject', 'grade_level', 'duration',
           'anti_cheat_enabled', 'max_violations', 'created_by',
           'mc_count', 'tf_count', 'sa_count', 'question_count',
+          'exam_mode', 'target_classes', 'start_at', 'end_at',
+          'max_attempts', 'has_access_code', 'show_answers_mode',
           'created_at', 'updated_at'
         ]) &&
         hasRequiredFields([
@@ -319,7 +348,20 @@ service cloud.firestore {
         isNumberInRange(data.tf_count, 0, 500) &&
         isNumberInRange(data.sa_count, 0, 500) &&
         isNumberInRange(data.question_count, 0, 500) &&
+        (!('exam_mode' in data) || (data.exam_mode is string && data.exam_mode in ['practice', 'official'])) &&
+        (!('target_classes' in data) || (data.target_classes is list && data.target_classes.size() <= 100)) &&
+        isValidNullableString(data, 'start_at', 64) &&
+        isValidNullableString(data, 'end_at', 64) &&
+        (!('max_attempts' in data) || isNumberInRange(data.max_attempts, 0, 50)) &&
+        (!('has_access_code' in data) || data.has_access_code is bool) &&
+        (!('show_answers_mode' in data) || isValidShowAnswersMode(data.show_answers_mode)) &&
         isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
+    function isValidSessionSecret(data) {
+      return hasOnlyAllowedFields(['access_code', 'updated_at']) &&
+        isValidNullableString(data, 'access_code', 32) &&
         isValidOptionalTimestamp(data, 'updated_at');
     }
 
@@ -405,7 +447,8 @@ service cloud.firestore {
           'answers', 'duration_seconds', 'violations', 'violation_count',
           'auto_submitted_reason', 'score', 'raw_earned', 'raw_max',
           'correct_count', 'total_questions', 'graded_by',
-          'breakdown', 'review', 'created_at', 'regraded_at'
+          'breakdown', 'review', 'answers_locked', 'show_answers_mode',
+          'exam_end_at', 'created_at', 'regraded_at'
         ]) &&
         hasRequiredFields([
           'exam_id', 'title', 'subject', 'grade_level', 'user_id',
@@ -431,8 +474,19 @@ service cloud.firestore {
         data.breakdown is map &&
         data.breakdown.keys().hasOnly(['multiple_choice', 'true_false', 'short_answer']) &&
         data.review is list && data.review.size() <= 200 &&
+        (!('answers_locked' in data) || data.answers_locked is bool) &&
+        (!('show_answers_mode' in data) || isValidShowAnswersMode(data.show_answers_mode)) &&
+        isValidNullableString(data, 'exam_end_at', 64) &&
         isValidOptionalTimestamp(data, 'created_at') &&
         isValidOptionalTimestamp(data, 'regraded_at');
+    }
+
+    function isValidPrivateReview(data) {
+      return hasOnlyAllowedFields(['review', 'created_at', 'updated_at']) &&
+        hasRequiredFields(['review']) &&
+        data.review is list && data.review.size() <= 200 &&
+        isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'updated_at');
     }
 
     function isValidSchoolProfile(data) {
@@ -549,6 +603,16 @@ service cloud.firestore {
 
         allow delete: if isTeacherOrAdmin();
       }
+
+      match /session_secret/{docId} {
+        allow read: if isTeacherOrAdmin();
+
+        allow create, update: if isTeacherOrAdmin() &&
+          exists(/databases/$(database)/documents/exams/$(examId)) &&
+          isValidSessionSecret(request.resource.data);
+
+        allow delete: if isTeacherOrAdmin();
+      }
     }
 
     // 3. Question Banks (Teacher & Admin only)
@@ -606,22 +670,33 @@ service cloud.firestore {
         isValidSubmission(request.resource.data) &&
         !('regraded_at' in request.resource.data);
 
-      // Only Teacher/Admin may update submissions, and only grading fields (regrade)
+      // Only Teacher/Admin may update submissions, and only grading/answer-unlock fields
       allow update: if isTeacherOrAdmin() &&
         isValidSubmission(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly([
             'score', 'raw_earned', 'raw_max',
             'correct_count', 'total_questions',
-            'breakdown', 'review', 'regraded_at'
+            'breakdown', 'review', 'answers_locked', 'regraded_at'
           ]) &&
         areImmutableFieldsUnchanged([
           'exam_id', 'title', 'subject', 'grade_level', 'user_id',
           'answers', 'duration_seconds', 'violations', 'violation_count',
-          'auto_submitted_reason', 'graded_by', 'created_at'
+          'auto_submitted_reason', 'graded_by', 'show_answers_mode',
+          'exam_end_at', 'created_at'
         ]);
 
       allow delete: if isAdmin();
+
+      match /private_review/{docId} {
+        allow read: if isTeacherOrAdmin();
+
+        allow create, update: if isTeacherOrAdmin() &&
+          exists(/databases/$(database)/documents/submissions/$(submissionId)) &&
+          isValidPrivateReview(request.resource.data);
+
+        allow delete: if isTeacherOrAdmin();
+      }
     }
 
     // 6. Settings (White-Label School Profile — singleton public get, Admin-only write/list)
