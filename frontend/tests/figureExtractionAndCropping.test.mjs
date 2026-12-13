@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import JSZip from "jszip";
 import {
   normalizeFigureBox,
-  computePaddedCropRect
+  computePaddedCropRect,
+  computeCleanCropBoundsFromRowStats
 } from "../src/utils/examFigureCropper.js";
 import { extractFromDocxBuffer } from "../src/utils/examFileExtractor.js";
 import { parseExamDocument } from "../src/utils/examImportParser.js";
@@ -159,7 +160,51 @@ async function runTests() {
   // Summary count
   assert.equal(parsed.stats.extractedFigures, 2);
 
-  console.log("figureExtractionAndCropping.test.mjs: 2 test suites passed.");
+  // ===============================================================
+  // Suite 3: computeCleanCropBoundsFromRowStats (trim leaked text lines)
+  // ===============================================================
+  const makeRowStats = (height, fills) => {
+    const rows = Array.from({ length: height }, () => ({ count: 0, minX: 1000, maxX: -1 }));
+    for (const { y1, y2, minX, maxX, count } of fills) {
+      for (let y = y1; y <= y2; y++) {
+        rows[y] = { count, minX, maxX };
+      }
+    }
+    return rows;
+  };
+
+  // Case 1: Leaked question text above sign table (like Câu 1 screenshot)
+  const case1Rows = makeRowStats(300, [
+    { y1: 0, y2: 24, minX: 10, maxX: 760, count: 220 }, // leaked top line
+    { y1: 60, y2: 280, minX: 20, maxX: 740, count: 160 } // main sign table
+  ]);
+  const case1Clean = computeCleanCropBoundsFromRowStats(case1Rows, 800, 300);
+  assert.ok(case1Clean.sy >= 50 && case1Clean.sy <= 60, `Expected top trimmed near 60, got ${case1Clean.sy}`);
+  assert.ok(case1Clean.sy + case1Clean.sh >= 280, "Main table bottom must be preserved");
+
+  // Case 2: Clipped fragment + leaked top line + main variation table + leaked bottom line (Câu 3 screenshot)
+  const case2Rows = makeRowStats(400, [
+    { y1: 0, y2: 14, minX: 350, maxX: 410, count: 40 }, // clipped "x+1" at top edge
+    { y1: 30, y2: 52, minX: 5, maxX: 520, count: 190 }, // leaked "o hàm số y = f(x)..."
+    { y1: 85, y2: 330, minX: 15, maxX: 785, count: 260 }, // main variation table
+    { y1: 360, y2: 382, minX: 8, maxX: 360, count: 140 } // leaked "đại của hàm số..."
+  ]);
+  const case2Clean = computeCleanCropBoundsFromRowStats(case2Rows, 800, 400);
+  assert.ok(case2Clean.sy >= 75 && case2Clean.sy <= 85, `Expected top trimmed near 85, got ${case2Clean.sy}`);
+  assert.ok(
+    case2Clean.sy + case2Clean.sh <= 345 && case2Clean.sy + case2Clean.sh >= 330,
+    `Expected bottom trimmed near 330, got ${case2Clean.sy + case2Clean.sh}`
+  );
+
+  // Case 3: Short centered caption ("130 cm") below figure must NOT be trimmed
+  const case3Rows = makeRowStats(320, [
+    { y1: 20, y2: 240, minX: 120, maxX: 680, count: 200 }, // main figure
+    { y1: 260, y2: 280, minX: 350, maxX: 450, count: 45 } // centered short caption
+  ]);
+  const case3Clean = computeCleanCropBoundsFromRowStats(case3Rows, 800, 320);
+  assert.ok(case3Clean.sy + case3Clean.sh >= 280, "Centered figure caption should be preserved");
+
+  console.log("figureExtractionAndCropping.test.mjs: 3 test suites passed.");
 }
 
 runTests().catch((err) => {

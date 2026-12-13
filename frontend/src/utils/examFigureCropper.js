@@ -166,7 +166,187 @@ async function renderPdfPageToCanvas(pdf, pageNumber, scale = 2.2) {
   return canvas;
 }
 
-async function cropCanvasToPng(sourceCanvas, rect) {
+/**
+ * Phân tích các dải mực theo chiều dọc để loại bỏ dòng chữ đề bài bị dính ở mép trên/dưới
+ * khi AI trả khung figure_box hơi rộng (VD: dính dòng "Cho hàm số y = f(x)..." hoặc "Giá trị cực đại...").
+ * Giữ nguyên toàn bộ hình vẽ / bảng biến thiên chính và các nhãn ngắn căn giữa (VD: "130 cm", "a)").
+ */
+export function computeCleanCropBoundsFromRowStats(rowStats = [], width = 0, height = 0) {
+  if (!Array.isArray(rowStats) || rowStats.length === 0 || width <= 0 || height <= 0) {
+    return null;
+  }
+
+  const inkThreshold = Math.max(2, Math.round(width * 0.002));
+  const minBandGap = Math.max(4, Math.round(height * 0.015));
+
+  const rawBands = [];
+  let current = null;
+
+  for (let y = 0; y < rowStats.length; y++) {
+    const row = rowStats[y];
+    const hasInk = row && row.count >= inkThreshold;
+    if (hasInk) {
+      if (!current) {
+        current = {
+          top: y,
+          bottom: y,
+          minX: row.minX,
+          maxX: row.maxX,
+          totalInk: row.count
+        };
+      } else {
+        current.bottom = y;
+        if (row.minX < current.minX) current.minX = row.minX;
+        if (row.maxX > current.maxX) current.maxX = row.maxX;
+        current.totalInk += row.count;
+      }
+    } else if (current) {
+      rawBands.push(current);
+      current = null;
+    }
+  }
+  if (current) rawBands.push(current);
+  if (rawBands.length === 0) return null;
+
+  // Gộp các dải cách nhau quá sát (< minBandGap) thành một khối liền
+  const bands = [rawBands[0]];
+  for (let i = 1; i < rawBands.length; i++) {
+    const prev = bands[bands.length - 1];
+    const next = rawBands[i];
+    if (next.top - prev.bottom - 1 < minBandGap) {
+      prev.bottom = next.bottom;
+      prev.minX = Math.min(prev.minX, next.minX);
+      prev.maxX = Math.max(prev.maxX, next.maxX);
+      prev.totalInk += next.totalInk;
+    } else {
+      bands.push(next);
+    }
+  }
+
+  // Tìm khối hình vẽ / bảng biến thiên chính (chiều cao lớn nhất)
+  let mainIdx = 0;
+  for (let i = 1; i < bands.length; i++) {
+    const hCur = bands[i].bottom - bands[i].top + 1;
+    const hMain = bands[mainIdx].bottom - bands[mainIdx].top + 1;
+    if (hCur > hMain || (hCur === hMain && bands[i].totalInk > bands[mainIdx].totalInk)) {
+      mainIdx = i;
+    }
+  }
+  const mainBand = bands[mainIdx];
+  const mainHeight = mainBand.bottom - mainBand.top + 1;
+  const minTextGap = Math.max(5, Math.round(height * 0.018));
+
+  const isLeakedEdgeTextBand = (band, gap, isClippedAtEdge) => {
+    const bHeight = band.bottom - band.top + 1;
+    if (isClippedAtEdge && bHeight <= mainHeight * 0.45) {
+      return true;
+    }
+    const spanWidth = band.maxX - band.minX + 1;
+    const startsNearLeft = band.minX <= width * 0.16;
+    const isLineHeight = bHeight <= mainHeight * 0.34;
+    if (isLineHeight && gap >= minTextGap && startsNearLeft && spanWidth >= width * 0.25) {
+      return true;
+    }
+    return false;
+  };
+
+  let startIdx = 0;
+  while (startIdx < mainIdx) {
+    const band = bands[startIdx];
+    const gap = bands[startIdx + 1].top - band.bottom - 1;
+    if (isLeakedEdgeTextBand(band, gap, band.top <= 2)) {
+      startIdx++;
+    } else {
+      break;
+    }
+  }
+
+  let endIdx = bands.length - 1;
+  while (endIdx > mainIdx) {
+    const band = bands[endIdx];
+    const gap = band.top - bands[endIdx - 1].bottom - 1;
+    if (isLeakedEdgeTextBand(band, gap, band.bottom >= height - 3)) {
+      endIdx--;
+    } else {
+      break;
+    }
+  }
+
+  let cleanTop = height;
+  let cleanBottom = 0;
+  let cleanLeft = width;
+  let cleanRight = 0;
+  for (let i = startIdx; i <= endIdx; i++) {
+    const b = bands[i];
+    if (b.top < cleanTop) cleanTop = b.top;
+    if (b.bottom > cleanBottom) cleanBottom = b.bottom;
+    if (b.minX < cleanLeft) cleanLeft = b.minX;
+    if (b.maxX > cleanRight) cleanRight = b.maxX;
+  }
+
+  const pad = Math.max(6, Math.round(Math.min(width, height) * 0.018));
+  const sx = Math.max(0, cleanLeft - pad);
+  const sy = Math.max(0, cleanTop - pad);
+  const ex = Math.min(width, cleanRight + 1 + pad);
+  const ey = Math.min(height, cleanBottom + 1 + pad);
+  const sw = Math.max(1, ex - sx);
+  const sh = Math.max(1, ey - sy);
+
+  return { sx, sy, sw, sh };
+}
+
+function trimLeakedEdgeTextFromCanvas(canvas) {
+  const { width, height } = canvas;
+  if (width < 24 || height < 24) return canvas;
+  const ctx = canvas.getContext("2d");
+  const { data } = ctx.getImageData(0, 0, width, height);
+
+  const rowStats = new Array(height);
+  for (let y = 0; y < height; y++) {
+    let count = 0;
+    let minX = width;
+    let maxX = -1;
+    const rowOffset = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      const idx = rowOffset + x * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      // Điểm ảnh tối (chữ, nét kẻ, đường cong) trên nền trắng/xám nhạt của trang scan
+      if (r < 220 || g < 220 || b < 220) {
+        count++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+    rowStats[y] = { count, minX, maxX };
+  }
+
+  const cleanRect = computeCleanCropBoundsFromRowStats(rowStats, width, height);
+  if (!cleanRect) return canvas;
+  if (cleanRect.sw < 20 || cleanRect.sh < 20) return canvas;
+
+  const trimmed = document.createElement("canvas");
+  trimmed.width = cleanRect.sw;
+  trimmed.height = cleanRect.sh;
+  const tCtx = trimmed.getContext("2d");
+  tCtx.fillStyle = "#ffffff";
+  tCtx.fillRect(0, 0, trimmed.width, trimmed.height);
+  tCtx.drawImage(
+    canvas,
+    cleanRect.sx,
+    cleanRect.sy,
+    cleanRect.sw,
+    cleanRect.sh,
+    0,
+    0,
+    cleanRect.sw,
+    cleanRect.sh
+  );
+  return trimmed;
+}
+
+async function cropCanvasToPng(sourceCanvas, rect, { trimEdgeText = false } = {}) {
   const out = document.createElement("canvas");
   out.width = rect.sw;
   out.height = rect.sh;
@@ -184,7 +364,8 @@ async function cropCanvasToPng(sourceCanvas, rect) {
     rect.sw,
     rect.sh
   );
-  const blob = await canvasToPngBlob(out);
+  const finalCanvas = trimEdgeText ? trimLeakedEdgeTextFromCanvas(out) : out;
+  const blob = await canvasToPngBlob(finalCanvas);
   const previewUrl = URL.createObjectURL(blob);
   return { blob, previewUrl };
 }
@@ -232,10 +413,12 @@ export async function autoCropFiguresFromFile(sourceFile, questions = []) {
         if (pageNum < 1 || pageNum > pdf.numPages) continue;
         const pageCanvas = await renderPdfPageToCanvas(pdf, pageNum, 2.2);
         for (const { idx, box } of entries) {
-          const rect = computePaddedCropRect(box, pageCanvas.width, pageCanvas.height, 0.012);
+          const rect = computePaddedCropRect(box, pageCanvas.width, pageCanvas.height, 0.005);
           if (!rect) continue;
           try {
-            const { blob, previewUrl } = await cropCanvasToPng(pageCanvas, rect);
+            const { blob, previewUrl } = await cropCanvasToPng(pageCanvas, rect, {
+              trimEdgeText: true
+            });
             updated[idx].localImageBlob = blob;
             updated[idx].localPreviewUrl = previewUrl;
           } catch {
@@ -263,10 +446,12 @@ export async function autoCropFiguresFromFile(sourceFile, questions = []) {
 
       for (const entries of pageGroups.values()) {
         for (const { idx, box } of entries) {
-          const rect = computePaddedCropRect(box, imgCanvas.width, imgCanvas.height, 0.012);
+          const rect = computePaddedCropRect(box, imgCanvas.width, imgCanvas.height, 0.005);
           if (!rect) continue;
           try {
-            const { blob, previewUrl } = await cropCanvasToPng(imgCanvas, rect);
+            const { blob, previewUrl } = await cropCanvasToPng(imgCanvas, rect, {
+              trimEdgeText: true
+            });
             updated[idx].localImageBlob = blob;
             updated[idx].localPreviewUrl = previewUrl;
           } catch {

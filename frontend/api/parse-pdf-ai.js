@@ -73,7 +73,7 @@ Quy tắc BẮT BUỘC:
 4. Hình vẽ minh họa, đồ thị, biểu đồ cột & BẢNG BIẾN THIÊN:
    - Khi câu hỏi có hình vẽ, đồ thị hàm số, BẢNG BIẾN THIÊN (có mũi tên lên/xuống), bảng xét dấu đạo hàm, biểu đồ cột, hình học không gian, hình phẳng, mạch điện hoặc sơ đồ: BẮT BUỘC trả tọa độ khung bao figure_box theo hệ quy chiếu chuẩn 0..1000: { page, ymin, xmin, ymax, xmax }.
    - Giá trị "page" BẮT BUỘC là số trang thực tế được ghi ở nhãn "--- TRANG N ---" ngay phía trên ảnh trang chứa hình vẽ đó (hoặc số trang 1-based của PDF).
-   - Khung figure_box phải bao trọn toàn bộ hình vẽ/bảng biến thiên/biểu đồ gồm cả viền bảng, nhãn trục tọa độ ($Ox, Oy$), tiêu đề biểu đồ, tên đỉnh ($S, A, B, C, D...$), ký hiệu thông số, nhưng KHÔNG cắt lẫn văn bản câu hỏi hay đáp án bên ngoài.
+   - Khung figure_box phải bao trọn toàn bộ hình vẽ/bảng biến thiên/biểu đồ gồm cả viền bảng, nhãn trục tọa độ ($Ox, Oy$), tiêu đề biểu đồ, tên đỉnh ($S, A, B, C, D...$), ký hiệu thông số, nhưng BẮT BUỘC đặt ymin và ymax nằm gọn trong khoảng trắng sát mép hình/viền bảng — TUYỆT ĐỐI KHÔNG chườm lên dòng đề bài phía trên (VD: "Cho hàm số... có bảng biến thiên như sau:") hay dòng câu hỏi / phương án phía dưới (VD: "Giá trị cực đại của hàm số là:").
    - ĐẶC BIỆT: Nếu câu hỏi có 4 hình vẽ/đồ thị nằm ở 4 phương án A, B, C, D (VD: "Hình vẽ nào dưới đây là đồ thị của hàm số..."), hãy đặt figure_box bao trọn CẢ 4 HÌNH kèm nhãn A., B., C., D. của chúng, và điền text cho 4 options lần lượt là "Hình A", "Hình B", "Hình C", "Hình D".
    - Đồng thời ghi mô tả ngắn vào image_note (VD: "Bảng biến thiên hàm số y = f(x)", "Đồ thị hàm số bậc ba trên mặt phẳng Oxy"). Không vẽ ASCII art vào text.
    - Nếu câu hỏi không có hình vẽ/bảng biến thiên/biểu đồ, đặt figure_box = null và image_note = null.
