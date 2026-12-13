@@ -227,16 +227,57 @@ export default async function handler(req, res) {
 
     const client = new GoogleGenAI({ apiKey });
 
-    const interaction = await client.interactions.create({
-      model: "gemini-4-hydrogen",
-      store: false,
-      input: inputBlocks,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: EXAM_JSON_SCHEMA
+    const MODEL_CANDIDATES = [
+      "gemini-4-hydrogen",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemini-4-neon"
+    ];
+
+    const isRetryableModelError = (err) => {
+      const status = Number(err?.status || err?.error?.httpMeta?.response?.status || 0);
+      if (status === 429 || status === 503 || status === 500 || status === 504) return true;
+      const msg = String(err?.message || "");
+      return /high demand|rate limit|quota|resource_exhausted|unavailable|overloaded/i.test(msg);
+    };
+
+    let interaction = null;
+    let usedModel = MODEL_CANDIDATES[0];
+    let lastModelErr = null;
+
+    for (const modelName of MODEL_CANDIDATES) {
+      try {
+        interaction = await client.interactions.create({
+          model: modelName,
+          store: false,
+          input: inputBlocks,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: EXAM_JSON_SCHEMA
+          }
+        });
+        usedModel = modelName;
+        lastModelErr = null;
+        break;
+      } catch (modelErr) {
+        lastModelErr = modelErr;
+        const status = Number(
+          modelErr?.status || modelErr?.error?.httpMeta?.response?.status || 0
+        );
+        console.warn(
+          `[parse-pdf-ai] Model ${modelName} failed (status=${status}):`,
+          modelErr?.message || modelErr
+        );
+        if (!isRetryableModelError(modelErr)) {
+          throw modelErr;
+        }
       }
-    });
+    }
+
+    if (!interaction) {
+      throw lastModelErr || new Error("All AI models failed");
+    }
 
     const rawText = interaction.output_text || "";
     const parsed = JSON.parse(rawText);
@@ -300,10 +341,24 @@ export default async function handler(req, res) {
       fileName,
       fileType: "pdf",
       pagesProcessed: allowedPages,
-      poweredBy: "gemini-4-hydrogen"
+      poweredBy: usedModel
     });
   } catch (err) {
     console.error("[parse-pdf-ai] Error:", err);
+    const status = Number(err?.status || err?.error?.httpMeta?.response?.status || 0);
+    const msg = String(err?.message || "");
+    if (status === 429 || /rate limit|quota|resource_exhausted/i.test(msg)) {
+      return res.status(429).json({
+        error:
+          "API Gemini đã chạm giới hạn lượt đọc miễn phí trong ngày (Free Tier). Đợi đặt lại hạn mức hoặc nâng cấp gói Gemini API."
+      });
+    }
+    if (status === 503 || /high demand|unavailable|overloaded/i.test(msg)) {
+      return res.status(503).json({
+        error:
+          "Máy chủ AI Google đang quá tải tạm thời (503). Đợi khoảng 20–30 giây rồi bấm thử lại."
+      });
+    }
     return res.status(500).json({
       error: "Không thể đọc tệp đề thi bằng AI lúc này. Kiểm tra kết nối và thử lại."
     });
