@@ -2,6 +2,12 @@ import React, { useState, useEffect, useRef } from "react";
 import { MathText } from "./MathText";
 import { QuestionMedia } from "./QuestionMedia";
 import { useFeedback } from "./Feedback";
+import { FigureRegionCropModal } from "./FigureRegionCropModal";
+import {
+  canCropFromSourceFile,
+  revokePreviewUrl,
+  revokeQuestionsPreviewUrls
+} from "../utils/examFigureCropper";
 import {
   TrashIcon,
   UploadIcon,
@@ -172,6 +178,7 @@ export function ImportedQuestionsEditor({
   questions,
   onChange,
   fileName,
+  sourceFile = null,
   onClear,
   onUploadImage,
   focusMissingSignal = 0,
@@ -180,15 +187,20 @@ export function ImportedQuestionsEditor({
   const [filterMode, setFilterMode] = useState("all");
   const [activePasteIdx, setActivePasteIdx] = useState(null);
   const [uploadingIdx, setUploadingIdx] = useState(null);
+  const [cropTargetIdx, setCropTargetIdx] = useState(null);
   const [openPassageMap, setOpenPassageMap] = useState({});
   const [openImageMap, setOpenImageMap] = useState({});
   const [openExpMap, setOpenExpMap] = useState({});
   const listRef = useRef(null);
   const { toast, confirm } = useFeedback();
 
+  const canCropSource = canCropFromSourceFile(sourceFile);
   const mcCount = questions.filter((q) => q.question_type === "multiple_choice").length;
   const tfCount = questions.filter((q) => q.question_type === "true_false").length;
   const saCount = questions.filter((q) => q.question_type === "short_answer").length;
+  const extractedFigureCount = questions.filter((q) =>
+    Boolean(q.localPreviewUrl || q.localImageBlob || q.image_url || q.imageUrl || q.svg_code || q.svgCode)
+  ).length;
   const missingCount = questions.filter(
     (q) =>
       !q.answerDetected ||
@@ -216,6 +228,8 @@ export function ImportedQuestionsEditor({
   };
 
   const removeAt = (index) => {
+    const target = questions[index];
+    if (target?.localPreviewUrl) revokePreviewUrl(target.localPreviewUrl);
     onChange(questions.filter((_, idx) => idx !== index));
   };
 
@@ -224,17 +238,40 @@ export function ImportedQuestionsEditor({
     setUploadingIdx(index);
     try {
       const storageUrl = await onUploadImage(file);
-      updateAt(index, (cur) => ({
-        ...cur,
-        image_url: storageUrl,
-        imageUrl: storageUrl
-      }));
+      updateAt(index, (cur) => {
+        if (cur?.localPreviewUrl) revokePreviewUrl(cur.localPreviewUrl);
+        return {
+          ...cur,
+          localImageBlob: null,
+          localPreviewUrl: null,
+          image_url: storageUrl,
+          imageUrl: storageUrl
+        };
+      });
       toast.success("Đã đính kèm hình minh họa.");
     } catch (err) {
       toast.error(err?.message || "Không thể đính kèm hình minh họa. Kiểm tra kết nối và thử lại.");
     } finally {
       setUploadingIdx(null);
     }
+  };
+
+  const handleApplyCroppedRegion = ({ blob, previewUrl, figureBox }) => {
+    if (cropTargetIdx === null) return;
+    const idx = cropTargetIdx;
+    updateAt(idx, (cur) => {
+      if (cur?.localPreviewUrl) revokePreviewUrl(cur.localPreviewUrl);
+      return {
+        ...cur,
+        localImageBlob: blob,
+        localPreviewUrl: previewUrl,
+        image_url: null,
+        imageUrl: null,
+        figure_box: figureBox
+      };
+    });
+    setCropTargetIdx(null);
+    toast.success("Đã gắn hình cắt từ trang đề vào câu hỏi.");
   };
 
   useEffect(() => {
@@ -262,6 +299,7 @@ export function ImportedQuestionsEditor({
       });
       if (!ok) return;
     }
+    revokeQuestionsPreviewUrls(questions);
     onClear();
   };
 
@@ -273,6 +311,11 @@ export function ImportedQuestionsEditor({
           <span className="tag num">
             Tổng {questions.length} câu ({mcCount} P.I, {tfCount} P.II, {saCount} P.III)
           </span>
+          {extractedFigureCount > 0 ? (
+            <span className="tag tag-accent num">
+              Đã tách {extractedFigureCount} hình minh họa
+            </span>
+          ) : null}
           {missingCount > 0 ? (
             <span className="tag tag-warning num">Cần kiểm tra đáp án: {missingCount} câu</span>
           ) : (
@@ -330,9 +373,9 @@ export function ImportedQuestionsEditor({
           const hasPassage = Boolean(q.passage && String(q.passage).trim());
           const isSharedWithPrev = hasPassage && prevPassage === q.passage;
           const noteText = q.image_note || q.imageNote || "";
-          const imgUrl = q.image_url || q.imageUrl || "";
+          const previewSrc = q.localPreviewUrl || q.image_url || q.imageUrl || "";
           const svgCode = q.svg_code || q.svgCode || "";
-          const hasMedia = Boolean(imgUrl || svgCode);
+          const hasMedia = Boolean(previewSrc || svgCode);
           const showImageBox = Boolean(noteText || hasMedia || openImageMap[idx]);
           const isPasteActive = activePasteIdx === idx;
           const isUploadingImg = uploadingIdx === idx;
@@ -367,6 +410,15 @@ export function ImportedQuestionsEditor({
                       onClick={() => setOpenPassageMap((prev) => ({ ...prev, [idx]: true }))}
                     >
                       + Thêm đoạn văn đọc hiểu
+                    </button>
+                  ) : null}
+                  {canCropSource && !hasMedia ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setCropTargetIdx(idx)}
+                    >
+                      Chọn vùng hình từ trang đề
                     </button>
                   ) : null}
                   {onUploadImage && !showImageBox ? (
@@ -483,6 +535,19 @@ export function ImportedQuestionsEditor({
                       {isPasteActive ? " (Đang chọn: nhấn Ctrl + V để dán ảnh)" : ""}
                     </span>
                     <div className="row-wrap">
+                      {canCropSource ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={isUploadingImg}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCropTargetIdx(idx);
+                          }}
+                        >
+                          {hasMedia ? "Cắt lại từ trang đề" : "Chọn vùng hình từ trang đề"}
+                        </button>
+                      ) : null}
                       {onUploadImage ? (
                         <label
                           className="btn btn-secondary btn-sm"
@@ -494,7 +559,7 @@ export function ImportedQuestionsEditor({
                             {isUploadingImg
                               ? "Đang tải ảnh…"
                               : hasMedia
-                              ? "Thay hình minh họa"
+                              ? "Thay ảnh khác"
                               : "Chọn tệp ảnh"}
                           </span>
                           <input
@@ -517,13 +582,18 @@ export function ImportedQuestionsEditor({
                           disabled={isUploadingImg}
                           onClick={(e) => {
                             e.stopPropagation();
-                            updateAt(idx, (cur) => ({
-                              ...cur,
-                              image_url: null,
-                              imageUrl: null,
-                              svg_code: null,
-                              svgCode: null
-                            }));
+                            updateAt(idx, (cur) => {
+                              if (cur?.localPreviewUrl) revokePreviewUrl(cur.localPreviewUrl);
+                              return {
+                                ...cur,
+                                localImageBlob: null,
+                                localPreviewUrl: null,
+                                image_url: null,
+                                imageUrl: null,
+                                svg_code: null,
+                                svgCode: null
+                              };
+                            });
                           }}
                         >
                           <TrashIcon size={15} />
@@ -533,20 +603,22 @@ export function ImportedQuestionsEditor({
                     </div>
                   </div>
 
-                  {noteText ? (
+                  {noteText && !hasMedia ? (
                     <div className="image-note-hint">
-                      <strong>Đề gốc có hình vẽ:</strong> {noteText} — dán ảnh minh họa tại đây
+                      <strong>Đề gốc có hình vẽ:</strong> {noteText}
                     </div>
                   ) : null}
 
                   {hasMedia ? (
                     <QuestionMedia
-                      question={{ imageUrl: imgUrl, svgCode }}
+                      question={{ imageUrl: previewSrc, svgCode }}
                       alt={`Hình minh họa Câu ${idx + 1}`}
                     />
                   ) : (
                     <span className="page-sub">
-                      Bấm vào khung này rồi nhấn Ctrl + V để dán ảnh chụp màn hình, hoặc chọn tệp PNG, JPG, WEBP, SVG.
+                      {canCropSource
+                        ? "Bấm Chọn vùng hình từ trang đề, hoặc dán ảnh trực tiếp bằng Ctrl + V / chọn tệp PNG, JPG, WEBP, SVG."
+                        : "Bấm vào khung này rồi nhấn Ctrl + V để dán ảnh chụp màn hình, hoặc chọn tệp PNG, JPG, WEBP, SVG."}
                     </span>
                   )}
                 </div>
@@ -710,6 +782,17 @@ export function ImportedQuestionsEditor({
           );
         })}
       </div>
+
+      <FigureRegionCropModal
+        open={cropTargetIdx !== null}
+        sourceFile={sourceFile}
+        initialPage={
+          cropTargetIdx !== null ? questions[cropTargetIdx]?.figure_box?.page || 1 : 1
+        }
+        questionNumber={cropTargetIdx !== null ? cropTargetIdx + 1 : 1}
+        onCropped={handleApplyCroppedRegion}
+        onClose={() => setCropTargetIdx(null)}
+      />
     </div>
   );
 }
@@ -717,11 +800,13 @@ export function ImportedQuestionsEditor({
 export function ExamFileImportModal({
   open,
   fileName,
+  sourceFile = null,
   questions,
   onChangeQuestions,
   onConfirm,
   onCancel,
   saving,
+  savingLabel = "",
   confirmLabel = "Lưu vào ngân hàng câu hỏi",
   subject = "",
   subjectOptions = [],
@@ -755,6 +840,7 @@ export function ExamFileImportModal({
       });
       if (!ok) return;
     }
+    revokeQuestionsPreviewUrls(questions);
     onCancel();
   };
 
@@ -871,6 +957,7 @@ export function ExamFileImportModal({
             questions={questions}
             onChange={onChangeQuestions}
             fileName={fileName}
+            sourceFile={sourceFile}
             onUploadImage={onUploadImage}
             focusMissingSignal={focusMissingSignal}
             validationNotice={validationNotice}
@@ -902,7 +989,7 @@ export function ExamFileImportModal({
               onClick={onConfirm}
             >
               <SaveIcon size={16} />
-              <span>{saving ? "Đang lưu…" : confirmLabel}</span>
+              <span>{saving ? savingLabel || "Đang lưu…" : confirmLabel}</span>
             </button>
           </div>
         </div>

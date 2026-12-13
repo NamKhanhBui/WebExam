@@ -14,7 +14,9 @@ export const STYLE_MARKERS = {
   B_END: "⟦/B⟧"
 };
 
-const ANY_MARKER_RE = /⟦\/?(?:HL|UL|CLR|B)⟧/g;
+const ANY_MARKER_RE = /⟦\/?(?:HL|UL|CLR|B)⟧|⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/g;
+const IMG_TOKEN_RE = /⟦IMG:([^⟧]+)⟧/g;
+const IMG_UNSUPPORTED_TOKEN_RE = /⟦IMG_UNSUPPORTED:([^⟧]+)⟧/g;
 
 export function stripStyleMarkers(input) {
   if (!input) return "";
@@ -149,7 +151,12 @@ export function expandInlineOptionLines(rawLines) {
     if (!rawInputLine) continue;
     const rawLine = coalesceAdjacentStyleMarkers(rawInputLine);
     const clean = stripStyleMarkers(rawLine);
-    if (!clean) continue;
+    if (!clean) {
+      if (/⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/.test(rawLine)) {
+        out.push(rawLine.trim());
+      }
+      continue;
+    }
 
     // Nếu 1 dòng chứa cả A. B. C. D. chỉ cách nhau 1 dấu cách (thường gặp trong PDF), chuẩn hóa thành 2 dấu cách trước B/C/D
     // Và nếu "Question 3. A. in   B. on..." dính liền "Question 3." với "A." chỉ bằng 1 dấu cách, tách trước A.
@@ -749,7 +756,7 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
   return { mcAnswers, tfAnswers, saAnswers, explanations };
 }
 
-export function parseExamDocument({ lines = [], tables = [] }) {
+export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
   // Tách phần thân câu hỏi và phần Bảng đáp án / Lời giải ở cuối file TRƯỚC KHI tách dòng phương án inline
   // để không làm vỡ cấu trúc hàng nhiều cột của Bảng đáp án riêng (VD: "a) Đ   a) S   a) Đ   a) S")
   let splitIdx = -1;
@@ -806,8 +813,35 @@ export function parseExamDocument({ lines = [], tables = [] }) {
   };
 
   for (const rawLine of questionLines) {
+    // Tách marker hình minh họa trước khi xóa style marker để không bỏ sót dòng chỉ chứa ảnh
+    const lineImgIds = Array.from(String(rawLine || "").matchAll(IMG_TOKEN_RE)).map((m) => m[1]);
+    const lineUnsupportedImgs = Array.from(
+      String(rawLine || "").matchAll(IMG_UNSUPPORTED_TOKEN_RE)
+    ).map((m) => m[1]);
+
+    const attachLineMedia = (targetQ) => {
+      if (!targetQ) return;
+      for (const imgId of lineImgIds) {
+        const entry = mediaMap?.[imgId];
+        if (entry?.blob && !targetQ.localImageBlob) {
+          targetQ.localImageBlob = entry.blob;
+          targetQ.localPreviewUrl = entry.previewUrl || null;
+        }
+      }
+      if (lineUnsupportedImgs.length > 0 && !targetQ.localImageBlob && !targetQ.imageNote) {
+        targetQ.imageNote =
+          "Tệp Word chứa hình định dạng cũ (WMF/EMF) không hiển thị trực tiếp trên web. Chọn ảnh thay thế hoặc lưu sang PDF để cắt hình.";
+      }
+    };
+
     const clean = stripStyleMarkers(rawLine);
-    if (!clean || isNoiseFooterLine(clean)) continue;
+    if (!clean) {
+      if (current && (lineImgIds.length > 0 || lineUnsupportedImgs.length > 0)) {
+        attachLineMedia(current);
+      }
+      continue;
+    }
+    if (isNoiseFooterLine(clean)) continue;
 
     const sec = detectSectionHeader(clean);
     if (sec) {
@@ -890,8 +924,12 @@ export function parseExamDocument({ lines = [], tables = [] }) {
           textLines: remainder ? [remainder] : [],
           options: [],
           inlineAnswer: null,
-          explanationLines: []
+          explanationLines: [],
+          localImageBlob: null,
+          localPreviewUrl: null,
+          imageNote: null
         };
+        attachLineMedia(current);
         continue;
       }
     }
@@ -905,6 +943,7 @@ export function parseExamDocument({ lines = [], tables = [] }) {
     }
 
     if (!current) continue;
+    attachLineMedia(current);
 
     // Nhận diện dòng "Đáp án:", "ĐA:", "Đáp số:", "Kết quả:" ngay dưới câu hỏi
     const ansLine = clean.match(/^(?:Đáp\s*án(?:\s*đúng)?|ĐA|Đáp\s*số|Kết\s*quả|Trả\s*lời)\s*[:=]\s*(.+)$/i);
@@ -1031,6 +1070,10 @@ export function parseExamDocument({ lines = [], tables = [] }) {
         short_answer: shortAns,
         options: [],
         explanation: explanation || null,
+        localImageBlob: rq.localImageBlob || null,
+        localPreviewUrl: rq.localPreviewUrl || null,
+        image_note: rq.imageNote || null,
+        imageNote: rq.imageNote || null,
         answerDetected: Boolean(shortAns),
         answerSource
       });
@@ -1097,6 +1140,10 @@ export function parseExamDocument({ lines = [], tables = [] }) {
           is_correct: bools[idx]
         })),
         explanation: explanation || null,
+        localImageBlob: rq.localImageBlob || null,
+        localPreviewUrl: rq.localPreviewUrl || null,
+        image_note: rq.imageNote || null,
+        imageNote: rq.imageNote || null,
         answerDetected: answerSource !== "missing",
         answerSource
       });
@@ -1171,6 +1218,10 @@ export function parseExamDocument({ lines = [], tables = [] }) {
         };
       }),
       explanation: explanation || null,
+      localImageBlob: rq.localImageBlob || null,
+      localPreviewUrl: rq.localPreviewUrl || null,
+      image_note: rq.imageNote || null,
+      imageNote: rq.imageNote || null,
       answerDetected: Boolean(chosenCode),
       answerSource
     });
@@ -1182,7 +1233,8 @@ export function parseExamDocument({ lines = [], tables = [] }) {
     tf: finalized.filter((q) => q.question_type === "true_false").length,
     sa: finalized.filter((q) => q.question_type === "short_answer").length,
     detectedAnswers: finalized.filter((q) => q.answerDetected).length,
-    missingAnswers: finalized.filter((q) => !q.answerDetected).length
+    missingAnswers: finalized.filter((q) => !q.answerDetected).length,
+    extractedFigures: finalized.filter((q) => Boolean(q.localImageBlob || q.localPreviewUrl)).length
   };
 
   return { questions: finalized, stats };

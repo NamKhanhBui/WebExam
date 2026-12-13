@@ -2,6 +2,134 @@ import JSZip from "jszip";
 import * as mammoth from "mammoth";
 import { parseExamDocument, STYLE_MARKERS } from "./examImportParser.js";
 import { convertOmmlToLatex } from "./ommlToLatex.js";
+import { autoCropFiguresFromFile } from "./examFigureCropper.js";
+
+const WEB_IMAGE_MIMES = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  svg: "image/svg+xml"
+};
+
+const UNSUPPORTED_WINDOWS_IMAGE_EXTS = new Set(["wmf", "emf"]);
+
+// Ngưỡng lọc bỏ mảnh icon / ký tự công thức nhỏ (< 45x35 px ~ 430000 x 330000 EMU)
+const MIN_FIGURE_CX_EMU = 430000;
+const MIN_FIGURE_CY_EMU = 330000;
+
+function parseDocxRelsMap(relsXml) {
+  const map = new Map();
+  if (!relsXml) return map;
+  const relRe = /<Relationship\b([^>]+)\/?>/g;
+  let m;
+  while ((m = relRe.exec(relsXml)) !== null) {
+    const attrs = m[1];
+    const idMatch = attrs.match(/\bId="([^"]+)"/);
+    const targetMatch = attrs.match(/\bTarget="([^"]+)"/);
+    if (!idMatch || !targetMatch) continue;
+    let target = targetMatch[1].replace(/\\/g, "/").replace(/^\/+/, "");
+    if (target.startsWith("../")) {
+      target = target.replace(/^\.\.\//, "");
+    } else if (!target.startsWith("word/")) {
+      target = `word/${target}`;
+    }
+    map.set(idMatch[1], target);
+  }
+  return map;
+}
+
+function parseVmlDimensionsEmu(shapeXml) {
+  const styleMatch = shapeXml.match(/\bstyle="([^"]+)"/i);
+  if (!styleMatch) return null;
+  const style = styleMatch[1];
+  const toEmu = (num, unit) => {
+    const val = Number(num);
+    if (!Number.isFinite(val)) return null;
+    const u = String(unit || "pt").toLowerCase();
+    if (u === "px") return Math.round(val * 9525);
+    if (u === "in") return Math.round(val * 914400);
+    if (u === "cm") return Math.round(val * 360000);
+    if (u === "mm") return Math.round(val * 36000);
+    return Math.round(val * 12700); // pt
+  };
+  const wm = style.match(/width\s*:\s*([0-9.]+)\s*(pt|px|in|cm|mm)?/i);
+  const hm = style.match(/height\s*:\s*([0-9.]+)\s*(pt|px|in|cm|mm)?/i);
+  if (!wm || !hm) return null;
+  const cx = toEmu(wm[1], wm[2]);
+  const cy = toEmu(hm[1], hm[2]);
+  if (cx === null || cy === null) return null;
+  return { cx, cy };
+}
+
+function extractImageMarkersFromRun(rBody, mediaCtx) {
+  if (!mediaCtx || !mediaCtx.relsMap || mediaCtx.relsMap.size === 0) return "";
+  if (!rBody.includes("a:blip") && !rBody.includes("v:imagedata")) return "";
+
+  const tokens = [];
+  const registerRid = (rId, cx, cy) => {
+    if (!rId) return;
+    // Bỏ qua mảnh công thức/icon nhỏ nếu có kích thước rõ ràng dưới ngưỡng
+    if (
+      Number.isFinite(cx) &&
+      Number.isFinite(cy) &&
+      cx > 0 &&
+      cy > 0 &&
+      cx < MIN_FIGURE_CX_EMU &&
+      cy < MIN_FIGURE_CY_EMU
+    ) {
+      return;
+    }
+    const targetPath = mediaCtx.relsMap.get(rId);
+    if (!targetPath) return;
+    const extMatch = targetPath.toLowerCase().match(/\.([a-z0-9]+)$/);
+    const ext = extMatch ? extMatch[1] : "";
+    if (WEB_IMAGE_MIMES[ext]) {
+      const id = `img_${mediaCtx.mediaRefs.length}`;
+      mediaCtx.mediaRefs.push({
+        id,
+        rId,
+        targetPath,
+        ext,
+        mimeType: WEB_IMAGE_MIMES[ext]
+      });
+      tokens.push(`⟦IMG:${id}⟧`);
+    } else if (UNSUPPORTED_WINDOWS_IMAGE_EXTS.has(ext)) {
+      tokens.push(`⟦IMG_UNSUPPORTED:${ext}⟧`);
+    }
+  };
+
+  // 1. DrawingML (<w:drawing> ... <wp:extent cx="..." cy="..."/> ... <a:blip r:embed="rId..."/>)
+  const drawingRe = /<w:drawing\b[^>]*>([\s\S]*?)<\/w:drawing>/g;
+  let dm;
+  while ((dm = drawingRe.exec(rBody)) !== null) {
+    const block = dm[1];
+    const extMatch = block.match(/<wp:extent\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/i);
+    const cx = extMatch ? Number(extMatch[1]) : NaN;
+    const cy = extMatch ? Number(extMatch[2]) : NaN;
+    const blipRe = /<a:blip\b[^>]*\br:embed="([^"]+)"/g;
+    let bm;
+    while ((bm = blipRe.exec(block)) !== null) {
+      registerRid(bm[1], cx, cy);
+    }
+  }
+
+  // 2. VML legacy (<w:pict> ... <v:shape style="..."> <v:imagedata r:id="rId..."/>)
+  const pictRe = /<w:pict\b[^>]*>([\s\S]*?)<\/w:pict>/g;
+  let pm;
+  while ((pm = pictRe.exec(rBody)) !== null) {
+    const block = pm[1];
+    const dims = parseVmlDimensionsEmu(block);
+    const vmlRe = /<v:imagedata\b[^>]*\br:id="([^"]+)"/g;
+    let vm;
+    while ((vm = vmlRe.exec(block)) !== null) {
+      registerRid(vm[1], dims?.cx ?? NaN, dims?.cy ?? NaN);
+    }
+  }
+
+  return tokens.length > 0 ? ` ${tokens.join(" ")} ` : "";
+}
 
 function decodeXmlEntities(str) {
   if (!str) return "";
@@ -64,7 +192,7 @@ function wrapWithStyles(text, { highlight, underline, color, bold }) {
   return out;
 }
 
-function extractParagraphRuns(pXml, inheritedHighlight = false) {
+function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null) {
   // Kiểm tra shading cấp đoạn văn <w:pPr><w:shd w:fill="..."/></w:pPr>
   const pPrMatch = pXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/);
   let paraHighlight = inheritedHighlight;
@@ -112,15 +240,17 @@ function extractParagraphRuns(pXml, inheritedHighlight = false) {
       }
     }
 
-    if (!runText) return "";
-    if (!runText.trim()) return runText;
+    const imageMarkers = extractImageMarkersFromRun(rBody, mediaCtx);
+    if (!runText && !imageMarkers) return "";
+    if (!runText.trim()) return `${runText}${imageMarkers}`;
 
-    return wrapWithStyles(runText, {
+    const styled = wrapWithStyles(runText, {
       highlight: paraHighlight || hasRunHl || hasShdHl,
       underline: hasUl,
       color: hasClr,
       bold: hasBold
     });
+    return imageMarkers ? `${styled}${imageMarkers}` : styled;
   };
 
   while ((rm = tokenRe.exec(pXml)) !== null) {
@@ -149,9 +279,13 @@ function extractParagraphRuns(pXml, inheritedHighlight = false) {
   return result;
 }
 
-export function extractDocxXmlContent(documentXml) {
+export function extractDocxXmlContent(documentXml, { relsMap = null } = {}) {
   const lines = [];
   const tables = [];
+  const mediaCtx = {
+    relsMap: relsMap instanceof Map ? relsMap : new Map(),
+    mediaRefs: []
+  };
 
   const bodyMatch = documentXml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/);
   const bodyXml = bodyMatch ? bodyMatch[1] : documentXml;
@@ -191,6 +325,7 @@ export function extractDocxXmlContent(documentXml) {
       let trm;
       while ((trm = rowRe.exec(tblXml)) !== null) {
         const rowCells = [];
+        const rowCellParas = [];
         const cellRe = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
         let tcm;
         while ((tcm = cellRe.exec(trm[1])) !== null) {
@@ -205,15 +340,49 @@ export function extractDocxXmlContent(documentXml) {
           const pRe = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g;
           let pm;
           while ((pm = pRe.exec(tcXml)) !== null) {
-            const pText = extractParagraphRuns(pm[1], cellHighlight).trim();
+            const pText = extractParagraphRuns(pm[1], cellHighlight, mediaCtx).trim();
             if (pText) cellParas.push(pText);
           }
           rowCells.push(cellParas.join(" "));
+          rowCellParas.push(cellParas);
         }
         if (rowCells.some((c) => c.trim().length > 0)) {
           parsedTable.push(rowCells);
-          // Đẩy cả hàng bảng vào luồng dòng văn bản để hỗ trợ đề trình bày phương án A/B/C/D trong bảng 2x2
-          lines.push(rowCells.filter((c) => c.trim().length > 0).join("   "));
+
+          // Hỗ trợ bố cục bảng 2 cột phổ biến (cột trái là đề bài + A/B/C/D, cột phải là hình minh họa)
+          const hasImageMarkerInRow = rowCells.some((c) => /⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/.test(c));
+          const hasMultiParaQuestionCell = rowCellParas.some((paras) => paras.length >= 2);
+          if (hasImageMarkerInRow && rowCells.length === 2 && hasMultiParaQuestionCell) {
+            const imgTokens = [];
+            const textParas = [];
+            for (const paras of rowCellParas) {
+              for (const p of paras) {
+                const found = p.match(/⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/g);
+                if (found) imgTokens.push(...found);
+                const withoutImg = p.replace(/⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/g, "").trim();
+                if (withoutImg) {
+                  for (const sub of withoutImg.split("\n")) {
+                    if (sub.trim()) textParas.push(sub.trim());
+                  }
+                }
+              }
+            }
+            if (textParas.length > 0) {
+              // Gắn marker hình ngay sau dòng đầu của câu hỏi ở cột trái để không rơi sang câu kế tiếp
+              lines.push(textParas[0]);
+              if (imgTokens.length > 0) {
+                lines.push(imgTokens.join(" "));
+              }
+              for (let ti = 1; ti < textParas.length; ti++) {
+                lines.push(textParas[ti]);
+              }
+            } else if (imgTokens.length > 0) {
+              lines.push(imgTokens.join(" "));
+            }
+          } else {
+            // Đẩy cả hàng bảng vào luồng dòng văn bản để hỗ trợ đề trình bày phương án A/B/C/D trong bảng 2x2
+            lines.push(rowCells.filter((c) => c.trim().length > 0).join("   "));
+          }
         }
       }
       if (parsedTable.length > 0) {
@@ -235,7 +404,7 @@ export function extractDocxXmlContent(documentXml) {
       const pClose = bodyXml.indexOf("</w:p>", nextP);
       if (pClose === -1) break;
       const pXml = bodyXml.slice(nextP, pClose + 6);
-      const pText = extractParagraphRuns(pXml, false);
+      const pText = extractParagraphRuns(pXml, false, mediaCtx);
       if (pText && pText.trim()) {
         for (const sub of pText.split("\n")) {
           if (sub.trim()) lines.push(sub.trim());
@@ -245,7 +414,7 @@ export function extractDocxXmlContent(documentXml) {
     }
   }
 
-  return { lines, tables };
+  return { lines, tables, mediaRefs: mediaCtx.mediaRefs };
 }
 
 export async function extractFromDocxBuffer(arrayBuffer) {
@@ -253,10 +422,42 @@ export async function extractFromDocxBuffer(arrayBuffer) {
     const zip = await JSZip.loadAsync(arrayBuffer);
     const docEntry = zip.file("word/document.xml");
     if (docEntry) {
-      const xml = await docEntry.async("string");
-      const extracted = extractDocxXmlContent(xml);
+      const [xml, relsXml] = await Promise.all([
+        docEntry.async("string"),
+        zip.file("word/_rels/document.xml.rels")?.async("string").catch(() => "") ||
+          Promise.resolve("")
+      ]);
+      const relsMap = parseDocxRelsMap(relsXml);
+      const extracted = extractDocxXmlContent(xml, { relsMap });
       if (extracted.lines.length > 0) {
-        return extracted;
+        const mediaMap = {};
+        const canCreateObjectUrl =
+          typeof window !== "undefined" &&
+          typeof URL !== "undefined" &&
+          typeof URL.createObjectURL === "function";
+
+        for (const ref of extracted.mediaRefs || []) {
+          const mediaEntry = zip.file(ref.targetPath);
+          if (!mediaEntry) continue;
+          try {
+            const bytes = await mediaEntry.async("uint8array");
+            if (!bytes || bytes.length === 0) continue;
+            const blob = new Blob([bytes], { type: ref.mimeType });
+            mediaMap[ref.id] = {
+              blob,
+              previewUrl: canCreateObjectUrl ? URL.createObjectURL(blob) : null,
+              mimeType: ref.mimeType,
+              targetPath: ref.targetPath
+            };
+          } catch {
+            // Bỏ qua tệp media hỏng trong archive
+          }
+        }
+        return {
+          lines: extracted.lines,
+          tables: extracted.tables,
+          mediaMap
+        };
       }
     }
   } catch {
@@ -268,7 +469,7 @@ export async function extractFromDocxBuffer(arrayBuffer) {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  return { lines: rawLines, tables: [] };
+  return { lines: rawLines, tables: [], mediaMap: {} };
 }
 
 function multiplyMatrix(m1, m2) {
@@ -758,6 +959,21 @@ export async function parseExamFileWithAI(file) {
     throw new Error(
       data?.error || "Không thể đọc tệp bằng AI lúc này. Kiểm tra kết nối và thử lại."
     );
+  }
+  if (Array.isArray(data?.questions) && data.questions.length > 0) {
+    try {
+      const croppedQuestions = await autoCropFiguresFromFile(file, data.questions);
+      data.questions = croppedQuestions;
+      const extractedFigures = croppedQuestions.filter(
+        (q) => Boolean(q?.localImageBlob || q?.localPreviewUrl || q?.image_url || q?.imageUrl)
+      ).length;
+      data.stats = {
+        ...(data.stats || {}),
+        extractedFigures
+      };
+    } catch {
+      // Nếu cắt tự động gặp lỗi cục bộ vẫn giữ nguyên kết quả câu hỏi và image_note
+    }
   }
   return data;
 }

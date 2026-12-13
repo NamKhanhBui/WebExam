@@ -30,6 +30,17 @@ const EXAM_JSON_SCHEMA = {
           short_answer: { type: ["string", "null"] },
           explanation: { type: ["string", "null"] },
           image_note: { type: ["string", "null"] },
+          figure_box: {
+            type: ["object", "null"],
+            properties: {
+              page: { type: "integer" },
+              ymin: { type: "number" },
+              xmin: { type: "number" },
+              ymax: { type: "number" },
+              xmax: { type: "number" }
+            },
+            required: ["page", "ymin", "xmin", "ymax", "xmax"]
+          },
           answer_detected: { type: "boolean" }
         },
         required: ["question_type", "text", "options", "answer_detected"]
@@ -54,14 +65,42 @@ Quy tắc BẮT BUỘC:
    - Tự động đối chiếu dấu *, highlight/tô màu, gạch chân, khoanh tròn, chữ màu đỏ/xanh, dòng "Đáp án:", BẢNG ĐÁP ÁN riêng ở cuối tài liệu và phần HƯỚNG DẪN GIẢI / LỜI GIẢI CHI TIẾT.
    - Nếu tìm thấy đáp án, đặt answer_detected = true và điền đúng is_correct hoặc short_answer. Nếu tài liệu hoàn toàn không có đáp án cho câu đó, đặt answer_detected = false.
    - Nếu có lời giải chi tiết trong tài liệu, tóm gọn ngắn gọn vào trường explanation (giữ công thức LaTeX $...$).
-4. Hình vẽ minh họa (đồ thị, bảng biến thiên, hình học không gian, mạch điện...):
-   - Nếu câu hỏi có hình vẽ/đồ thị minh họa, ghi mô tả ngắn vào image_note (VD: "Hình lập phương ABCD.A'B'C'D' — cần dán ảnh từ đề gốc"). Không vẽ ASCII art vào text.
+4. Hình vẽ minh họa (đồ thị, bảng biến thiên, hình học không gian, mạch điện, sơ đồ thực nghiệm Hóa/Sinh...):
+   - Khi câu hỏi có hình vẽ, đồ thị, bảng biến thiên, mạch điện hoặc sơ đồ minh họa, BẮT BUỘC trả tọa độ khung bao figure_box theo hệ quy chiếu chuẩn 0..1000: { page, ymin, xmin, ymax, xmax } (page bắt đầu từ 1; ymin/ymax là tọa độ dọc từ trên xuống 0..1000; xmin/xmax là tọa độ ngang từ trái sang 0..1000).
+   - Khung figure_box phải bao trọn cả nhãn trục tọa độ ($Ox, Oy$), tên đỉnh ($S, A, B, C, D...$), ký hiệu thông số và chú thích nằm trong hình, nhưng KHÔNG cắt lẫn dòng văn bản của câu hỏi hay các phương án A, B, C, D bên ngoài hình.
+   - Đồng thời ghi mô tả ngắn vào image_note (VD: "Đồ thị hàm số bậc ba trên mặt phẳng Oxy"). Không vẽ ASCII art vào text.
+   - Nếu câu hỏi không có hình vẽ minh họa, đặt figure_box = null và image_note = null.
 5. Đoạn văn đọc hiểu / bài điền từ (Reading Passage, Advertisement, Leaflet... trong môn Tiếng Anh / Ngữ văn):
    - Nếu nhiều câu hỏi dùng chung 1 đoạn văn (VD: "Read the following passage... from 1 to 10"), BẮT BUỘC chép đầy đủ toàn bộ đoạn văn đó vào trường passage của TỪNG câu hỏi thuộc phạm vi đó để khi học sinh làm bài luôn nhìn thấy đoạn văn.`;
 
 function sanitizeShort(val) {
   if (val === null || val === undefined) return "";
   return String(val).trim().replace(/\s+/g, "").slice(0, 4);
+}
+
+function sanitizeFigureBox(box) {
+  if (!box || typeof box !== "object") return null;
+  const page = Math.floor(Number(box.page));
+  const ymin = Number(box.ymin);
+  const xmin = Number(box.xmin);
+  const ymax = Number(box.ymax);
+  const xmax = Number(box.xmax);
+  if (
+    !Number.isFinite(page) ||
+    page < 1 ||
+    !Number.isFinite(ymin) ||
+    !Number.isFinite(xmin) ||
+    !Number.isFinite(ymax) ||
+    !Number.isFinite(xmax)
+  ) {
+    return null;
+  }
+  const cYmin = Math.max(0, Math.min(1000, ymin));
+  const cXmin = Math.max(0, Math.min(1000, xmin));
+  const cYmax = Math.max(0, Math.min(1000, ymax));
+  const cXmax = Math.max(0, Math.min(1000, xmax));
+  if (cYmax - cYmin < 15 || cXmax - cXmin < 15) return null;
+  return { page, ymin: cYmin, xmin: cXmin, ymax: cYmax, xmax: cXmax };
 }
 
 export default async function handler(req, res) {
@@ -177,6 +216,7 @@ export default async function handler(req, res) {
           explanation: q.explanation ? String(q.explanation).trim() : null,
           image_note: q.image_note ? String(q.image_note).trim() : null,
           imageNote: q.image_note ? String(q.image_note).trim() : null,
+          figure_box: sanitizeFigureBox(q.figure_box),
           answerDetected: finalDetected,
           answerSource: finalDetected ? "ai" : "missing"
         };

@@ -979,6 +979,113 @@ export async function uploadBankImageToStorage(file) {
   return getDownloadURL(storageRef);
 }
 
+const MAX_AUTO_IMAGE_BYTES = 1.5 * 1024 * 1024;
+
+async function compressImageBlobIfNeeded(blob) {
+  if (!blob || blob.size <= MAX_AUTO_IMAGE_BYTES) return blob;
+  if (typeof window === "undefined" || typeof document === "undefined") return blob;
+  if (String(blob.type || "").includes("svg")) return blob;
+
+  const srcUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Không thể nén ảnh minh họa."));
+      el.src = srcUrl;
+    });
+    const maxDim = 1600;
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    const scale = Math.min(1, maxDim / Math.max(w, h, 1));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const webp = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/webp", 0.86)
+    );
+    if (webp && webp.size < blob.size) return webp;
+    const png = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/png", 0.9)
+    );
+    return png && png.size < blob.size ? png : blob;
+  } catch {
+    return blob;
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
+}
+
+/**
+ * Tải hàng loạt ảnh minh họa đã tách tự động (localImageBlob) lên Firebase Storage
+ * với giới hạn đồng thời 4 luồng và tự nén nhẹ nếu ảnh vượt 1,5 MB.
+ */
+export async function uploadImportedQuestionImages(
+  questions = [],
+  { target = "bank", examId = "", onProgress } = {}
+) {
+  assertReady();
+  const list = Array.isArray(questions) ? questions.map((q) => ({ ...q })) : [];
+  const pendingIndices = [];
+  list.forEach((q, idx) => {
+    const hasRemote = /^https?:\/\//i.test(String(q?.image_url || q?.imageUrl || "").trim());
+    if (!hasRemote && q?.localImageBlob instanceof Blob) {
+      pendingIndices.push(idx);
+    }
+  });
+
+  if (pendingIndices.length === 0) return list;
+
+  const uid = auth.currentUser?.uid || "anonymous";
+  const total = pendingIndices.length;
+  let uploaded = 0;
+  let cursor = 0;
+  const CONCURRENCY = 4;
+
+  const worker = async () => {
+    while (cursor < pendingIndices.length) {
+      const idx = pendingIndices[cursor++];
+      const q = list[idx];
+      const finalBlob = await compressImageBlobIfNeeded(q.localImageBlob);
+      const mime = String(finalBlob.type || "image/png");
+      let ext = "png";
+      if (mime.includes("webp")) ext = "webp";
+      else if (mime.includes("jpeg") || mime.includes("jpg")) ext = "jpg";
+      else if (mime.includes("gif")) ext = "gif";
+      else if (mime.includes("svg")) ext = "svg";
+
+      const path =
+        target === "exam" && examId
+          ? `exam-images/${examId}/q_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
+          : `bank-images/${uid}_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+
+      const storageRef = ref(storage, path);
+      await uploadBytes(storageRef, finalBlob, { contentType: mime });
+      const downloadUrl = await getDownloadURL(storageRef);
+
+      list[idx] = {
+        ...q,
+        imageUrl: downloadUrl,
+        image_url: downloadUrl,
+        localImageBlob: null
+      };
+      uploaded += 1;
+      if (typeof onProgress === "function") {
+        onProgress({ uploaded, total });
+      }
+    }
+  };
+
+  const pool = Array.from({ length: Math.min(CONCURRENCY, pendingIndices.length) }, () => worker());
+  await Promise.all(pool);
+  return list;
+}
+
 export async function removeQuestionMediaFromFirestore(examId, qId) {
   assertReady();
   await updateDoc(doc(db, "exams", examId, "questions", qId), {

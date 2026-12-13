@@ -10,6 +10,7 @@ import {
   updateExamOptionText,
   uploadQuestionImageToStorage,
   uploadBankImageToStorage,
+  uploadImportedQuestionImages,
   removeQuestionMediaFromFirestore,
   updateExamAntiCheat,
   getExamSessionSecret,
@@ -28,6 +29,7 @@ import {
   deleteBankQuestion
 } from "../services/firebaseApi";
 import { parseExamFile, parseExamFileWithAI } from "../utils/examFileExtractor";
+import { revokeQuestionsPreviewUrls } from "../utils/examFigureCropper";
 import {
   ExamUploadDropzone,
   ImportedQuestionsEditor,
@@ -1446,6 +1448,8 @@ export function TeacherPanel({ token, me, refresh }) {
   const [sourceMode, setSourceMode] = useState("file");
   const [importedQuestions, setImportedQuestions] = useState([]);
   const [importedFileName, setImportedFileName] = useState("");
+  const [importedSourceFile, setImportedSourceFile] = useState(null);
+  const [savingStatusText, setSavingStatusText] = useState("");
   const [parsingMode, setParsingMode] = useState(null);
   const [scannedPdfFile, setScannedPdfFile] = useState(null);
   const [alsoSaveToBank, setAlsoSaveToBank] = useState(true);
@@ -1544,8 +1548,10 @@ export function TeacherPanel({ token, me, refresh }) {
         );
         return;
       }
+      revokeQuestionsPreviewUrls(importedQuestions);
       setImportedQuestions(result.questions);
       setImportedFileName(result.fileName);
+      setImportedSourceFile(file);
       if (!form.title.trim()) {
         const baseTitle = file.name
           .replace(/\.(docx|pdf|png|jpe?g|webp)$/i, "")
@@ -1557,13 +1563,17 @@ export function TeacherPanel({ token, me, refresh }) {
         }
       }
       const missing = result.stats?.missingAnswers || 0;
+      const figCount =
+        result.stats?.extractedFigures ||
+        result.questions.filter((q) => Boolean(q.localImageBlob || q.localPreviewUrl)).length;
+      const figSuffix = figCount > 0 ? ` và tự tách ${figCount} hình minh họa` : "";
       if (missing > 0) {
         toast.warning(
-          `Đã trích xuất ${result.questions.length} câu hỏi. Chọn đáp án bổ sung cho ${missing} câu còn thiếu bên dưới.`
+          `Đã trích xuất ${result.questions.length} câu hỏi${figSuffix}. Chọn đáp án bổ sung cho ${missing} câu còn thiếu bên dưới.`
         );
       } else {
         toast.success(
-          `Đã trích xuất ${result.questions.length} câu hỏi và nhận diện đủ 100% đáp án.`
+          `Đã trích xuất ${result.questions.length} câu hỏi${figSuffix}, nhận diện đủ 100% đáp án.`
         );
       }
     } catch (err) {
@@ -1643,31 +1653,46 @@ export function TeacherPanel({ token, me, refresh }) {
     }
 
     setSaving(true);
+    setSavingStatusText("Đang khởi tạo đề thi…");
     try {
+      const targetSubject = lockedSubject || form.subject;
       const res = await createExam({
         ...form,
-        subject: lockedSubject || form.subject,
+        subject: targetSubject,
         title: form.title.trim(),
         duration: Number(form.duration) || 50,
         created_by: activeUser?.id || activeUser?.uid || me?.id
       });
-      const qs =
-        sourceMode === "file"
-          ? sanitizeImportedPayload(importedQuestions)
-          : bank.filter((q) => selected.includes(q.id));
+
+      let qs;
+      if (sourceMode === "file") {
+        const withUploadedImages = await uploadImportedQuestionImages(importedQuestions, {
+          target: "exam",
+          examId: res.id,
+          onProgress: ({ uploaded, total }) =>
+            setSavingStatusText(`Đang tải ảnh minh họa (${uploaded}/${total})…`)
+        });
+        setSavingStatusText("Đang lưu câu hỏi đề thi…");
+        qs = sanitizeImportedPayload(withUploadedImages);
+      } else {
+        qs = bank.filter((q) => selected.includes(q.id));
+      }
 
       await addQuestionsBatchToExam(res.id, qs);
 
       if (sourceMode === "file" && alsoSaveToBank) {
-        await createBankQuestionsBatch(form.subject, form.grade_level, qs);
+        setSavingStatusText("Đang lưu đồng thời vào Ngân hàng câu hỏi…");
+        await createBankQuestionsBatch(targetSubject, form.grade_level, qs);
       }
 
+      revokeQuestionsPreviewUrls(importedQuestions);
       toast.success("Đã phát hành đề thi.");
       refresh();
     } catch (err) {
       toast.error(err?.message || "Không thể phát hành đề thi. Kiểm tra kết nối và thử lại.");
     } finally {
       setSaving(false);
+      setSavingStatusText("");
     }
   };
 
@@ -1728,7 +1753,7 @@ export function TeacherPanel({ token, me, refresh }) {
             aria-busy={saving ? "true" : undefined}
           >
             <SaveIcon size={16} />
-            <span>{saving ? "Đang phát hành…" : "Phát hành đề thi"}</span>
+            <span>{saving ? savingStatusText || "Đang phát hành…" : "Phát hành đề thi"}</span>
           </button>
         </div>
       </div>
@@ -1948,12 +1973,15 @@ export function TeacherPanel({ token, me, refresh }) {
               questions={importedQuestions}
               onChange={setImportedQuestions}
               fileName={importedFileName}
+              sourceFile={importedSourceFile}
               onUploadImage={uploadBankImageToStorage}
               focusMissingSignal={focusMissingSignal}
               validationNotice={importValidationNotice}
               onClear={() => {
+                revokeQuestionsPreviewUrls(importedQuestions);
                 setImportedQuestions([]);
                 setImportedFileName("");
+                setImportedSourceFile(null);
                 setImportValidationNotice("");
               }}
             />
@@ -2125,8 +2153,10 @@ export function QuestionBankManager({ token, me }) {
   const [scannedPdfFile, setScannedPdfFile] = useState(null);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewFileName, setPreviewFileName] = useState("");
+  const [previewSourceFile, setPreviewSourceFile] = useState(null);
   const [previewQuestions, setPreviewQuestions] = useState([]);
   const [savingImport, setSavingImport] = useState(false);
+  const [savingImportLabel, setSavingImportLabel] = useState("");
   const [modalFocusMissingSignal, setModalFocusMissingSignal] = useState(0);
   const [modalValidationNotice, setModalValidationNotice] = useState("");
   const [modalSubjectError, setModalSubjectError] = useState("");
@@ -2211,7 +2241,9 @@ export function QuestionBankManager({ token, me }) {
         );
         return;
       }
+      revokeQuestionsPreviewUrls(previewQuestions);
       setPreviewFileName(result.fileName);
+      setPreviewSourceFile(file);
       setPreviewQuestions(result.questions);
       setPreviewModalOpen(true);
     } catch (err) {
@@ -2256,8 +2288,15 @@ export function QuestionBankManager({ token, me }) {
     }
 
     setSavingImport(true);
+    setSavingImportLabel("Đang chuẩn bị dữ liệu…");
     try {
-      const payload = previewQuestions.map((q) => ({
+      const withUploadedImages = await uploadImportedQuestionImages(previewQuestions, {
+        target: "bank",
+        onProgress: ({ uploaded, total }) =>
+          setSavingImportLabel(`Đang tải ảnh minh họa (${uploaded}/${total})…`)
+      });
+      setSavingImportLabel("Đang lưu vào Ngân hàng câu hỏi…");
+      const payload = withUploadedImages.map((q) => ({
         question_type: q.question_type || "multiple_choice",
         passage: q.passage ? String(q.passage).trim() : null,
         text: (q.text || "").trim(),
@@ -2271,10 +2310,12 @@ export function QuestionBankManager({ token, me }) {
       }));
 
       await createBankQuestionsBatch(sub, gradeLevel, payload);
+      revokeQuestionsPreviewUrls(previewQuestions);
       toast.success(`Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
       setPreviewModalOpen(false);
       setPreviewQuestions([]);
       setPreviewFileName("");
+      setPreviewSourceFile(null);
       setModalValidationNotice("");
       await loadSubs();
       setSelectedSub(sub);
@@ -2284,6 +2325,7 @@ export function QuestionBankManager({ token, me }) {
       toast.error(err?.message || "Không thể lưu câu hỏi vào Ngân hàng câu hỏi. Kiểm tra kết nối và thử lại.");
     } finally {
       setSavingImport(false);
+      setSavingImportLabel("");
     }
   };
 
@@ -2869,19 +2911,23 @@ export function QuestionBankManager({ token, me }) {
           <ExamFileImportModal
             open={previewModalOpen}
             fileName={previewFileName}
+            sourceFile={previewSourceFile}
             questions={previewQuestions}
             onChangeQuestions={setPreviewQuestions}
             onConfirm={handleConfirmBankImport}
             onCancel={() => {
               if (!savingImport) {
+                revokeQuestionsPreviewUrls(previewQuestions);
                 setPreviewModalOpen(false);
                 setPreviewQuestions([]);
                 setPreviewFileName("");
+                setPreviewSourceFile(null);
                 setModalValidationNotice("");
                 setModalSubjectError("");
               }
             }}
             saving={savingImport}
+            savingLabel={savingImportLabel}
             subject={selectedSub}
             subjectOptions={allSubjectChoices}
             lockedSubject={lockedSubject}
