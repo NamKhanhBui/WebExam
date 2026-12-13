@@ -2,8 +2,7 @@ import React, { useState, useEffect } from "react";
 import * as XLSX from "xlsx";
 import {
   getExamResultsAndStats,
-  listAllUsers,
-  listExamViolations,
+  getUsersByIds,
   regradeExamSubmissions,
   getExamWithAnswers,
   updateExamQuestionField,
@@ -66,6 +65,11 @@ import {
 } from "../components/ExamSessionConfigPanel";
 import { formatSessionDateTimeVi } from "../../api/_examLogic.js";
 import {
+  resolveSubmissionCorrectCounts,
+  computeScoreboardStats,
+  buildScoreboardExcelRow
+} from "../../api/_bulkAndScoreboardLogic.js";
+import {
   GRADE_LEVELS,
   getGradeLabel,
   THPT_SUBJECTS,
@@ -106,6 +110,17 @@ function questionNeedsImage(q) {
   return Boolean(note && !img && !svg);
 }
 
+function slugifyFileName(raw, fallback = "DeThi") {
+  const s = String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 48);
+  return s || fallback;
+}
+
 // --- 1. THỐNG KÊ KẾT QUẢ & CHẤM LẠI ---
 export function ExamStats({ token, examId, onClose }) {
   const [st, setSt] = useState(null);
@@ -113,7 +128,7 @@ export function ExamStats({ token, examId, onClose }) {
   const [regrading, setRegrading] = useState(false);
   const [error, setError] = useState("");
   const [usersInfo, setUsersInfo] = useState({});
-  const [violationsMap, setViolationsMap] = useState({});
+  const [classFilter, setClassFilter] = useState("all");
   const { toast, confirm } = useFeedback();
 
   const loadStats = async () => {
@@ -121,40 +136,34 @@ export function ExamStats({ token, examId, onClose }) {
     setError("");
     try {
       const statsData = await getExamResultsAndStats(examId);
+      const submissions = Array.isArray(statsData.submissions) ? statsData.submissions : [];
       setSt({
+        exam: statsData.exam || null,
         stats: statsData.stats,
-        details: statsData.submissions
+        details: submissions
       });
 
-      try {
-        const [usersList, violList] = await Promise.all([
-          listAllUsers(),
-          listExamViolations(examId).catch(() => [])
-        ]);
-        const infoMap = {};
-        if (Array.isArray(usersList)) {
-          usersList.forEach((u) => {
-            infoMap[u.id] = {
-              username: u.username,
-              fullName: u.full_name || u.username,
-              className: u.class_name || ""
-            };
-          });
-        }
-        setUsersInfo(infoMap);
+      // Only look up user docs for legacy submissions missing denormalized identity fields
+      const missingUids = Array.from(
+        new Set(
+          submissions
+            .filter((s) => (!s.student_name || !s.student_class) && s.user_id)
+            .map((s) => s.user_id)
+        )
+      );
 
-        const vMap = {};
-        if (Array.isArray(violList)) {
-          violList.forEach((v) => {
-            vMap[v.id] = v;
-          });
+      if (missingUids.length > 0) {
+        try {
+          const fetchedMap = await getUsersByIds(missingUids);
+          setUsersInfo(fetchedMap);
+        } catch (err) {
+          console.error("Lỗi tải thông tin thí sinh:", err);
         }
-        setViolationsMap(vMap);
-      } catch (err) {
-        console.error("Lỗi tải danh sách học sinh:", err);
+      } else {
+        setUsersInfo({});
       }
     } catch {
-      setError("Không thể tải dữ liệu thống kê của đề thi này. Kiểm tra kết nối và thử lại.");
+      setError("Không thể tải bảng điểm của đề thi này. Kiểm tra kết nối và thử lại.");
     } finally {
       setLoadingStats(false);
     }
@@ -169,7 +178,7 @@ export function ExamStats({ token, examId, onClose }) {
       title: "Chấm lại toàn bộ bài nộp?",
       description:
         "Hệ thống sẽ chấm lại tất cả bài làm của học sinh theo đáp án mới nhất và thang điểm bậc thang GDPT 2018.",
-      confirmLabel: "Chấm lại ngay",
+      confirmLabel: "Chấm lại bài nộp",
       cancelLabel: "Hủy"
     });
     if (!ok) return;
@@ -180,36 +189,58 @@ export function ExamStats({ token, examId, onClose }) {
       toast.success("Đã chấm lại toàn bộ bài nộp.");
       await loadStats();
     } catch {
-      toast.error("Không thể chấm lại toàn bộ bài nộp.");
+      toast.error("Không thể chấm lại toàn bộ bài nộp. Kiểm tra kết nối và thử lại.");
     } finally {
       setRegrading(false);
     }
   };
 
+  const details = st?.details || [];
+  const fallbackQuestionCount = Number(st?.exam?.question_count) || 0;
+
+  const resolveClassOf = (d) =>
+    String(d.student_class || usersInfo[d.user_id]?.className || "").trim();
+
+  const classOptions = Array.from(
+    new Set(details.map(resolveClassOf).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, "vi"));
+
+  const filteredDetails =
+    classFilter === "all"
+      ? details
+      : details.filter((d) => resolveClassOf(d) === classFilter);
+
+  const summary = computeScoreboardStats(filteredDetails);
+
   const handleExportExcel = () => {
-    if (!st?.details?.length) {
-      toast.warning("Chưa có dữ liệu điểm để xuất tệp Excel.");
+    if (filteredDetails.length === 0) {
+      toast.warning("Chưa có dữ liệu bảng điểm để xuất tệp Excel.");
       return;
     }
-    const dataToExport = st.details.map((d, index) => {
-      const uInfo = usersInfo[d.user_id] || {};
-      return {
-        STT: index + 1,
-        "Họ và Tên": uInfo.fullName || `Học sinh ${d.user_id.slice(0, 5)}`,
-        "Lớp": uInfo.className || "",
-        "Đúng trọn câu": `${d.correct_count}/${d.total_questions}`,
-        "Điểm thang 10": d.score,
-        "Thời gian nộp": new Date(d.created_at).toLocaleString("vi-VN")
-      };
-    });
+    const dataToExport = filteredDetails.map((d, index) =>
+      buildScoreboardExcelRow(d, index, usersInfo[d.user_id] || {}, fallbackQuestionCount)
+    );
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+    worksheet["!cols"] = [
+      { wch: 6 },
+      { wch: 18 },
+      { wch: 24 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 13 },
+      { wch: 14 },
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 11 },
+      { wch: 18 }
+    ];
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "BangDiemTHPT");
-    XLSX.writeFile(workbook, `BangDiem_THPT_${examId.slice(0, 5)}.xlsx`);
+    XLSX.utils.book_append_sheet(workbook, worksheet, "BangDiem");
+    const examSlug = slugifyFileName(st?.exam?.title || details[0]?.title, `De_${examId.slice(0, 6)}`);
+    const classSlug = classFilter === "all" ? "TatCaLop" : slugifyFileName(classFilter, "Lop");
+    XLSX.writeFile(workbook, `BangDiem_${examSlug}_${classSlug}.xlsx`);
   };
-
-  const details = st?.details || [];
-  const summary = st?.stats || {};
 
   return (
     <div className="stack-lg">
@@ -217,7 +248,9 @@ export function ExamStats({ token, examId, onClose }) {
         <div className="page-head-copy">
           <h1>Bảng điểm & thống kê đề thi</h1>
           <p className="page-sub">
-            Theo dõi điểm thang 10 theo chuẩn GDPT 2018, xuất bảng điểm Excel cho lớp hoặc kích hoạt chấm lại.
+            {st?.exam?.title
+              ? `${st.exam.title} — Theo dõi điểm thang 10 chuẩn GDPT 2018, lọc theo lớp và xuất bảng điểm Excel.`
+              : "Theo dõi điểm thang 10 theo chuẩn GDPT 2018, lọc theo lớp và xuất bảng điểm Excel cho giáo vụ."}
           </p>
         </div>
 
@@ -233,45 +266,75 @@ export function ExamStats({ token, examId, onClose }) {
             disabled={regrading}
           >
             <RefreshCwIcon size={16} />
-            <span>{regrading ? "Đang chấm lại…" : "Chấm lại"}</span>
+            <span>{regrading ? "Đang chấm lại…" : "Chấm lại bài nộp"}</span>
           </button>
           <button
             type="button"
             className="btn btn-primary"
             onClick={handleExportExcel}
-            disabled={details.length === 0}
+            disabled={filteredDetails.length === 0}
           >
             <DownloadIcon size={16} />
-            <span>Xuất Excel</span>
+            <span>Xuất bảng điểm Excel</span>
           </button>
         </div>
       </div>
 
       {loadingStats ? (
-        <TableSkeleton rows={5} cols={5} />
+        <TableSkeleton rows={5} cols={6} />
       ) : error ? (
         <ErrorState message={error} onRetry={loadStats} />
       ) : (
         <>
-          <section aria-label="Tổng hợp điểm lớp" className="stat-strip">
+          {details.length > 0 && classOptions.length > 0 ? (
+            <div className="filter-bar">
+              <label className="row-wrap">
+                <span className="field-label">Lọc theo lớp:</span>
+                <select
+                  className="field-select"
+                  style={{ width: "auto" }}
+                  aria-label="Lọc bảng điểm theo lớp"
+                  value={classFilter}
+                  onChange={(e) => setClassFilter(e.target.value)}
+                >
+                  <option value="all">Tất cả lớp ({details.length})</option>
+                  {classOptions.map((c) => (
+                    <option key={c} value={c}>
+                      Lớp {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : null}
+
+          <section aria-label="Tổng hợp bảng điểm" className="stat-strip">
             <div className="stat-cell">
               <span className="stat-label">Tổng bài nộp</span>
-              <strong className="stat-value">{summary.total ?? details.length}</strong>
-              <span className="stat-note">Học sinh đã hoàn thành</span>
+              <strong className="stat-value">{summary.total_submissions}</strong>
+              <span className="stat-note">
+                {classFilter === "all" ? "Tất cả lớp" : `Lớp ${classFilter}`}
+              </span>
             </div>
             <div className="stat-cell">
               <span className="stat-label">Điểm trung bình</span>
-              <strong className="stat-value">{summary.avg ?? "—"}</strong>
+              <strong className="stat-value">
+                {summary.total_submissions > 0 ? summary.avg_score : "—"}
+              </strong>
               <span className="stat-note">Thang điểm 10</span>
             </div>
             <div className="stat-cell">
               <span className="stat-label">Điểm cao nhất</span>
-              <strong className="stat-value">{summary.max ?? "—"}</strong>
+              <strong className="stat-value">
+                {summary.total_submissions > 0 ? summary.max_score : "—"}
+              </strong>
               <span className="stat-note">Kết quả cao nhất</span>
             </div>
             <div className="stat-cell">
               <span className="stat-label">Điểm thấp nhất</span>
-              <strong className="stat-value">{summary.min ?? "—"}</strong>
+              <strong className="stat-value">
+                {summary.total_submissions > 0 ? summary.min_score : "—"}
+              </strong>
               <span className="stat-note">Kết quả thấp nhất</span>
             </div>
           </section>
@@ -281,6 +344,21 @@ export function ExamStats({ token, examId, onClose }) {
               icon={<BarChartIcon size={24} />}
               title="Chưa có học sinh nào nộp bài"
               description="Bảng điểm chi tiết sẽ tự động cập nhật ngay khi có học sinh hoàn thành đề thi này."
+            />
+          ) : filteredDetails.length === 0 ? (
+            <EmptyState
+              icon={<BarChartIcon size={24} />}
+              title={`Chưa có bài nộp ở lớp ${classFilter}`}
+              description="Chọn Tất cả lớp để xem bài nộp của các lớp khác."
+              action={
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setClassFilter("all")}
+                >
+                  Xem tất cả lớp
+                </button>
+              }
             />
           ) : (
             <div className="surface-card table-wrapper">
@@ -292,26 +370,32 @@ export function ExamStats({ token, examId, onClose }) {
                     <th className="cell-center">Đúng trọn câu</th>
                     <th className="cell-center">Điểm số</th>
                     <th className="cell-center">Vi phạm</th>
-                    <th className="cell-end">Thời gian nộp</th>
+                    <th className="cell-end">Thời điểm nộp</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {details.map((d) => {
+                  {filteredDetails.map((d) => {
                     const uInfo = usersInfo[d.user_id] || {};
-                    const vInfo = violationsMap[d.submission_id];
-                    const vCount = vInfo?.violation_count || 0;
-                    const name = uInfo.fullName || `Học sinh ${d.user_id.slice(0, 6)}`;
+                    const name =
+                      d.student_name || uInfo.fullName || `Học sinh ${String(d.user_id || "").slice(0, 6)}`;
+                    const username = d.student_username || uInfo.username || "";
+                    const className = resolveClassOf(d);
+                    const { correctCount, totalQuestions } = resolveSubmissionCorrectCounts(
+                      d,
+                      fallbackQuestionCount
+                    );
+                    const vCount =
+                      Number(d.violation_count) ||
+                      (Array.isArray(d.violations) ? d.violations.length : 0);
                     return (
                       <tr key={d.id}>
                         <td>
                           <strong>{name}</strong>
-                          {uInfo.username ? (
-                            <div className="page-sub">{uInfo.username}</div>
-                          ) : null}
+                          {username ? <div className="page-sub">{username}</div> : null}
                         </td>
-                        <td>{uInfo.className || "—"}</td>
+                        <td>{className || "—"}</td>
                         <td className="cell-center cell-num">
-                          {d.correct_count}/{d.total_questions}
+                          {correctCount}/{totalQuestions}
                         </td>
                         <td className="cell-center cell-num">
                           <span className="tag tag-accent">{d.score} điểm</span>
@@ -320,13 +404,13 @@ export function ExamStats({ token, examId, onClose }) {
                           {vCount > 0 ? (
                             <span
                               className={`tag num ${
-                                vInfo?.auto_submitted_reason === "violation_limit"
+                                d.auto_submitted_reason === "violation_limit"
                                   ? "tag-danger"
                                   : "tag-warning"
                               }`}
                             >
                               {vCount} lần
-                              {vInfo?.auto_submitted_reason === "violation_limit" ? " (Tự thu bài)" : ""}
+                              {d.auto_submitted_reason === "violation_limit" ? " (Tự thu bài)" : ""}
                             </span>
                           ) : (
                             <span className="page-sub num">0</span>

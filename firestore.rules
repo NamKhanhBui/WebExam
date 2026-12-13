@@ -115,6 +115,9 @@ rules_version = '2';
 //   - subject: string (required, 0..100, immutable)
 //   - grade_level: string (required, 1..20, immutable)
 //   - user_id: string (required, 1..128, immutable)
+//   - student_name: string | null (optional, <= 120, immutable)
+//   - student_username: string | null (optional, <= 64, immutable)
+//   - student_class: string | null (optional, <= 60, immutable)
 //   - answers: map (required, size <= 200, immutable)
 //   - duration_seconds: number (required, 0..86400, immutable)
 //   - violations: list (required, size <= 100, immutable)
@@ -444,6 +447,7 @@ service cloud.firestore {
     function isValidSubmission(data) {
       return hasOnlyAllowedFields([
           'exam_id', 'title', 'subject', 'grade_level', 'user_id',
+          'student_name', 'student_username', 'student_class',
           'answers', 'duration_seconds', 'violations', 'violation_count',
           'auto_submitted_reason', 'score', 'raw_earned', 'raw_max',
           'correct_count', 'total_questions', 'graded_by',
@@ -460,6 +464,9 @@ service cloud.firestore {
         isValidString(data.subject, 0, 100) &&
         isValidString(data.grade_level, 1, 20) &&
         isValidString(data.user_id, 1, 128) &&
+        isValidNullableString(data, 'student_name', 120) &&
+        isValidNullableString(data, 'student_username', 64) &&
+        isValidNullableString(data, 'student_class', 60) &&
         data.answers is map && data.answers.size() <= 200 &&
         isNumberInRange(data.duration_seconds, 0, 86400) &&
         data.violations is list && data.violations.size() <= 100 &&
@@ -681,6 +688,7 @@ service cloud.firestore {
           ]) &&
         areImmutableFieldsUnchanged([
           'exam_id', 'title', 'subject', 'grade_level', 'user_id',
+          'student_name', 'student_username', 'student_class',
           'answers', 'duration_seconds', 'violations', 'violation_count',
           'auto_submitted_reason', 'graded_by', 'show_answers_mode',
           'exam_end_at', 'created_at'

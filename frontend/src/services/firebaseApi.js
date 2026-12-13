@@ -19,6 +19,7 @@ import {
   query,
   where,
   orderBy,
+  documentId,
   writeBatch,
   serverTimestamp
 } from "firebase/firestore";
@@ -31,6 +32,7 @@ import {
   extractAnswerKeyFromQuestion,
   mergeQuestionsWithAnswerKeys,
   gradeQuestionsGdpt2018Server,
+  normalizeClassCode,
   normalizeExamSessionConfig,
   normalizeAccessCode,
   parseIsoTimestampMs,
@@ -288,6 +290,117 @@ export async function changeMyPassword(currentPassword, newPassword) {
   } catch (err) {
     throw new Error(formatAuthError(err));
   }
+}
+
+const USER_PROFILE_CACHE = new Map();
+const USER_PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export async function getUsersByIds(uids = []) {
+  assertReady();
+  const uniqueIds = Array.from(
+    new Set((Array.isArray(uids) ? uids : []).map((id) => String(id || "").trim()).filter(Boolean))
+  );
+  const result = {};
+  const missing = [];
+  const now = Date.now();
+
+  for (const uid of uniqueIds) {
+    const cached = USER_PROFILE_CACHE.get(uid);
+    if (cached && cached.expiresAt > now) {
+      result[uid] = cached.value;
+    } else {
+      missing.push(uid);
+    }
+  }
+
+  // Firestore 'in' query supports up to 30 document IDs per batch
+  for (let i = 0; i < missing.length; i += 30) {
+    const chunk = missing.slice(i, i + 30);
+    const snap = await getDocs(query(collection(db, "users"), where(documentId(), "in", chunk)));
+    snap.docs.forEach((d) => {
+      const data = d.data() || {};
+      const val = {
+        id: d.id,
+        username: data.username || "",
+        fullName: data.full_name || data.username || "",
+        className: data.class_name || ""
+      };
+      result[d.id] = val;
+      USER_PROFILE_CACHE.set(d.id, { value: val, expiresAt: now + USER_PROFILE_CACHE_TTL_MS });
+    });
+  }
+
+  return result;
+}
+
+export async function bulkImportUsersViaApi(usersBatch = []) {
+  assertReady();
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  let idToken = "";
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  let resp;
+  try {
+    resp = await fetch("/api/bulk-import-users", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({ users: usersBatch })
+    });
+  } catch {
+    throw new Error("Không kết nối được máy chủ cấp tài khoản. Kiểm tra mạng và thử lại.");
+  }
+
+  // Local dev fallback when serverless API route is absent in `vite dev`
+  if (resp.status === 404 && import.meta.env.DEV) {
+    const created = [];
+    const skipped = [];
+    for (const item of usersBatch) {
+      try {
+        const uid = await adminCreateUser({
+          role: item.role,
+          full_name: item.full_name,
+          class_name: item.class_name,
+          username: item.username,
+          email: item.email,
+          password: item.password
+        });
+        created.push({ ...item, uid });
+      } catch (err) {
+        skipped.push({
+          username: item.username,
+          full_name: item.full_name,
+          class_name: item.class_name,
+          reason: err?.message || "Không thể tạo tài khoản"
+        });
+      }
+    }
+    return {
+      ok: true,
+      created_count: created.length,
+      skipped_count: skipped.length,
+      created,
+      skipped
+    };
+  }
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(
+      data?.error || "Chưa xử lý được lô tài khoản. Kiểm tra lại dữ liệu và thử lại."
+    );
+  }
+  return data;
 }
 
 export async function listAllUsers() {
@@ -1042,7 +1155,10 @@ export async function submitExamAndGrade({
 
   // Only allow local fallback in local `vite dev` when serverless API route is absent (404)
   if (resp.status === 404 && import.meta.env.DEV) {
-    const { exam, questions } = await getExamWithAnswers(exam_id);
+    const [{ exam, questions }, profile] = await Promise.all([
+      getExamWithAnswers(exam_id),
+      fetchUserProfile(user_id || currentUser.uid).catch(() => null)
+    ]);
     const graded = gradeQuestionsGdpt2018Server(questions, answers || {});
     const { answers_locked, review: publicReview } = redactReviewIfLocked(graded.review, exam);
     const subRef = await addDoc(collection(db, "submissions"), {
@@ -1051,6 +1167,9 @@ export async function submitExamAndGrade({
       subject: exam.subject || "",
       grade_level: exam.grade_level || "12",
       user_id: user_id || currentUser.uid,
+      student_name: profile?.full_name || null,
+      student_username: profile?.username || null,
+      student_class: normalizeClassCode(profile?.class_name || "") || null,
       answers: answers || {},
       duration_seconds: Number(duration_seconds) || 0,
       violations: Array.isArray(violations) ? violations : [],
@@ -1151,8 +1270,11 @@ export async function getSubmissionReview(submissionId) {
 
 export async function getExamResultsAndStats(examId) {
   assertReady();
-  const q = query(collection(db, "submissions"), where("exam_id", "==", examId));
-  const snap = await getDocs(q);
+  const [snap, examSnap] = await Promise.all([
+    getDocs(query(collection(db, "submissions"), where("exam_id", "==", examId))),
+    getDoc(doc(db, "exams", examId)).catch(() => null)
+  ]);
+  const examData = examSnap && examSnap.exists() ? { id: examSnap.id, ...examSnap.data() } : null;
   const list = snap.docs
     .map((d) => ({
       id: d.id,
@@ -1169,6 +1291,7 @@ export async function getExamResultsAndStats(examId) {
   const min = total > 0 ? Math.min(...scores) : 0;
 
   return {
+    exam: examData,
     stats: {
       total_submissions: total,
       avg_score: avg,
@@ -1211,13 +1334,25 @@ export async function regradeExamSubmissions(examId) {
   const { exam, questions } = await getExamWithAnswers(examId);
   const q = query(collection(db, "submissions"), where("exam_id", "==", examId));
   const snap = await getDocs(q);
-  const batch = writeBatch(db);
-  snap.docs.forEach((d) => {
+
+  // Keep each writeBatch <= 200 operations (locked submissions take 2 writes each)
+  const MAX_WRITES_PER_BATCH = 200;
+  let batch = writeBatch(db);
+  let opsInBatch = 0;
+
+  for (const d of snap.docs) {
     const data = d.data();
     const graded = gradeQuestionsGdpt2018Server(questions, data.answers || {});
     const { answers_locked, review: publicReview } = data.answers_locked
       ? redactReviewIfLocked(graded.review, exam)
       : { answers_locked: false, review: graded.review };
+
+    const neededOps = answers_locked ? 2 : 1;
+    if (opsInBatch + neededOps > MAX_WRITES_PER_BATCH) {
+      await batch.commit();
+      batch = writeBatch(db);
+      opsInBatch = 0;
+    }
 
     batch.update(d.ref, {
       score: graded.score,
@@ -1230,14 +1365,20 @@ export async function regradeExamSubmissions(examId) {
       review: publicReview,
       regraded_at: serverTimestamp()
     });
+    opsInBatch += 1;
+
     if (answers_locked) {
       batch.set(doc(db, "submissions", d.id, "private_review", "detail"), {
         review: graded.review,
         updated_at: serverTimestamp()
       });
+      opsInBatch += 1;
     }
-  });
-  await batch.commit();
+  }
+
+  if (opsInBatch > 0) {
+    await batch.commit();
+  }
 }
 
 // --- 6. SECURITY HEALTH CHECK & LEGACY DATA MIGRATION (ADMIN ONLY) ---

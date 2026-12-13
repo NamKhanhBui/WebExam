@@ -16,6 +16,7 @@ import {
   gradeQuestionsGdpt2018Server,
   validateExamSessionAccess,
   redactReviewIfLocked,
+  normalizeClassCode,
   normalizeTargetClasses,
   parseIsoTimestampMs,
   VALID_SHOW_ANSWERS_MODES
@@ -277,22 +278,29 @@ export default async function handler(req, res) {
 
     // Enforce session access rules for students (staff can preview/test freely)
     let existingAttemptCount = 0;
+    let studentProfile = null;
+    const needsProfile =
+      action !== "verify_session" ||
+      (!isStaff && normalizeTargetClasses(examData.target_classes).length > 0);
+    const needsAttemptCheck = !isStaff && Math.floor(Number(examData.max_attempts) || 0) > 0;
+
+    const [userDoc, userSubs] = await Promise.all([
+      needsProfile
+        ? firestoreGetDoc(projectId, `users/${authUser.uid}`, adminToken).catch(() => ({
+            exists: false,
+            data: null
+          }))
+        : Promise.resolve({ exists: false, data: null }),
+      needsAttemptCheck
+        ? firestoreQueryByField(projectId, "submissions", "user_id", authUser.uid, adminToken, [
+            "exam_id"
+          ])
+        : Promise.resolve([])
+    ]);
+
+    studentProfile = userDoc.exists ? userDoc.data : null;
+
     if (!isStaff) {
-      const needsClassCheck = normalizeTargetClasses(examData.target_classes).length > 0;
-      const needsAttemptCheck = Math.floor(Number(examData.max_attempts) || 0) > 0;
-
-      const [userDoc, userSubs] = await Promise.all([
-        needsClassCheck
-          ? firestoreGetDoc(projectId, `users/${authUser.uid}`, adminToken)
-          : Promise.resolve({ exists: false, data: null }),
-        needsAttemptCheck
-          ? firestoreQueryByField(projectId, "submissions", "user_id", authUser.uid, adminToken, [
-              "exam_id"
-            ])
-          : Promise.resolve([])
-      ]);
-
-      const studentProfile = userDoc.exists ? userDoc.data : null;
       existingAttemptCount = (userSubs || []).filter((d) => d.data?.exam_id === examId).length;
 
       const autoSubmittedReason = body.auto_submitted_reason
@@ -356,12 +364,19 @@ export default async function handler(req, res) {
     const submissionId = crypto.randomBytes(12).toString("hex");
     const nowDate = new Date(nowMs);
 
+    const studentName = String(studentProfile?.full_name || "").trim().slice(0, 120);
+    const studentUsername = String(studentProfile?.username || "").trim().slice(0, 64);
+    const studentClass = normalizeClassCode(studentProfile?.class_name || "");
+
     const submissionPayload = {
       exam_id: examId,
       title: String(examData.title || ""),
       subject: String(examData.subject || ""),
       grade_level: String(examData.grade_level || "12"),
       user_id: authUser.uid,
+      student_name: studentName || null,
+      student_username: studentUsername || null,
+      student_class: studentClass || null,
       answers,
       duration_seconds: durationSeconds,
       violations,

@@ -5,6 +5,9 @@
     },
     "api/submit-exam.js": {
       "maxDuration": 30
+    },
+    "api/bulk-import-users.js": {
+      "maxDuration": 60
     }
   },
   "rewrites": [
