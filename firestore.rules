@@ -118,6 +118,19 @@ rules_version = '2';
 //   - created_at: timestamp (optional, immutable)
 //   - regraded_at: timestamp (optional, only set by teacher/admin on update)
 //
+// Collection: settings
+// Document ID: school_profile (Singleton public white-label branding & registration config)
+// Fields:
+//   - schoolName: string (required, 1..160)
+//   - shortName: string (required, 1..60)
+//   - logoUrl: string (optional, empty string or valid http(s) URL <= 2048)
+//   - accentHue: number (required, 0..360)
+//   - academicYear: string (optional, 0..40)
+//   - supportContact: string (optional, 0..200)
+//   - allowSelfRegister: bool (required)
+//   - classList: list<string> (optional, size <= 200)
+//   - updated_at: timestamp (optional)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -422,6 +435,24 @@ service cloud.firestore {
         isValidOptionalTimestamp(data, 'regraded_at');
     }
 
+    function isValidSchoolProfile(data) {
+      return hasOnlyAllowedFields([
+          'schoolName', 'shortName', 'logoUrl', 'accentHue',
+          'academicYear', 'supportContact', 'allowSelfRegister',
+          'classList', 'updated_at'
+        ]) &&
+        hasRequiredFields(['schoolName', 'shortName', 'accentHue', 'allowSelfRegister']) &&
+        isValidString(data.schoolName, 1, 160) &&
+        isValidString(data.shortName, 1, 60) &&
+        (!('logoUrl' in data) || data.logoUrl == '' || isValidUrl(data.logoUrl)) &&
+        isNumberInRange(data.accentHue, 0, 360) &&
+        isValidOptionalString(data, 'academicYear', 0, 40) &&
+        isValidOptionalString(data, 'supportContact', 0, 200) &&
+        data.allowSelfRegister is bool &&
+        (!('classList' in data) || (data.classList is list && data.classList.size() <= 200)) &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -591,6 +622,14 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdmin();
+    }
+
+    // 6. Settings (White-Label School Profile — singleton public get, Admin-only write/list)
+    match /settings/{docId} {
+      allow get: if docId == 'school_profile';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && docId == 'school_profile' && isValidSchoolProfile(request.resource.data);
+      allow delete: if isAdmin() && docId == 'school_profile';
     }
 
     // Default Deny All Other Paths

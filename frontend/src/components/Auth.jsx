@@ -1,14 +1,39 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { GraduationCapIcon, EyeIcon, EyeOffIcon, XIcon } from "./Icons";
 import { useFeedback } from "./Feedback";
 import { useAuth, getHomeRouteByRole, isPathAllowedForRoles } from "../context/AuthContext";
+import { useBrand } from "../context/BrandContext";
 import {
   loginWithFirebase,
   registerWithFirebase,
   sendFirebasePasswordReset
 } from "../services/firebaseApi";
 import { isFirebaseConfigured } from "../firebase";
+
+function BrandLogoMark({ logoUrl, shortName }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [logoUrl]);
+  if (logoUrl && !broken) {
+    return (
+      <span className="brand-mark" aria-hidden="true" style={{ overflow: "hidden", padding: 2 }}>
+        <img
+          src={logoUrl}
+          alt={`Logo ${shortName}`}
+          style={{ width: "100%", height: "100%", objectFit: "contain" }}
+          onError={() => setBroken(true)}
+        />
+      </span>
+    );
+  }
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <GraduationCapIcon size={18} />
+    </span>
+  );
+}
 
 export function Login() {
   const [u, setU] = useState(localStorage.getItem("savedUsername") || "");
@@ -25,13 +50,18 @@ export function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const { completeLogin } = useAuth();
+  const { brand } = useBrand();
   const { toast } = useFeedback();
+
+  useEffect(() => {
+    document.title = `Đăng nhập : ${brand.schoolName}`;
+  }, [brand.schoolName]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
     if (!u.trim() || !p) {
-      setError("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.");
+      setError("Nhập đầy đủ tên đăng nhập và mật khẩu.");
       userRef.current?.focus();
       return;
     }
@@ -58,7 +88,7 @@ export function Login() {
       navigate(targetRoute, { replace: true });
     } catch (err) {
       const serverMessage =
-        err?.message || "Sai tên đăng nhập hoặc mật khẩu. Vui lòng kiểm tra lại.";
+        err?.message || "Sai tên đăng nhập hoặc mật khẩu. Kiểm tra lại thông tin và thử lại.";
       setError(serverMessage);
       toast.error(serverMessage);
     } finally {
@@ -69,16 +99,16 @@ export function Login() {
   async function handleForgotSubmit(e) {
     e.preventDefault();
     if (!forgotEmail.trim()) {
-      setForgotNotice("Vui lòng nhập địa chỉ email hoặc tên đăng nhập đã đăng ký.");
+      setForgotNotice("Nhập địa chỉ email hoặc tên đăng nhập đã đăng ký.");
       return;
     }
     try {
       const sentEmail = await sendFirebasePasswordReset(forgotEmail.trim());
       setForgotNotice(
-        `Đã gửi email đặt lại mật khẩu tới ${sentEmail} qua Firebase Authentication. Vui lòng kiểm tra hộp thư.`
+        `Đã gửi liên kết đặt lại mật khẩu tới ${sentEmail}. Kiểm tra hộp thư đến hoặc thư rác.`
       );
     } catch (err) {
-      setForgotNotice(err?.message || "Không thể gửi yêu cầu đặt lại mật khẩu.");
+      setForgotNotice(err?.message || "Không thể gửi yêu cầu đặt lại mật khẩu lúc này.");
     }
   }
 
@@ -86,21 +116,20 @@ export function Login() {
     <main className="auth-shell">
       <div className="surface-card auth-panel">
         <div className="auth-header">
-          <Link to="/" className="auth-brand-link" aria-label="Về trang chủ Hệ thống Thi THPT 2018">
-            <span className="brand-mark" aria-hidden="true">
-              <GraduationCapIcon size={18} />
-            </span>
-            <span className="brand-text">Hệ thống Thi THPT 2018</span>
+          <Link to="/" className="auth-brand-link" aria-label={`Về trang chủ ${brand.schoolName}`}>
+            <BrandLogoMark logoUrl={brand.logoUrl} shortName={brand.shortName} />
+            <span className="brand-text">{brand.schoolName}</span>
           </Link>
           <h1>Đăng nhập hệ thống</h1>
           <p className="page-sub">
-            Hệ thống tự động nhận diện vai trò và chuyển bạn về đúng phân khu: Học sinh (/student), Giáo viên (/teacher) hoặc Quản trị (/admin).
+            {brand.academicYear ? `Năm học ${brand.academicYear} · ` : ""}
+            Hệ thống tự động chuyển về đúng phân khu Học sinh, Giáo viên hoặc Quản trị.
           </p>
         </div>
 
         {!isFirebaseConfigured ? (
           <div className="field-error" role="alert">
-            Chưa cấu hình khóa Firebase SDK. Vui lòng điền các biến <code className="code-chip">VITE_FIREBASE_*</code> trong tệp <code className="code-chip">frontend/.env</code>.
+            Hệ thống chưa được kết nối máy chủ dữ liệu. Liên hệ Quản trị viên để hoàn tất cấu hình.
           </div>
         ) : null}
 
@@ -189,12 +218,20 @@ export function Login() {
           </button>
         </form>
 
-        <div className="auth-foot">
-          Chưa có tài khoản?{" "}
-          <Link to="/register" className="text-action">
-            Đăng ký Học sinh / Giáo viên
-          </Link>
-        </div>
+        {brand.allowSelfRegister ? (
+          <div className="auth-foot">
+            Chưa có tài khoản?{" "}
+            <Link to="/register" className="text-action">
+              Đăng ký tài khoản Học sinh
+            </Link>
+          </div>
+        ) : null}
+
+        {brand.supportContact ? (
+          <p className="field-help" style={{ textAlign: "center", marginTop: "8px" }}>
+            Hỗ trợ tài khoản: {brand.supportContact}
+          </p>
+        ) : null}
       </div>
 
       {showForgotModal ? (
@@ -283,9 +320,43 @@ export function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const navigate = useNavigate();
+  const { brand } = useBrand();
   const { toast } = useFeedback();
 
+  useEffect(() => {
+    document.title = `Đăng ký : ${brand.schoolName}`;
+  }, [brand.schoolName]);
+
   const isTeacherReg = accountType === "teacher";
+
+  if (!brand.allowSelfRegister) {
+    return (
+      <main className="auth-shell">
+        <div className="surface-card auth-panel stack-md">
+          <div className="auth-header">
+            <Link to="/" className="auth-brand-link" aria-label={`Về trang chủ ${brand.schoolName}`}>
+              <BrandLogoMark logoUrl={brand.logoUrl} shortName={brand.shortName} />
+              <span className="brand-text">{brand.schoolName}</span>
+            </Link>
+            <h1>Nhà trường cấp tài khoản theo danh sách lớp</h1>
+            <p className="page-sub">
+              Cổng tự đăng ký hiện đang đóng. Nhận tên đăng nhập và mật khẩu từ Giáo viên chủ nhiệm hoặc liên hệ bộ phận quản trị để được cấp tài khoản.
+            </p>
+          </div>
+
+          {brand.supportContact ? (
+            <div className="surface-card">
+              <p className="page-sub">Đầu mối hỗ trợ: {brand.supportContact}</p>
+            </div>
+          ) : null}
+
+          <Link to="/login" className="btn btn-primary btn-block">
+            Quay lại đăng nhập
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -337,11 +408,9 @@ export function Register() {
     <main className="auth-shell">
       <div className="surface-card auth-panel">
         <div className="auth-header">
-          <Link to="/" className="auth-brand-link" aria-label="Về trang chủ Hệ thống Thi THPT 2018">
-            <span className="brand-mark" aria-hidden="true">
-              <GraduationCapIcon size={18} />
-            </span>
-            <span className="brand-text">Hệ thống Thi THPT 2018</span>
+          <Link to="/" className="auth-brand-link" aria-label={`Về trang chủ ${brand.schoolName}`}>
+            <BrandLogoMark logoUrl={brand.logoUrl} shortName={brand.shortName} />
+            <span className="brand-text">{brand.schoolName}</span>
           </Link>
           <h1>{isTeacherReg ? "Đăng ký Giáo viên bộ môn" : "Đăng ký Học sinh THPT"}</h1>
           <p className="page-sub">
@@ -405,11 +474,19 @@ export function Register() {
                 id="reg-classname"
                 name="class_name"
                 type="text"
+                list={!isTeacherReg && brand.classList?.length > 0 ? "school-class-options" : undefined}
                 className="field-input"
                 placeholder={isTeacherReg ? "Ví dụ: Tổ Toán - Tin" : "Ví dụ: 12A1"}
                 value={form.cls}
                 onChange={(e) => setForm({ ...form, cls: e.target.value })}
               />
+              {!isTeacherReg && brand.classList?.length > 0 ? (
+                <datalist id="school-class-options">
+                  {brand.classList.map((cls) => (
+                    <option key={cls} value={cls} />
+                  ))}
+                </datalist>
+              ) : null}
             </div>
           </div>
 

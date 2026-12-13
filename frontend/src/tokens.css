@@ -65,15 +65,16 @@
   --color-graphite-ink: oklch(93% 0.01 250);
   --color-graphite-muted: oklch(69% 0.022 256);
 
-  /* Primary Cobalt signal (#2563EB register in OKLCH) */
-  --color-accent: oklch(52% 0.19 258);
-  --color-accent-2: oklch(76% 0.13 254);
-  --color-accent-wash: oklch(94.8% 0.03 256);
-  --color-accent-ink: oklch(99% 0.004 250);
-  --color-accent-text: oklch(37% 0.16 260);
-  --color-focus: oklch(52% 0.19 258);
-  --color-accent-deep: oklch(45% 0.2 262);
-  --color-accent-edge: oklch(39% 0.16 260);
+  /* Primary Brand signal parameterized by --brand-hue (default 258 Cobalt, WCAG AA safe) */
+  --brand-hue: 258;
+  --color-accent: oklch(52% 0.18 var(--brand-hue, 258));
+  --color-accent-2: oklch(76% 0.12 var(--brand-hue, 258));
+  --color-accent-wash: oklch(94.8% 0.03 var(--brand-hue, 258));
+  --color-accent-ink: oklch(99% 0.004 var(--brand-hue, 258));
+  --color-accent-text: oklch(37% 0.15 var(--brand-hue, 258));
+  --color-focus: oklch(52% 0.18 var(--brand-hue, 258));
+  --color-accent-deep: oklch(45% 0.19 var(--brand-hue, 258));
+  --color-accent-edge: oklch(39% 0.15 var(--brand-hue, 258));
 
   /* Tactile keycap tokens */
   --color-key-face: oklch(99.6% 0.002 250);
@@ -110,7 +111,7 @@
 
   --shadow-card: 0 1px 2px oklch(21% 0.028 262 / 0.06);
   --shadow-key: 0 2px 0 0 var(--color-key-edge), 0 1px 2px oklch(21% 0.028 262 / 0.08);
-  --shadow-key-accent: 0 2px 0 0 var(--color-accent-edge), 0 2px 6px oklch(30% 0.12 260 / 0.25);
+  --shadow-key-accent: 0 2px 0 0 var(--color-accent-edge), 0 2px 6px oklch(30% 0.12 var(--brand-hue, 258) / 0.25);
   --shadow-key-press: inset 0 1px 2px oklch(21% 0.028 262 / 0.14);
   --shadow-modal: 0 12px 28px -6px oklch(21% 0.028 262 / 0.18);
 

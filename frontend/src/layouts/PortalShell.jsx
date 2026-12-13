@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { LogOutIcon, MenuIcon, XIcon } from "../components/Icons";
 import { useAuth } from "../context/AuthContext";
+import { useBrand } from "../context/BrandContext";
 
 function getInitials(name) {
   const parts = String(name || "")
@@ -22,9 +23,15 @@ export function PortalShell({
   navItems
 }) {
   const { user, logout } = useAuth();
+  const { brand } = useBrand();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [brand.logoUrl]);
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -49,8 +56,8 @@ export function PortalShell({
     ) || navItems[0];
 
   useEffect(() => {
-    document.title = `${activeItem?.label || "Màn hình chính"} : ${portalName}`;
-  }, [activeItem, portalName]);
+    document.title = `${activeItem?.label || "Màn hình chính"} : ${brand.shortName || portalName}`;
+  }, [activeItem, portalName, brand.shortName]);
 
   const displayName = user?.full_name || user?.username || roleTitle;
   const userInitials = getInitials(displayName);
@@ -105,10 +112,24 @@ export function PortalShell({
         aria-label={`Điều hướng ${portalName}`}
       >
         <div className="az-rail-head">
-          <Link to={homePath} className="az-rail-logo" title={portalName} aria-label={portalName}>
-            <BrandIcon size={20} />
+          <Link
+            to={homePath}
+            className="az-rail-logo"
+            title={brand.schoolName || portalName}
+            aria-label={brand.schoolName || portalName}
+          >
+            {brand.logoUrl && !logoError ? (
+              <img
+                src={brand.logoUrl}
+                alt={`Logo ${brand.shortName}`}
+                style={{ width: 24, height: 24, objectFit: "contain", borderRadius: 4 }}
+                onError={() => setLogoError(true)}
+              />
+            ) : (
+              <BrandIcon size={20} />
+            )}
           </Link>
-          <span className="az-rail-brand-text">{portalName}</span>
+          <span className="az-rail-brand-text">{brand.shortName || portalName}</span>
           {mobileNavOpen ? (
             <button
               type="button"

@@ -1216,3 +1216,91 @@ export async function migrateLegacyExamSecurity() {
     migratedQuestions
   };
 }
+
+// --- 7. WHITE-LABEL SCHOOL PROFILE SETTINGS ---
+
+export async function getSchoolProfileSettings() {
+  assertReady();
+  const snap = await getDoc(doc(db, "settings", "school_profile"));
+  if (!snap.exists()) return null;
+  return snap.data();
+}
+
+export async function saveSchoolProfileSettings(payload) {
+  assertReady();
+  const rawClasses = Array.isArray(payload?.classList) ? payload.classList : [];
+  const seen = new Set();
+  const classList = [];
+  for (const item of rawClasses) {
+    const clean = String(item ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toUpperCase()
+      .slice(0, 32);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    classList.push(clean);
+    if (classList.length >= 200) break;
+  }
+
+  const hueNum = Number(payload?.accentHue);
+  const safeHue = Number.isFinite(hueNum) ? Math.max(0, Math.min(360, Math.round(hueNum))) : 258;
+
+  const docData = {
+    schoolName: String(payload?.schoolName || "").trim().slice(0, 160),
+    shortName: String(payload?.shortName || "").trim().slice(0, 60),
+    logoUrl: String(payload?.logoUrl || "").trim().slice(0, 2048),
+    accentHue: safeHue,
+    academicYear: String(payload?.academicYear || "").trim().slice(0, 40),
+    supportContact: String(payload?.supportContact || "").trim().slice(0, 200),
+    allowSelfRegister: Boolean(payload?.allowSelfRegister),
+    classList,
+    updated_at: serverTimestamp()
+  };
+
+  await setDoc(doc(db, "settings", "school_profile"), docData, { merge: true });
+  return docData;
+}
+
+const ALLOWED_LOGO_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/svg+xml"
+]);
+
+export async function uploadBrandLogoToStorage(file) {
+  assertReady();
+  if (!file) {
+    throw new Error("Chọn tệp ảnh logo trước khi tải lên.");
+  }
+  const mime = String(file.type || "").toLowerCase();
+  const name = String(file.name || "").toLowerCase();
+  const validExt = /\.(png|jpe?g|webp|svg)$/i.test(name);
+  if (!ALLOWED_LOGO_TYPES.has(mime) && !validExt) {
+    throw new Error("Định dạng ảnh chưa hỗ trợ. Chọn tệp PNG, JPG, WEBP hoặc SVG.");
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    throw new Error("Tệp logo vượt giới hạn 2 MB. Nén nhỏ ảnh hoặc chọn tệp SVG/PNG gọn hơn.");
+  }
+
+  let ext = "png";
+  if (mime === "image/svg+xml" || name.endsWith(".svg")) ext = "svg";
+  else if (mime === "image/webp" || name.endsWith(".webp")) ext = "webp";
+  else if (mime === "image/jpeg" || /\.jpe?g$/i.test(name)) ext = "jpg";
+
+  const contentType =
+    mime && ALLOWED_LOGO_TYPES.has(mime)
+      ? mime
+      : ext === "svg"
+        ? "image/svg+xml"
+        : ext === "webp"
+          ? "image/webp"
+          : ext === "jpg"
+            ? "image/jpeg"
+            : "image/png";
+
+  const storageRef = ref(storage, `brand-assets/logo_${Date.now()}.${ext}`);
+  await uploadBytes(storageRef, file, { contentType });
+  return getDownloadURL(storageRef);
+}

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { EyeIcon, EyeOffIcon, LockIcon, SaveIcon } from "../components/Icons";
 import { useFeedback } from "../components/Feedback";
+import { useBrand } from "../context/BrandContext";
 import { updateMyProfile, changeMyPassword } from "../services/firebaseApi";
 
 const ROLE_LABELS = {
@@ -22,6 +23,7 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const { toast } = useFeedback();
+  const { brand } = useBrand();
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
@@ -132,11 +134,19 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
               <input
                 id="profile-class"
                 type="text"
+                list={brand.classList?.length > 0 ? "profile-class-options" : undefined}
                 className="field-input"
                 placeholder="Ví dụ: 12A1 hoặc Tổ Vật lí"
                 value={className}
                 onChange={(e) => setClassName(e.target.value)}
               />
+              {brand.classList?.length > 0 ? (
+                <datalist id="profile-class-options">
+                  {brand.classList.map((cls) => (
+                    <option key={cls} value={cls} />
+                  ))}
+                </datalist>
+              ) : null}
             </div>
 
             <button

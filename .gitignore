@@ -17,6 +17,10 @@ pgdata/
 # Bỏ qua các file môi trường chứa mật khẩu (Bảo mật)
 .env
 .env.local
+frontend/.env
+frontend/.env.local
+*firebase-adminsdk*.json
+*serviceAccount*.json
 
 # Bỏ qua file log và cấu hình hệ điều hành
 npm-debug.log*

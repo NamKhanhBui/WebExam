@@ -11,6 +11,7 @@ import { listExams } from "./services/firebaseApi";
 import { FeedbackProvider } from "./components/Feedback";
 import { Login, Register } from "./components/Auth";
 import { AuthProvider, useAuth, getHomeRouteByRole } from "./context/AuthContext";
+import { BrandProvider } from "./context/BrandContext";
 import { ProtectedPortalRoute, PublicAuthRoute } from "./router/ProtectedPortalRoute";
 
 import { StudentLayout } from "./layouts/StudentLayout";
@@ -22,6 +23,7 @@ import { TeacherOverview } from "./portals/teacher/TeacherOverview";
 import { AdminOverview } from "./portals/admin/AdminOverview";
 import { AdminUsersPage } from "./portals/admin/AdminUsersPage";
 import { AdminViolationsPage } from "./portals/admin/AdminViolationsPage";
+import { AdminSettingsPage } from "./portals/admin/AdminSettingsPage";
 
 import { StudentDashboard, StudentHistory, ExamTake } from "./pages/Student";
 import {
@@ -105,7 +107,7 @@ function PortalRoutes() {
       const list = await listExams();
       setExams(Array.isArray(list) ? list : []);
     } catch {
-      setExamsError("Không kết nối được tới Cloud Firestore. Vui lòng kiểm tra cấu hình Firebase và thử lại.");
+      setExamsError("Không thể tải danh sách đề thi. Kiểm tra kết nối mạng và thử lại.");
     } finally {
       setExamsLoading(false);
     }
@@ -295,6 +297,7 @@ function PortalRoutes() {
         />
         <Route path="question-bank" element={<QuestionBankManager token={token} />} />
         <Route path="violations" element={<AdminViolationsPage />} />
+        <Route path="settings" element={<AdminSettingsPage />} />
         <Route
           path="profile"
           element={
@@ -316,11 +319,13 @@ function PortalRoutes() {
 
 function App() {
   return (
-    <FeedbackProvider>
-      <AuthProvider>
-        <PortalRoutes />
-      </AuthProvider>
-    </FeedbackProvider>
+    <BrandProvider>
+      <FeedbackProvider>
+        <AuthProvider>
+          <PortalRoutes />
+        </AuthProvider>
+      </FeedbackProvider>
+    </BrandProvider>
   );
 }
 

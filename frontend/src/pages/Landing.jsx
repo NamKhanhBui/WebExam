@@ -17,6 +17,7 @@ import {
   UserIcon
 } from "../components/Icons";
 import MathText from "../components/MathText";
+import { useBrand } from "../context/BrandContext";
 import {
   THPT_SUBJECTS,
   SAMPLE_THPT_2018_QUESTIONS,
@@ -76,7 +77,9 @@ const SAMPLE_PARTS_META = [
 ];
 
 export function Landing() {
+  const { brand } = useBrand();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const [activeTab, setActiveTab] = useState("part1");
 
   // Part I state
@@ -92,8 +95,12 @@ export function Landing() {
   const [saGraded, setSaGraded] = useState(false);
 
   useEffect(() => {
-    document.title = "Hệ thống Thi THPT 2018 : Phòng luyện đề chuẩn GDPT 2018";
-  }, []);
+    setLogoError(false);
+  }, [brand.logoUrl]);
+
+  useEffect(() => {
+    document.title = `${brand.schoolName} : Phòng luyện đề chuẩn GDPT 2018`;
+  }, [brand.schoolName]);
 
   useEffect(() => {
     if (!mobileNavOpen) return undefined;
@@ -185,7 +192,7 @@ export function Landing() {
           >
             <MenuIcon size={20} />
           </button>
-          <span className="az-mobile-title">Hệ thống Thi THPT 2018</span>
+          <span className="az-mobile-title">{brand.shortName}</span>
         </div>
         <Link to="/login" className="btn btn-primary btn-sm">
           Đăng nhập
@@ -208,12 +215,21 @@ export function Landing() {
           <Link
             to="/"
             className="az-rail-logo"
-            title="Hệ thống Thi THPT 2018"
-            aria-label="Hệ thống Thi THPT 2018"
+            title={brand.schoolName}
+            aria-label={brand.schoolName}
           >
-            <GraduationCapIcon size={20} />
+            {brand.logoUrl && !logoError ? (
+              <img
+                src={brand.logoUrl}
+                alt={`Logo ${brand.shortName}`}
+                style={{ width: 24, height: 24, objectFit: "contain", borderRadius: 4 }}
+                onError={() => setLogoError(true)}
+              />
+            ) : (
+              <GraduationCapIcon size={20} />
+            )}
           </Link>
-          <span className="az-rail-brand-text">Thi THPT 2018</span>
+          <span className="az-rail-brand-text">{brand.shortName}</span>
           {mobileNavOpen ? (
             <button
               type="button"
@@ -286,17 +302,21 @@ export function Landing() {
       <div className="az-canvas">
         <header className="az-topbar">
           <div className="az-topbar-left">
-            <span className="tag tag-accent">Chuẩn GDPT 2018</span>
+            <span className="tag tag-accent">
+              {brand.academicYear ? `Năm học ${brand.academicYear}` : "Chuẩn GDPT 2018"}
+            </span>
           </div>
 
           <div className="az-topbar-center">
-            <span className="az-topbar-title">Hệ thống Thi THPT 2018</span>
+            <span className="az-topbar-title">{brand.schoolName}</span>
           </div>
 
           <div className="az-topbar-right">
-            <Link to="/register" className="btn btn-secondary btn-sm">
-              Tạo tài khoản
-            </Link>
+            {brand.allowSelfRegister ? (
+              <Link to="/register" className="btn btn-secondary btn-sm">
+                Tạo tài khoản
+              </Link>
+            ) : null}
             <Link to="/login" className="btn btn-primary btn-sm">
               Đăng nhập hệ thống
             </Link>
@@ -687,18 +707,20 @@ export function Landing() {
                 </Link>
               </div>
 
-              <Link to="/register" className="az-compact-card">
-                <span className="az-task-icon is-amber" aria-hidden="true">
-                  <UserIcon size={18} />
-                </span>
-                <div className="az-task-body">
-                  <strong className="az-task-title">Tạo tài khoản học sinh</strong>
-                  <span className="az-task-meta">
-                    Hoặc kích hoạt Cổng Giáo viên bằng mã mời nhà trường
+              {brand.allowSelfRegister ? (
+                <Link to="/register" className="az-compact-card">
+                  <span className="az-task-icon is-amber" aria-hidden="true">
+                    <UserIcon size={18} />
                   </span>
-                </div>
-                <ChevronRightIcon size={18} className="az-chevron" />
-              </Link>
+                  <div className="az-task-body">
+                    <strong className="az-task-title">Tạo tài khoản học sinh</strong>
+                    <span className="az-task-meta">
+                      Đăng ký nhanh để luyện đề và theo dõi bảng điểm theo lớp
+                    </span>
+                  </div>
+                  <ChevronRightIcon size={18} className="az-chevron" />
+                </Link>
+              ) : null}
             </div>
           </section>
 
@@ -713,7 +735,7 @@ export function Landing() {
             </h2>
 
             <div className="az-tile-grid">
-              <Link to="/register" className="az-tile">
+              <Link to={brand.allowSelfRegister ? "/register" : "/login"} className="az-tile">
                 <span className="az-tile-icon" aria-hidden="true">
                   <GraduationCapIcon size={22} />
                 </span>

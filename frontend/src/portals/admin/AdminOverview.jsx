@@ -16,7 +16,8 @@ import {
   ChevronRightIcon,
   CheckCircleIcon,
   AlertTriangleIcon,
-  RefreshCwIcon
+  RefreshCwIcon,
+  SettingsIcon
 } from "../../components/Icons";
 import { EmptyState, TableSkeleton, useFeedback } from "../../components/Feedback";
 
@@ -284,6 +285,14 @@ export function AdminOverview({ exams, examsLoading }) {
           Tiện ích quản trị
         </h2>
         <div className="az-tile-grid">
+          <Link to="/admin/settings" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <SettingsIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Cấu hình nhà trường</strong>
+            <span className="az-tile-sub">Tên đơn vị, logo, màu chủ đạo và danh mục lớp</span>
+          </Link>
+
           <Link to="/admin/profile" className="az-tile">
             <span className="az-tile-icon" aria-hidden="true">
               <BookOpenIcon size={22} />
