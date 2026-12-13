@@ -241,6 +241,37 @@ async function runTests() {
   assert.equal(convertEqFieldToLatex("EQ \\f(x+1,x-1)"), "$\\frac{x+1}{x-1}$");
   assert.equal(convertEqFieldToLatex("EQ \\r(3,2x-1)"), "$\\sqrt[3]{2x-1}$");
 
+  // 1h. MathType PUA space codes (0xEF02, 0xEF04), unmapped PUA sanitization, and glued trig functions (sinx/cosx)
+  {
+    const oleSpaces = buildMathOle([
+      ...mtefText("(c"),
+      ...mtefChar(0x2260),
+      ...mtefText("0,"),
+      ...mtefChar(0xef04), // em space
+      ...mtefText("ad-bc"),
+      ...mtefChar(0x2260),
+      ...mtefText("0)")
+    ]);
+    const res1 = convertMtefOleToLatex(oleSpaces);
+    assert.equal(res1.partial, false);
+    assert.ok(!/[\uE000-\uF8FF]/.test(res1.latex), "Should contain no PUA chars");
+    assert.ok(res1.latex.includes("\\quad"), "Should map 0xEF04 to \\quad");
+
+    const oleTrig = buildMathOle([
+      ...mtefChar(0x222b),
+      ...mtefText("f(x)"),
+      ...mtefChar(0xef02), // thin space
+      ...mtefText("dx=sinx+cosx+C"),
+      ...mtefChar(0xe123) // unmapped PUA char
+    ]);
+    const res2 = convertMtefOleToLatex(oleTrig);
+    assert.equal(res2.partial, false);
+    assert.ok(!/[\uE000-\uF8FF]/.test(res2.latex), "Should strip unmapped PUA chars");
+    assert.ok(res2.latex.includes("\\,dx"), "Should map 0xEF02 to \\,");
+    assert.ok(res2.latex.includes("\\sin x"), "Should format sinx as \\sin x");
+    assert.ok(res2.latex.includes("\\cos x"), "Should format cosx as \\cos x");
+  }
+
   // ===============================================================
   // Suite 2: DOCX Integration with MathType OLEObject + WMF Preview
   // ===============================================================

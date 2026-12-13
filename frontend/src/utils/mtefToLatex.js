@@ -54,11 +54,28 @@ const MTCODE_TO_LATEX = {
   0x03d1: "\\vartheta ",
   0x03d5: "\\phi ",
   0x03d6: "\\varpi ",
-  // Punctuation / Primes / Ellipsis
+  // Punctuation / Primes / Ellipsis / Unicode spaces
+  0x2002: "\\;",
+  0x2003: "\\quad ",
+  0x2004: "\\;",
+  0x2005: "\\,",
+  0x2006: "\\,",
+  0x2009: "\\,",
+  0x200a: "\\,",
   0x2026: "\\ldots ",
   0x2032: "'",
   0x2033: "''",
   0x2034: "'''",
+  // MathType MTCode PUA spaces (0xEF00..0xEF08)
+  0xef00: "",
+  0xef01: "\\,",
+  0xef02: "\\,",
+  0xef03: "\\;",
+  0xef04: "\\quad ",
+  0xef05: "\\qquad ",
+  0xef06: "\\,",
+  0xef07: "\\;",
+  0xef08: "\\quad ",
   // Blackboard bold sets
   0x2102: "\\mathbb{C}",
   0x2115: "\\mathbb{N}",
@@ -501,7 +518,8 @@ class MtefReader {
       if (ch === "%" || ch === "#" || ch === "&") return `\\${ch}`;
       return ch;
     }
-    if (mtcode > 0x7e && mtcode < 0xf000) {
+    // Loại trừ hoàn toàn vùng Unicode Private Use Area (0xE000..0xF8FF) để tránh ký tự rác làm KaTeX báo lỗi đỏ
+    if (mtcode > 0x7e && mtcode < 0xe000) {
       return String.fromCharCode(mtcode);
     }
     if (char8 >= 0x20 && char8 <= 0x7e) {
@@ -855,10 +873,18 @@ function postProcessLatex(raw) {
   let s = String(raw || "").trim();
   if (!s) return "";
 
+  // Bảo vệ lớp cuối: loại bỏ mọi ký tự PUA chưa ánh xạ (U+E000..U+F8FF) để KaTeX không bao giờ báo lỗi đỏ
+  s = s.replace(/[\uE000-\uF8FF]/g, " ");
+
   // Chuẩn hóa tên hàm toán học phổ biến nếu chưa có dấu "\" phía trước
   s = s.replace(
     /(^|[^\\a-zA-Z])(sin|cos|tan|cot|arcsin|arccos|arctan|ln|log|lim|max|min)(?![a-zA-Z])/g,
     "$1\\$2"
+  );
+  // Xử lý trường hợp MathType viết liền hàm lượng giác/logarit với biến đơn (VD: sinx -> \sin x, cosx -> \cos x)
+  s = s.replace(
+    /(^|[^\\a-zA-Z])(sin|cos|tan|cot|arcsin|arccos|arctan|ln|log)(?=[xyztu](?![a-zA-Z]))/g,
+    "$1\\$2 "
   );
 
   // Dọn các ngoặc nhọn rỗng ở chỉ số hoặc phân số để KaTeX luôn render sạch
