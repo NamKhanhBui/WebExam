@@ -941,20 +941,95 @@ export async function deleteExam(examId) {
   }
 }
 
-// --- 3. FIREBASE STORAGE: UPLOAD HÌNH ẢNH (CTRL + V HOẶC CHỌN FILE) ---
+// --- 3. LƯU TRỮ HÌNH ẢNH (VERCEL BLOB QUA /api/upload-image, FALLBACK FIREBASE STORAGE) ---
 
 function formatStorageError(err) {
+  if (err?.isUploadApiError && err?.message) {
+    return err.message;
+  }
   const code = String(err?.code || "");
   if (code === "storage/unauthorized" || code === "storage/unauthenticated") {
-    return "Chưa có quyền tải ảnh lên kho lưu trữ. Kiểm tra quy tắc Firebase Storage (storage.rules) và thử lại.";
+    return "Chưa có quyền tải ảnh lên kho lưu trữ. Đăng nhập lại và thử lại.";
   }
   if (code === "storage/quota-exceeded") {
-    return "Kho lưu trữ ảnh đã hết dung lượng. Liên hệ Quản trị viên để kiểm tra gói Firebase.";
+    return "Kho lưu trữ ảnh đã hết dung lượng. Liên hệ Quản trị viên để kiểm tra.";
   }
   if (code === "storage/bucket-not-found" || code === "storage/project-not-found" || code === "storage/unknown") {
-    return "Kho lưu trữ ảnh (Firebase Storage) chưa được bật hoặc chưa xuất bản storage.rules trên dự án Firebase.";
+    return "Kho lưu trữ ảnh chưa sẵn sàng. Liên hệ Quản trị viên để kiểm tra cấu hình lưu trữ.";
   }
-  return "Chưa thể tải ảnh minh họa lên máy chủ lưu trữ. Kiểm tra kết nối và cấu hình Firebase Storage.";
+  return "Chưa thể tải ảnh minh họa lên máy chủ lưu trữ. Kiểm tra kết nối mạng và thử lại.";
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Không thể đọc dữ liệu tệp ảnh."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function uploadImageViaApiOrStorage(blobOrFile, { folder, subPrefix = "", filename = "", contentType = "" }) {
+  const mime = String(contentType || blobOrFile?.type || "image/png").toLowerCase();
+  const currentUser = auth?.currentUser;
+
+  if (currentUser && typeof fetch === "function") {
+    try {
+      const idToken = await currentUser.getIdToken();
+      const dataBase64 = await blobToBase64(blobOrFile);
+      const resp = await fetch("/api/upload-image", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          dataBase64,
+          contentType: mime,
+          folder,
+          subPrefix,
+          filename
+        })
+      });
+
+      // Nếu chạy local Vite thuần (không có Vercel serverless API -> 404), chuyển xuống fallback Firebase Storage
+      if (resp.status !== 404) {
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data?.url) {
+          return data.url;
+        }
+        const apiErr = new Error(
+          data?.error || "Không tải được ảnh lên máy chủ lưu trữ. Thử lại sau ít phút."
+        );
+        apiErr.isUploadApiError = true;
+        if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+          apiErr.code = "storage/unauthorized";
+        }
+        throw apiErr;
+      }
+    } catch (err) {
+      if (err?.isUploadApiError) throw err;
+      // Lỗi mạng cục bộ ở môi trường dev -> thử fallback Firebase Storage
+    }
+  }
+
+  let ext = "png";
+  if (mime.includes("svg")) ext = "svg";
+  else if (mime.includes("webp")) ext = "webp";
+  else if (mime.includes("jpeg") || mime.includes("jpg")) ext = "jpg";
+  else if (mime.includes("gif")) ext = "gif";
+
+  const safeName = (filename || `${Date.now()}`).replace(/\.(png|jpe?g|webp|gif|svg)$/i, "");
+  const storagePath = subPrefix
+    ? `${folder}/${subPrefix}/${safeName}.${ext}`
+    : `${folder}/${safeName}.${ext}`;
+  const storageRef = ref(storage, storagePath);
+  await uploadBytes(storageRef, blobOrFile, { contentType: mime });
+  return getDownloadURL(storageRef);
 }
 
 export async function uploadQuestionImageToStorage(examId, qId, file) {
@@ -965,11 +1040,14 @@ export async function uploadQuestionImageToStorage(examId, qId, file) {
   if (file.size > 4 * 1024 * 1024) {
     throw new Error("Ảnh quá lớn (tối đa 4MB).");
   }
-  const ext = (file.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
-  const storageRef = ref(storage, `exam-images/${examId}/${qId}_${Date.now()}.${ext}`);
   try {
-    await uploadBytes(storageRef, file, { contentType: file.type });
-    const downloadUrl = await getDownloadURL(storageRef);
+    const finalBlob = await compressImageBlobIfNeeded(file);
+    const downloadUrl = await uploadImageViaApiOrStorage(finalBlob, {
+      folder: "exam-images",
+      subPrefix: examId,
+      filename: `${qId}_${Date.now()}`,
+      contentType: finalBlob.type || file.type
+    });
 
     await updateDoc(doc(db, "exams", examId, "questions", qId), {
       imageUrl: downloadUrl,
@@ -990,12 +1068,14 @@ export async function uploadBankImageToStorage(file) {
   if (file.size > 4 * 1024 * 1024) {
     throw new Error("Ảnh quá lớn (tối đa 4MB).");
   }
-  const ext = (file.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
   const uid = auth.currentUser?.uid || "anonymous";
-  const storageRef = ref(storage, `bank-images/${uid}_${Date.now()}.${ext}`);
   try {
-    await uploadBytes(storageRef, file, { contentType: file.type });
-    return await getDownloadURL(storageRef);
+    const finalBlob = await compressImageBlobIfNeeded(file);
+    return await uploadImageViaApiOrStorage(finalBlob, {
+      folder: "bank-images",
+      filename: `${uid}_${Date.now()}`,
+      contentType: finalBlob.type || file.type
+    });
   } catch (err) {
     throw new Error(formatStorageError(err));
   }
@@ -1095,20 +1175,15 @@ export async function uploadImportedQuestionImages(
       try {
         const finalBlob = await compressImageBlobIfNeeded(q.localImageBlob);
         const mime = String(finalBlob.type || "image/png");
-        let ext = "png";
-        if (mime.includes("webp")) ext = "webp";
-        else if (mime.includes("jpeg") || mime.includes("jpg")) ext = "jpg";
-        else if (mime.includes("gif")) ext = "gif";
-        else if (mime.includes("svg")) ext = "svg";
-
-        const path =
-          target === "exam" && examId
-            ? `exam-images/${examId}/q_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
-            : `bank-images/${uid}_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
-
-        const storageRef = ref(storage, path);
-        await uploadBytes(storageRef, finalBlob, { contentType: mime });
-        const downloadUrl = await getDownloadURL(storageRef);
+        const isExamTarget = target === "exam" && Boolean(examId);
+        const downloadUrl = await uploadImageViaApiOrStorage(finalBlob, {
+          folder: isExamTarget ? "exam-images" : "bank-images",
+          subPrefix: isExamTarget ? examId : "",
+          filename: isExamTarget
+            ? `q_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+            : `${uid}_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          contentType: mime
+        });
 
         list[idx] = {
           ...q,
@@ -1895,7 +1970,13 @@ export async function uploadBrandLogoToStorage(file) {
             ? "image/jpeg"
             : "image/png";
 
-  const storageRef = ref(storage, `brand-assets/logo_${Date.now()}.${ext}`);
-  await uploadBytes(storageRef, file, { contentType });
-  return getDownloadURL(storageRef);
+  try {
+    return await uploadImageViaApiOrStorage(file, {
+      folder: "brand-assets",
+      filename: `logo_${Date.now()}`,
+      contentType
+    });
+  } catch (err) {
+    throw new Error(formatStorageError(err));
+  }
 }

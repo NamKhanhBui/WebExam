@@ -1693,7 +1693,7 @@ export function TeacherPanel({ token, me, refresh }) {
       revokeQuestionsPreviewUrls(importedQuestions);
       if (failedImages > 0) {
         toast.warning(
-          `Đã phát hành đề thi nhưng chưa tải được ${failedImages} hình minh họa do kho lưu trữ ảnh chưa được kích hoạt. Liên hệ Quản trị viên để bật Firebase Storage.`
+          `Đã phát hành đề thi nhưng chưa tải được ${failedImages} hình minh họa. Mở phần Sửa & cài đặt đề thi để tải lại ảnh cho các câu còn thiếu.`
         );
       } else {
         toast.success("Đã phát hành đề thi.");
@@ -2331,7 +2331,7 @@ export function QuestionBankManager({ token, me }) {
       revokeQuestionsPreviewUrls(previewQuestions);
       if (uploadResult.failedCount > 0) {
         toast.warning(
-          `Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}, nhưng chưa tải được ${uploadResult.failedCount} hình minh họa do kho lưu trữ ảnh chưa được kích hoạt.`
+          `Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}, nhưng chưa tải được ${uploadResult.failedCount} hình minh họa. Mở từng câu để tải lại ảnh.`
         );
       } else {
         toast.success(`Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
