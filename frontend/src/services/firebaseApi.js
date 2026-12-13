@@ -25,11 +25,18 @@ import {
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { auth, db, storage, getSecondaryAuth, isFirebaseConfigured } from "../firebase";
 import { sanitizeShortAnswer } from "../constants/thpt2018";
+import {
+  splitQuestionForStorage,
+  stripQuestionToPublic,
+  extractAnswerKeyFromQuestion,
+  mergeQuestionsWithAnswerKeys,
+  gradeQuestionsGdpt2018Server
+} from "../../api/_examLogic.js";
 
 function assertReady() {
   if (!isFirebaseConfigured || !auth || !db || !storage) {
     throw new Error(
-      "Chưa cấu hình Firebase SDK. Vui lòng điền các khóa VITE_FIREBASE_* vào tệp frontend/.env."
+      "Hệ thống chưa được kết nối máy chủ dữ liệu. Liên hệ Quản trị viên để hoàn tất cấu hình."
     );
   }
 }
@@ -94,18 +101,18 @@ function formatAuthError(err) {
     code === "auth/wrong-password" ||
     code === "auth/user-not-found"
   ) {
-    return "Sai tài khoản hoặc mật khẩu, vui lòng kiểm tra lại.";
+    return "Sai tên đăng nhập hoặc mật khẩu. Kiểm tra lại thông tin và thử đăng nhập lại.";
   }
   if (code === "auth/email-already-in-use") {
-    return "Email hoặc tên đăng nhập này đã được đăng ký.";
+    return "Email hoặc tên đăng nhập này đã được đăng ký. Dùng thông tin khác hoặc đăng nhập.";
   }
   if (code === "auth/weak-password") {
     return "Mật khẩu cần tối thiểu 6 ký tự.";
   }
   if (code === "auth/too-many-requests") {
-    return "Thử đăng nhập quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.";
+    return "Thử đăng nhập quá nhiều lần. Đợi ít phút rồi thử lại.";
   }
-  return err?.message || "Đã xảy ra lỗi kết nối Firebase.";
+  return err?.message || "Không thể kết nối máy chủ đăng nhập. Kiểm tra mạng và thử lại.";
 }
 
 // --- 1. FIREBASE AUTHENTICATION & USERS ---
@@ -113,16 +120,16 @@ function formatAuthError(err) {
 export async function resolveEmailFromIdentifier(identifier) {
   assertReady();
   const clean = String(identifier || "").trim();
-  if (!clean) throw new Error("Vui lòng nhập tên đăng nhập hoặc email.");
+  if (!clean) throw new Error("Nhập tên đăng nhập hoặc email để tiếp tục.");
   if (clean.includes("@")) return clean;
 
-  const q = query(collection(db, "users"), where("username", "==", clean));
-  const snap = await getDocs(q);
-  if (!snap.empty) {
-    const data = snap.docs[0].data();
+  const usernameKey = clean.toLowerCase();
+  const mapSnap = await getDoc(doc(db, "usernames", usernameKey));
+  if (mapSnap.exists()) {
+    const data = mapSnap.data();
     if (data?.email) return data.email;
   }
-  return `${clean.toLowerCase()}@thpt.local`;
+  return `${usernameKey}@thpt.local`;
 }
 
 export async function fetchUserProfile(uid) {
@@ -151,10 +158,11 @@ export async function loginWithFirebase(identifier, password) {
     const idToken = await cred.user.getIdToken();
     let profile = await fetchUserProfile(cred.user.uid);
     if (!profile) {
+      const derivedUsername = cred.user.email?.split("@")[0] || "user";
       profile = {
         id: cred.user.uid,
         uid: cred.user.uid,
-        username: cred.user.email?.split("@")[0] || "user",
+        username: derivedUsername,
         email: cred.user.email || "",
         full_name: cred.user.displayName || "",
         class_name: "",
@@ -165,6 +173,12 @@ export async function loginWithFirebase(identifier, password) {
         created_at: serverTimestamp(),
         updated_at: serverTimestamp()
       });
+      await setDoc(doc(db, "usernames", derivedUsername.toLowerCase()), {
+        uid: cred.user.uid,
+        username: derivedUsername,
+        email: profile.email,
+        created_at: serverTimestamp()
+      }).catch(() => {});
     }
     return { token: idToken, user: profile };
   } catch (err) {
@@ -178,29 +192,26 @@ export async function registerWithFirebase({
   password,
   full_name,
   class_name,
-  role = "student",
-  invite_code = ""
+  role = "student"
 }) {
   assertReady();
   const cleanUser = String(username || "").trim();
-  const cleanEmail = String(email || "").trim() || `${cleanUser.toLowerCase()}@thpt.local`;
+  const usernameKey = cleanUser.toLowerCase();
+  const cleanEmail = String(email || "").trim() || `${usernameKey}@thpt.local`;
 
   if (!cleanUser || !password || !full_name) {
-    throw new Error("Vui lòng điền đầy đủ họ tên, tên đăng nhập và mật khẩu.");
+    throw new Error("Điền đầy đủ họ tên, tên đăng nhập và mật khẩu.");
   }
 
-  let finalRole = "student";
-  if (role === "teacher") {
-    const expectedCode = import.meta.env.VITE_TEACHER_INVITE_CODE || "GVTHPT2026";
-    if (String(invite_code || "").trim() !== expectedCode) {
-      throw new Error("Mã mời Giáo viên không hợp lệ.");
-    }
-    finalRole = "teacher";
+  if (role !== "student") {
+    throw new Error(
+      "Tài khoản Giáo viên do Quản trị viên cấp. Liên hệ Quản trị viên của trường để được tạo tài khoản."
+    );
   }
 
-  const dupSnap = await getDocs(query(collection(db, "users"), where("username", "==", cleanUser)));
-  if (!dupSnap.empty) {
-    throw new Error("Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.");
+  const dupSnap = await getDoc(doc(db, "usernames", usernameKey));
+  if (dupSnap.exists()) {
+    throw new Error("Tên đăng nhập đã tồn tại. Chọn tên đăng nhập khác.");
   }
 
   try {
@@ -212,11 +223,19 @@ export async function registerWithFirebase({
       email: cleanEmail,
       full_name: String(full_name).trim(),
       class_name: String(class_name || "").trim(),
-      roles: [finalRole],
+      roles: ["student"],
       created_at: serverTimestamp(),
       updated_at: serverTimestamp()
     };
-    await setDoc(doc(db, "users", cred.user.uid), profile);
+    const batch = writeBatch(db);
+    batch.set(doc(db, "users", cred.user.uid), profile);
+    batch.set(doc(db, "usernames", usernameKey), {
+      uid: cred.user.uid,
+      username: cleanUser,
+      email: cleanEmail,
+      created_at: serverTimestamp()
+    });
+    await batch.commit();
     return { user: { ...profile, created_at: new Date().toISOString() } };
   } catch (err) {
     throw new Error(formatAuthError(err));
@@ -232,7 +251,7 @@ export async function sendFirebasePasswordReset(identifier) {
   try {
     const email = await resolveEmailFromIdentifier(identifier);
     if (email.endsWith("@thpt.local")) {
-      throw new Error("Tài khoản này chưa gắn email thật. Vui lòng liên hệ Admin để đặt lại mật khẩu.");
+      throw new Error("Tài khoản này chưa gắn email thật. Liên hệ Quản trị viên để đặt lại mật khẩu.");
     }
     await sendPasswordResetEmail(auth, email);
     return email;
@@ -283,18 +302,23 @@ export async function listAllUsers() {
 export async function adminCreateUser({ role, full_name, class_name, username, email, password }) {
   assertReady();
   const cleanUser = String(username || "").trim();
-  const cleanEmail = String(email || "").trim() || `${cleanUser.toLowerCase()}@thpt.local`;
+  const usernameKey = cleanUser.toLowerCase();
+  const cleanEmail = String(email || "").trim() || `${usernameKey}@thpt.local`;
 
-  const dupSnap = await getDocs(query(collection(db, "users"), where("username", "==", cleanUser)));
-  if (!dupSnap.empty) {
-    throw new Error("Tên đăng nhập đã tồn tại.");
+  const [mapSnap, dupSnap] = await Promise.all([
+    getDoc(doc(db, "usernames", usernameKey)),
+    getDocs(query(collection(db, "users"), where("username", "==", cleanUser)))
+  ]);
+  if (mapSnap.exists() || !dupSnap.empty) {
+    throw new Error("Tên đăng nhập đã tồn tại. Chọn tên đăng nhập khác.");
   }
 
   const secAuth = getSecondaryAuth();
   try {
     const cred = await createUserWithEmailAndPassword(secAuth, cleanEmail, password);
     const uid = cred.user.uid;
-    await setDoc(doc(db, "users", uid), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "users", uid), {
       id: uid,
       uid,
       username: cleanUser,
@@ -305,6 +329,13 @@ export async function adminCreateUser({ role, full_name, class_name, username, e
       created_at: serverTimestamp(),
       updated_at: serverTimestamp()
     });
+    batch.set(doc(db, "usernames", usernameKey), {
+      uid,
+      username: cleanUser,
+      email: cleanEmail,
+      created_at: serverTimestamp()
+    });
+    await batch.commit();
     await signOut(secAuth);
     return uid;
   } catch (err) {
@@ -322,7 +353,15 @@ export async function adminUpdateUserRole(uid, newRole) {
 
 export async function adminDeleteUser(uid) {
   assertReady();
-  await deleteDoc(doc(db, "users", uid));
+  const userRef = doc(db, "users", uid);
+  const snap = await getDoc(userRef);
+  const username = snap.exists() ? String(snap.data()?.username || "").trim() : "";
+  const batch = writeBatch(db);
+  batch.delete(userRef);
+  if (username) {
+    batch.delete(doc(db, "usernames", username.toLowerCase()));
+  }
+  await batch.commit();
 }
 
 // --- 2. EXAMS & QUESTIONS (FIRESTORE) ---
@@ -364,57 +403,55 @@ export async function createExam(payload) {
 
 export async function addQuestionsBatchToExam(examId, questions) {
   assertReady();
-  const batch = writeBatch(db);
   const qCol = collection(db, "exams", examId, "questions");
+  const kCol = collection(db, "exams", examId, "answer_keys");
 
   const existingSnap = await getDocs(qCol);
   let order = existingSnap.size;
   const allForCount = existingSnap.docs.map((d) => d.data());
 
-  for (const rawQ of questions || []) {
-    order += 1;
-    const qRef = doc(qCol);
-    const qType = rawQ.question_type || "multiple_choice";
-    const opts = Array.isArray(rawQ.options)
-      ? rawQ.options.map((o, idx) => ({
-          id: o.id || `${qRef.id}_opt_${o.code || idx}`,
-          code: o.code || String.fromCharCode(65 + idx),
-          text: o.text || "",
-          is_correct: Boolean(o.is_correct)
-        }))
-      : [];
-    const svg = rawQ.svgCode ?? rawQ.svg_code ?? null;
-    const img = rawQ.imageUrl ?? rawQ.image_url ?? null;
-    const note = rawQ.imageNote ?? rawQ.image_note ?? null;
+  const list = Array.isArray(questions) ? questions : [];
+  // Chunk to stay well under Firestore's 500 writes/batch limit (2 writes per question)
+  const CHUNK_SIZE = 200;
+  for (let start = 0; start < list.length; start += CHUNK_SIZE) {
+    const chunk = list.slice(start, start + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const rawQ of chunk) {
+      order += 1;
+      const qRef = doc(qCol);
+      const kRef = doc(kCol, qRef.id);
+      const { publicQuestion, answerKey } = splitQuestionForStorage(rawQ, qRef.id, order);
 
-    const item = {
-      passage: rawQ.passage ? String(rawQ.passage).trim() : null,
-      text: String(rawQ.text || "").trim(),
-      question_type: qType,
-      points: qType === "true_false" ? 1.0 : qType === "short_answer" ? 0.5 : 0.25,
-      order_index: order,
-      options: opts,
-      short_answer: qType === "short_answer" ? sanitizeShortAnswer(rawQ.short_answer || "") : null,
-      explanation: rawQ.explanation ?? null,
-      svgCode: svg,
-      svg_code: svg,
-      imageUrl: img,
-      image_url: img,
-      imageNote: note,
-      image_note: note,
-      created_at: serverTimestamp()
-    };
-    batch.set(qRef, item);
-    allForCount.push(item);
+      batch.set(qRef, {
+        ...publicQuestion,
+        created_at: serverTimestamp(),
+        updated_at: serverTimestamp()
+      });
+      batch.set(kRef, {
+        ...answerKey,
+        updated_at: serverTimestamp()
+      });
+      allForCount.push(publicQuestion);
+    }
+
+    const isLastChunk = start + CHUNK_SIZE >= list.length;
+    if (isLastChunk) {
+      const counts = countParts(allForCount);
+      batch.update(doc(db, "exams", examId), {
+        ...counts,
+        updated_at: serverTimestamp()
+      });
+    }
+    await batch.commit();
   }
 
-  const counts = countParts(allForCount);
-  batch.update(doc(db, "exams", examId), {
-    ...counts,
-    updated_at: serverTimestamp()
-  });
-
-  await batch.commit();
+  if (list.length === 0) {
+    const counts = countParts(allForCount);
+    await updateDoc(doc(db, "exams", examId), {
+      ...counts,
+      updated_at: serverTimestamp()
+    });
+  }
 }
 
 export async function getExamForStudent(examId) {
@@ -425,25 +462,10 @@ export async function getExamForStudent(examId) {
   const qSnap = await getDocs(
     query(collection(db, "exams", examId, "questions"), orderBy("order_index", "asc"))
   );
-  const questions = qSnap.docs.map((d) => {
-    const q = normalizeQuestionDoc(d.id, d.data());
-    return {
-      id: q.id,
-      passage: q.passage,
-      text: q.text,
-      question_type: q.question_type,
-      points: q.points,
-      order_index: q.order_index,
-      svgCode: q.svgCode,
-      imageUrl: q.imageUrl,
-      image_url: q.imageUrl,
-      options: q.options.map((o) => ({
-        id: o.id,
-        code: o.code,
-        text: o.text
-      }))
-    };
-  });
+  const questions = qSnap.docs.map((d) => ({
+    id: d.id,
+    ...stripQuestionToPublic(d.data(), d.id)
+  }));
 
   return {
     exam: { id: examSnap.id, ...examSnap.data() },
@@ -456,22 +478,91 @@ export async function getExamWithAnswers(examId) {
   const examSnap = await getDoc(doc(db, "exams", examId));
   if (!examSnap.exists()) throw new Error("Không tìm thấy đề thi.");
 
-  const qSnap = await getDocs(
-    query(collection(db, "exams", examId, "questions"), orderBy("order_index", "asc"))
-  );
-  const questions = qSnap.docs.map((d) => normalizeQuestionDoc(d.id, d.data()));
+  const [qSnap, kSnap] = await Promise.all([
+    getDocs(query(collection(db, "exams", examId, "questions"), orderBy("order_index", "asc"))),
+    getDocs(collection(db, "exams", examId, "answer_keys"))
+  ]);
+
+  const publicQuestions = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const answerKeysById = {};
+  kSnap.docs.forEach((d) => {
+    answerKeysById[d.id] = d.data();
+  });
+
+  const questions = mergeQuestionsWithAnswerKeys(publicQuestions, answerKeysById);
   return {
     exam: { id: examSnap.id, ...examSnap.data() },
     questions
   };
 }
 
+const SECRET_QUESTION_FIELDS = new Set([
+  "short_answer",
+  "explanation",
+  "imageNote",
+  "image_note",
+  "options_key"
+]);
+
 export async function updateExamQuestionField(examId, qId, patch) {
   assertReady();
-  await updateDoc(doc(db, "exams", examId, "questions", qId), {
-    ...patch,
-    updated_at: serverTimestamp()
-  });
+  const publicPatch = {};
+  const secretPatch = {};
+
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (SECRET_QUESTION_FIELDS.has(k)) {
+      secretPatch[k] = v;
+    } else if (k === "options" && Array.isArray(v)) {
+      publicPatch.options = v.map((o, idx) => ({
+        id: o.id || `${qId}_opt_${o.code || idx}`,
+        code: o.code || String.fromCharCode(65 + idx),
+        text: String(o.text ?? "")
+      }));
+      secretPatch.options_key = v.map((o, idx) => ({
+        id: o.id || `${qId}_opt_${o.code || idx}`,
+        code: o.code || String.fromCharCode(65 + idx),
+        is_correct: Boolean(o.is_correct)
+      }));
+    } else {
+      publicPatch[k] = v;
+    }
+  }
+
+  const tasks = [];
+  if (Object.keys(publicPatch).length > 0) {
+    tasks.push(
+      updateDoc(doc(db, "exams", examId, "questions", qId), {
+        ...publicPatch,
+        updated_at: serverTimestamp()
+      })
+    );
+  }
+  if (Object.keys(secretPatch).length > 0) {
+    const kRef = doc(db, "exams", examId, "answer_keys", qId);
+    const [kSnap, qSnap] = await Promise.all([
+      getDoc(kRef),
+      getDoc(doc(db, "exams", examId, "questions", qId))
+    ]);
+    const baseKey = kSnap.exists()
+      ? kSnap.data()
+      : qSnap.exists()
+        ? extractAnswerKeyFromQuestion(qSnap.data(), qId)
+        : { question_type: "multiple_choice", options_key: [], short_answer: null, explanation: null };
+    if ("imageNote" in secretPatch && !("image_note" in secretPatch)) {
+      secretPatch.image_note = secretPatch.imageNote;
+    }
+    if ("image_note" in secretPatch && !("imageNote" in secretPatch)) {
+      secretPatch.imageNote = secretPatch.image_note;
+    }
+    tasks.push(
+      setDoc(kRef, {
+        ...baseKey,
+        ...secretPatch,
+        updated_at: serverTimestamp()
+      })
+    );
+  }
+  await Promise.all(tasks);
 }
 
 export async function updateExamOptionText(examId, qId, optId, newText) {
@@ -479,33 +570,76 @@ export async function updateExamOptionText(examId, qId, optId, newText) {
   const qRef = doc(db, "exams", examId, "questions", qId);
   const snap = await getDoc(qRef);
   if (!snap.exists()) return;
-  const options = (snap.data().options || []).map((o) =>
-    o.id === optId ? { ...o, text: newText } : o
-  );
+  const options = (snap.data().options || []).map((o, idx) => {
+    const id = o.id || `${qId}_opt_${o.code || idx}`;
+    return {
+      id,
+      code: o.code || String.fromCharCode(65 + idx),
+      text: id === optId ? newText : String(o.text ?? "")
+    };
+  });
   await updateDoc(qRef, { options, updated_at: serverTimestamp() });
 }
 
 export async function setExamCorrectOption(examId, qId, optId) {
   assertReady();
   const qRef = doc(db, "exams", examId, "questions", qId);
-  const snap = await getDoc(qRef);
-  if (!snap.exists()) return;
-  const options = (snap.data().options || []).map((o) => ({
-    ...o,
-    is_correct: o.id === optId
-  }));
-  await updateDoc(qRef, { options, updated_at: serverTimestamp() });
+  const kRef = doc(db, "exams", examId, "answer_keys", qId);
+  const [qSnap, kSnap] = await Promise.all([getDoc(qRef), getDoc(kRef)]);
+  if (!qSnap.exists()) return;
+
+  const qData = qSnap.data();
+  const baseKey = kSnap.exists()
+    ? kSnap.data()
+    : extractAnswerKeyFromQuestion(qData, qId);
+
+  const optionsKey = (qData.options || []).map((o, idx) => {
+    const id = o.id || `${qId}_opt_${o.code || idx}`;
+    return {
+      id,
+      code: o.code || String.fromCharCode(65 + idx),
+      is_correct: id === optId
+    };
+  });
+
+  await setDoc(kRef, {
+    ...baseKey,
+    question_type: qData.question_type || baseKey.question_type || "multiple_choice",
+    options_key: optionsKey,
+    updated_at: serverTimestamp()
+  });
 }
 
 export async function setExamTrueFalseOption(examId, qId, optId, isCorrect) {
   assertReady();
   const qRef = doc(db, "exams", examId, "questions", qId);
-  const snap = await getDoc(qRef);
-  if (!snap.exists()) return;
-  const options = (snap.data().options || []).map((o) =>
-    o.id === optId ? { ...o, is_correct: Boolean(isCorrect) } : o
-  );
-  await updateDoc(qRef, { options, updated_at: serverTimestamp() });
+  const kRef = doc(db, "exams", examId, "answer_keys", qId);
+  const [qSnap, kSnap] = await Promise.all([getDoc(qRef), getDoc(kRef)]);
+  if (!qSnap.exists()) return;
+
+  const qData = qSnap.data();
+  const baseKey = kSnap.exists()
+    ? kSnap.data()
+    : extractAnswerKeyFromQuestion(qData, qId);
+  const prevKeyOpts = Array.isArray(baseKey.options_key) ? baseKey.options_key : [];
+
+  const optionsKey = (qData.options || []).map((o, idx) => {
+    const id = o.id || `${qId}_opt_${o.code || idx}`;
+    const code = o.code || ["a", "b", "c", "d"][idx] || "a";
+    const prev = prevKeyOpts.find((ko) => ko.id === id || ko.code === code);
+    return {
+      id,
+      code,
+      is_correct: id === optId ? Boolean(isCorrect) : Boolean(prev?.is_correct ?? o.is_correct)
+    };
+  });
+
+  await setDoc(kRef, {
+    ...baseKey,
+    question_type: "true_false",
+    options_key: optionsKey,
+    updated_at: serverTimestamp()
+  });
 }
 
 export async function updateExamAntiCheat(examId, enabled, maxViolations) {
@@ -521,11 +655,21 @@ export async function updateExamAntiCheat(examId, enabled, maxViolations) {
 
 export async function deleteExam(examId) {
   assertReady();
-  const qSnap = await getDocs(collection(db, "exams", examId, "questions"));
-  const batch = writeBatch(db);
-  qSnap.docs.forEach((d) => batch.delete(d.ref));
-  batch.delete(doc(db, "exams", examId));
-  await batch.commit();
+  const [qSnap, kSnap] = await Promise.all([
+    getDocs(collection(db, "exams", examId, "questions")),
+    getDocs(collection(db, "exams", examId, "answer_keys"))
+  ]);
+  const allRefs = [
+    ...qSnap.docs.map((d) => d.ref),
+    ...kSnap.docs.map((d) => d.ref),
+    doc(db, "exams", examId)
+  ];
+  const CHUNK_SIZE = 450;
+  for (let i = 0; i < allRefs.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    allRefs.slice(i, i + CHUNK_SIZE).forEach((refDoc) => batch.delete(refDoc));
+    await batch.commit();
+  }
 }
 
 // --- 3. FIREBASE STORAGE: UPLOAD HÌNH ẢNH (CTRL + V HOẶC CHỌN FILE) ---
@@ -720,71 +864,7 @@ export async function deleteExamDraft(examId, userId) {
 }
 
 export function gradeQuestionsGdpt2018(questions, answers) {
-  const TF_POINTS = { 0: 0, 1: 0.1, 2: 0.25, 3: 0.5, 4: 1.0 };
-  let rawEarned = 0;
-  let rawMax = 0;
-
-  const breakdown = {
-    multiple_choice: { earned: 0, max: 0, count: 0 },
-    true_false: { earned: 0, max: 0, count: 0 },
-    short_answer: { earned: 0, max: 0, count: 0 }
-  };
-
-  const review = questions.map((q) => {
-    const qType = q.question_type || "multiple_choice";
-    const ans = answers ? answers[q.id] : undefined;
-    let earned = 0;
-    let maxPts = 0.25;
-    let isCorrect = false;
-    let correctCount = 0;
-
-    if (qType === "multiple_choice") {
-      maxPts = 0.25;
-      const correctOpt = (q.options || []).find((o) => o.is_correct);
-      isCorrect = Boolean(correctOpt && ans && String(ans) === String(correctOpt.id));
-      earned = isCorrect ? 0.25 : 0;
-    } else if (qType === "true_false") {
-      maxPts = 1.0;
-      const stuMap = ans && typeof ans === "object" ? ans : {};
-      (q.options || []).forEach((opt) => {
-        if (typeof stuMap[opt.id] === "boolean" && stuMap[opt.id] === Boolean(opt.is_correct)) {
-          correctCount++;
-        }
-      });
-      earned = TF_POINTS[correctCount] ?? 0;
-      isCorrect = correctCount === 4;
-    } else {
-      maxPts = 0.5;
-      const stuNorm = sanitizeShortAnswer(String(ans || "")).replace(",", ".");
-      const keyNorm = sanitizeShortAnswer(String(q.short_answer || "")).replace(",", ".");
-      isCorrect = Boolean(stuNorm && keyNorm && stuNorm === keyNorm);
-      earned = isCorrect ? 0.5 : 0;
-    }
-
-    rawEarned += earned;
-    rawMax += maxPts;
-    breakdown[qType].earned += earned;
-    breakdown[qType].max += maxPts;
-    breakdown[qType].count += 1;
-
-    return {
-      ...q,
-      student_answer: ans ?? null,
-      earned_points: earned,
-      max_points: maxPts,
-      is_correct: isCorrect,
-      correct_sub_count: correctCount
-    };
-  });
-
-  const score = rawMax > 0 ? Math.round((rawEarned / rawMax) * 10 * 100) / 100 : 0;
-  return {
-    score,
-    raw_earned: Math.round(rawEarned * 100) / 100,
-    raw_max: Math.round(rawMax * 100) / 100,
-    breakdown,
-    review
-  };
+  return gradeQuestionsGdpt2018Server(questions, answers);
 }
 
 export async function submitExamAndGrade({
@@ -797,30 +877,89 @@ export async function submitExamAndGrade({
   auto_submitted_reason = null
 }) {
   assertReady();
-  const { exam, questions } = await getExamWithAnswers(exam_id);
-  const graded = gradeQuestionsGdpt2018(questions, answers || {});
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
 
-  const subRef = await addDoc(collection(db, "submissions"), {
-    exam_id,
-    title: exam.title || "",
-    subject: exam.subject || "",
-    grade_level: exam.grade_level || "12",
-    user_id,
-    answers: answers || {},
-    duration_seconds: Number(duration_seconds) || 0,
-    violations: Array.isArray(violations) ? violations : [],
-    violation_count: Number(violation_count) || (Array.isArray(violations) ? violations.length : 0),
-    auto_submitted_reason: auto_submitted_reason || null,
-    score: graded.score,
-    raw_earned: graded.raw_earned,
-    raw_max: graded.raw_max,
-    breakdown: graded.breakdown,
-    review: graded.review,
-    created_at: serverTimestamp()
-  });
+  let idToken = "";
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
 
-  await deleteExamDraft(exam_id, user_id);
-  return { id: subRef.id, score: graded.score };
+  let resp;
+  try {
+    resp = await fetch("/api/submit-exam", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({
+        exam_id,
+        answers: answers || {},
+        duration_seconds: Number(duration_seconds) || 0,
+        violations: Array.isArray(violations) ? violations : [],
+        violation_count:
+          Number(violation_count) || (Array.isArray(violations) ? violations.length : 0),
+        auto_submitted_reason: auto_submitted_reason || null
+      })
+    });
+  } catch {
+    throw new Error(
+      "Chưa gửi được bài làm do kết nối gián đoạn. Câu trả lời đã được lưu nháp; kiểm tra mạng và bấm Nộp bài lại."
+    );
+  }
+
+  // Only allow local fallback in local `vite dev` when serverless API route is absent (404)
+  if (resp.status === 404 && import.meta.env.DEV) {
+    const { exam, questions } = await getExamWithAnswers(exam_id);
+    const graded = gradeQuestionsGdpt2018Server(questions, answers || {});
+    const subRef = await addDoc(collection(db, "submissions"), {
+      exam_id,
+      title: exam.title || "",
+      subject: exam.subject || "",
+      grade_level: exam.grade_level || "12",
+      user_id: user_id || currentUser.uid,
+      answers: answers || {},
+      duration_seconds: Number(duration_seconds) || 0,
+      violations: Array.isArray(violations) ? violations : [],
+      violation_count:
+        Number(violation_count) || (Array.isArray(violations) ? violations.length : 0),
+      auto_submitted_reason: auto_submitted_reason || null,
+      score: graded.score,
+      raw_earned: graded.raw_earned,
+      raw_max: graded.raw_max,
+      correct_count: graded.correct_count,
+      total_questions: graded.total_questions,
+      graded_by: "local_dev",
+      breakdown: graded.breakdown,
+      review: graded.review,
+      created_at: serverTimestamp()
+    });
+    await deleteExamDraft(exam_id, user_id || currentUser.uid);
+    return {
+      id: subRef.id,
+      score: graded.score,
+      correct_count: graded.correct_count,
+      total_questions: graded.total_questions
+    };
+  }
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    if (resp.status === 401) {
+      throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+    }
+    throw new Error(
+      data?.error ||
+        "Chưa gửi được bài làm do kết nối gián đoạn. Câu trả lời đã được lưu nháp; kiểm tra mạng và bấm Nộp bài lại."
+    );
+  }
+
+  return data;
 }
 
 export async function listMySubmissions(userId) {
@@ -916,15 +1055,164 @@ export async function regradeExamSubmissions(examId) {
   const batch = writeBatch(db);
   snap.docs.forEach((d) => {
     const data = d.data();
-    const graded = gradeQuestionsGdpt2018(questions, data.answers || {});
+    const graded = gradeQuestionsGdpt2018Server(questions, data.answers || {});
     batch.update(d.ref, {
       score: graded.score,
       raw_earned: graded.raw_earned,
       raw_max: graded.raw_max,
+      correct_count: graded.correct_count,
+      total_questions: graded.total_questions,
       breakdown: graded.breakdown,
       review: graded.review,
       regraded_at: serverTimestamp()
     });
   });
   await batch.commit();
+}
+
+// --- 6. SECURITY HEALTH CHECK & LEGACY DATA MIGRATION (ADMIN ONLY) ---
+
+export async function getExamSecurityStatus() {
+  try {
+    const resp = await fetch("/api/submit-exam", { method: "GET" });
+    if (!resp.ok) {
+      return {
+        ok: false,
+        serverGradingReady: false,
+        aiParserReady: false,
+        unreachable: true
+      };
+    }
+    const data = await resp.json().catch(() => ({}));
+    return {
+      ok: Boolean(data?.ok),
+      serverGradingReady: Boolean(data?.serverGradingReady),
+      aiParserReady: Boolean(data?.aiParserReady),
+      unreachable: false
+    };
+  } catch {
+    return {
+      ok: false,
+      serverGradingReady: false,
+      aiParserReady: false,
+      unreachable: true
+    };
+  }
+}
+
+function hasLegacySecretFields(qData) {
+  if (!qData || typeof qData !== "object") return false;
+  if (
+    "short_answer" in qData ||
+    "explanation" in qData ||
+    "imageNote" in qData ||
+    "image_note" in qData
+  ) {
+    return true;
+  }
+  if (Array.isArray(qData.options)) {
+    return qData.options.some((o) => o && typeof o === "object" && "is_correct" in o);
+  }
+  return false;
+}
+
+export async function migrateLegacyExamSecurity() {
+  assertReady();
+  let migratedUsers = 0;
+  let migratedExams = 0;
+  let migratedQuestions = 0;
+
+  // 1. Backfill `usernames/{usernameLower}` for existing users
+  const usersSnap = await getDocs(collection(db, "users"));
+  const userDocs = usersSnap.docs;
+  const userWrites = [];
+
+  for (const uDoc of userDocs) {
+    const data = uDoc.data() || {};
+    const username = String(data.username || "").trim();
+    const email = String(data.email || "").trim();
+    if (!username || !email) continue;
+    const key = username.toLowerCase();
+    const mapSnap = await getDoc(doc(db, "usernames", key));
+    if (!mapSnap.exists()) {
+      userWrites.push({
+        ref: doc(db, "usernames", key),
+        payload: {
+          uid: data.uid || uDoc.id,
+          username,
+          email,
+          created_at: serverTimestamp()
+        }
+      });
+    }
+  }
+
+  for (let i = 0; i < userWrites.length; i += 400) {
+    const batch = writeBatch(db);
+    userWrites.slice(i, i + 400).forEach((item) => batch.set(item.ref, item.payload));
+    await batch.commit();
+    migratedUsers += userWrites.slice(i, i + 400).length;
+  }
+
+  // 2. Split legacy `exams/{examId}/questions` -> clean `questions` + secret `answer_keys`
+  const examsSnap = await getDocs(collection(db, "exams"));
+  for (const examDoc of examsSnap.docs) {
+    const examId = examDoc.id;
+    const [qSnap, kSnap] = await Promise.all([
+      getDocs(collection(db, "exams", examId, "questions")),
+      getDocs(collection(db, "exams", examId, "answer_keys"))
+    ]);
+
+    const existingKeys = new Map();
+    kSnap.docs.forEach((d) => existingKeys.set(d.id, d.data()));
+
+    const ops = [];
+    for (const qDoc of qSnap.docs) {
+      const qData = qDoc.data() || {};
+      const hasKeyDoc = existingKeys.has(qDoc.id);
+      const hasLegacySecrets = hasLegacySecretFields(qData);
+
+      if (!hasKeyDoc || hasLegacySecrets) {
+        const mergedKey = hasKeyDoc
+          ? existingKeys.get(qDoc.id)
+          : extractAnswerKeyFromQuestion(qData, qDoc.id);
+        const cleanPublic = stripQuestionToPublic(qData, qDoc.id);
+        if (qData.created_at) {
+          cleanPublic.created_at = qData.created_at;
+        }
+        cleanPublic.updated_at = serverTimestamp();
+
+        ops.push({
+          qRef: qDoc.ref,
+          qPayload: cleanPublic,
+          kRef: doc(db, "exams", examId, "answer_keys", qDoc.id),
+          kPayload: {
+            ...mergedKey,
+            updated_at: serverTimestamp()
+          }
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      for (let i = 0; i < ops.length; i += 200) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 200).forEach((op) => {
+          batch.set(op.kRef, op.kPayload);
+          batch.set(op.qRef, op.qPayload);
+        });
+        await batch.commit();
+      }
+      migratedExams += 1;
+      migratedQuestions += ops.length;
+    }
+  }
+
+  return {
+    totalUsers: userDocs.length,
+    migratedUsers,
+    totalExams: examsSnap.size,
+    migratedExams,
+    migratedQuestions
+  };
 }

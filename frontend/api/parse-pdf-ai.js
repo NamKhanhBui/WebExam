@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
+import { ApiAuthError, verifyAuthUser, requireRole } from "./_firebaseAdmin.js";
 
 const EXAM_JSON_SCHEMA = {
   type: "object",
@@ -65,13 +66,29 @@ function sanitizeShort(val) {
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed" });
+    return res.status(405).json({ error: "Phương thức gửi yêu cầu không được hỗ trợ." });
+  }
+
+  try {
+    const authUser = await verifyAuthUser(req);
+    requireRole(
+      authUser,
+      ["teacher", "admin"],
+      "Tài khoản hiện tại không có quyền dùng trình đọc đề AI. Đăng nhập bằng tài khoản Giáo viên hoặc Quản trị viên."
+    );
+  } catch (err) {
+    if (err instanceof ApiAuthError) {
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
+    return res.status(401).json({
+      error: "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục."
+    });
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return res.status(500).json({
-      error: "Máy chủ chưa cấu hình GEMINI_API_KEY trên Vercel Environment Variables."
+    return res.status(503).json({
+      error: "Trình đọc đề AI chưa được kích hoạt trên máy chủ. Liên hệ Quản trị viên để cấu hình."
     });
   }
 
@@ -80,12 +97,12 @@ export default async function handler(req, res) {
     const { fileBase64, mimeType = "application/pdf", fileName = "de-thi.pdf" } = body;
 
     if (!fileBase64 || typeof fileBase64 !== "string") {
-      return res.status(400).json({ error: "Thiếu dữ liệu tệp PDF gửi lên." });
+      return res.status(400).json({ error: "Thiếu dữ liệu tệp đề thi. Chọn lại tệp và thử lại." });
     }
 
     if (fileBase64.length > 5_600_000) {
       return res.status(413).json({
-        error: "Tệp PDF quá lớn (tối đa ~3,8MB). Vui lòng nén nhẹ PDF trước khi phân tích AI."
+        error: "Tệp vượt giới hạn 3,8 MB của chế độ AI. Nén nhỏ tệp hoặc tách bớt trang rồi tải lên lại."
       });
     }
 
@@ -185,7 +202,7 @@ export default async function handler(req, res) {
   } catch (err) {
     console.error("[parse-pdf-ai] Error:", err);
     return res.status(500).json({
-      error: err?.message || "Lỗi khi phân tích đề thi bằng AI. Vui lòng thử lại."
+      error: "Không thể đọc tệp đề thi bằng AI lúc này. Kiểm tra kết nối và thử lại."
     });
   }
 }

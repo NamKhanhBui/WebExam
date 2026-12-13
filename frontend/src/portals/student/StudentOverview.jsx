@@ -7,20 +7,24 @@ import {
   FileEditIcon,
   ClockHistoryIcon,
   BookOpenIcon,
-  ClockIcon
+  ChevronRightIcon
 } from "../../components/Icons";
 import { EmptyState, ErrorState, TableSkeleton } from "../../components/Feedback";
 
-function formatStructure(ex) {
-  const parts = [];
-  if (Number(ex.mc_count) > 0) parts.push(`${ex.mc_count} câu P.I`);
-  if (Number(ex.tf_count) > 0) parts.push(`${ex.tf_count} câu P.II`);
-  if (Number(ex.sa_count) > 0) parts.push(`${ex.sa_count} câu P.III`);
-  return parts.length > 0 ? parts.join(", ") : `${ex.total_questions || 0} câu`;
+function formatTodayVi() {
+  try {
+    const now = new Date();
+    const weekday = new Intl.DateTimeFormat("vi-VN", { weekday: "long" }).format(now);
+    const day = String(now.getDate()).padStart(2, "0");
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${day}/${month}`;
+  } catch {
+    return "Hôm nay";
+  }
 }
 
 export function StudentOverview({ exams, examsLoading, examsError, onRetryExams }) {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [mySubs, setMySubs] = useState([]);
   const [loadingSubs, setLoadingSubs] = useState(true);
@@ -59,117 +63,241 @@ export function StudentOverview({ exams, examsLoading, examsError, onRetryExams 
     scoredSubs.length > 0
       ? Math.max(...scoredSubs.map((s) => Number(s.score || 0))).toFixed(2)
       : "—";
+
   const attemptedSet = new Set(mySubs.map((s) => s.exam_id));
-  const recentExams = exams.slice(0, 6);
+  const pendingExams = exams.filter((ex) => !attemptedSet.has(ex.id));
+  const todoExams = (pendingExams.length > 0 ? pendingExams : exams).slice(0, 4);
+
+  const examById = {};
+  exams.forEach((ex) => {
+    examById[ex.id] = ex;
+  });
+
+  const recentSubs = mySubs
+    .slice()
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    .slice(0, 4);
 
   return (
     <div className="stack-lg">
-      <div className="page-head">
-        <div className="page-head-copy">
-          <h1>Xin chào, {displayName}</h1>
-          <p className="page-sub">
-            Không gian ôn luyện và kiểm tra định kỳ dành riêng cho học sinh THPT theo cấu trúc đề mới Chương trình GDPT 2018.
-          </p>
+      {/* Greeting Header */}
+      <section className="az-greeting" aria-labelledby="student-greeting">
+        <h1 id="student-greeting" className="az-greeting-title">
+          Xin chào, {displayName}
+        </h1>
+        <p className="az-greeting-sub">
+          {formatTodayVi()} · Bạn có{" "}
+          <span className="num">{examsLoading ? "…" : pendingExams.length}</span> đề chưa làm và{" "}
+          <span className="num">{loadingSubs ? "…" : mySubs.length}</span> lượt đã hoàn thành
+        </p>
+      </section>
+
+      {/* 3-Column Bento Grid */}
+      <section className="az-bento-3" aria-label="Tổng quan học tập">
+        {/* Card 1: Cần làm */}
+        <div className="az-card stack-md">
+          <div className="az-card-head">
+            <div className="row-wrap">
+              <h2>Cần làm</h2>
+              <span className="az-count-pill num">
+                {examsLoading ? "…" : pendingExams.length || exams.length}
+              </span>
+            </div>
+            <Link to="/student/exams" className="az-link-more">
+              <span>Xem tất cả</span>
+              <ChevronRightIcon size={15} />
+            </Link>
+          </div>
+
+          {examsLoading ? (
+            <TableSkeleton rows={3} cols={2} />
+          ) : examsError ? (
+            <ErrorState message={examsError} onRetry={onRetryExams} />
+          ) : todoExams.length === 0 ? (
+            <EmptyState
+              icon={<BookOpenIcon size={22} />}
+              title="Chưa có đề thi nào đang mở"
+              description="Giáo viên bộ môn hiện chưa phát hành đề kiểm tra mới."
+            />
+          ) : (
+            <div className="az-task-list">
+              {todoExams.map((ex, idx) => {
+                const done = attemptedSet.has(ex.id);
+                return (
+                  <div key={ex.id} className="az-task-row">
+                    <span
+                      className={`az-task-icon ${idx === 0 ? "is-amber" : "is-blue"}`}
+                      aria-hidden="true"
+                    >
+                      <FileEditIcon size={18} />
+                    </span>
+                    <div className="az-task-body">
+                      <strong className="az-task-title" title={ex.title}>
+                        {ex.title}
+                      </strong>
+                      <span className="az-task-meta num">
+                        {ex.subject || "Toán"} · {getGradeLabel(ex.grade_level)} · {ex.duration}{" "}
+                        phút
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="az-pill-btn"
+                      onClick={() => navigate(`/student/exams/${ex.id}/take`)}
+                    >
+                      {done ? "Làm lại" : "Làm bài"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <div className="page-actions">
-          <Link to="/student/exams" className="btn btn-primary">
-            <FileEditIcon size={16} />
-            <span>Vào phòng luyện đề</span>
-          </Link>
-          <Link to="/student/history" className="btn btn-secondary">
-            <ClockHistoryIcon size={16} />
-            <span>Bảng điểm cá nhân</span>
-          </Link>
-        </div>
-      </div>
+        {/* Card 2: Tự ôn luyện 3 bước */}
+        <div className="az-card az-steps-card">
+          <div className="stack-xs">
+            <h2>Tự luyện chuẩn 2018</h2>
+            <p className="page-sub">Luyện đề trực tuyến theo 3 bước gọn trên Phiếu trả lời.</p>
+          </div>
 
-      <section aria-label="Tiến độ học tập cá nhân" className="stat-strip">
-        <div className="stat-cell">
-          <span className="stat-label">Đề thi đang mở</span>
-          <strong className="stat-value">{examsLoading ? "…" : exams.length}</strong>
-          <span className="stat-note">Sẵn sàng làm bài</span>
+          <ol className="az-step-list">
+            <li className="az-step-item">
+              <span className="az-step-num num" aria-hidden="true">
+                1
+              </span>
+              <div className="az-step-copy">
+                <strong>Chọn khối lớp</strong>
+                <span>Khối 10, 11, 12 hoặc Ôn thi TN THPT</span>
+              </div>
+            </li>
+            <li className="az-step-item">
+              <span className="az-step-num num" aria-hidden="true">
+                2
+              </span>
+              <div className="az-step-copy">
+                <strong>Chọn môn và đề thi</strong>
+                <span>Đủ 3 phần: 4 lựa chọn, Đúng/Sai và Trả lời ngắn</span>
+              </div>
+            </li>
+            <li className="az-step-item">
+              <span className="az-step-num num" aria-hidden="true">
+                3
+              </span>
+              <div className="az-step-copy">
+                <strong>Nộp bài và xem lời giải</strong>
+                <span>Quy đổi thang điểm 10, đối chiếu đáp án từng ý</span>
+              </div>
+            </li>
+          </ol>
+
+          <Link to="/student/exams" className="btn btn-primary btn-block">
+            Vào phòng luyện đề
+          </Link>
         </div>
-        <div className="stat-cell">
-          <span className="stat-label">Lượt thi hoàn thành</span>
-          <strong className="stat-value">{loadingSubs ? "…" : mySubs.length}</strong>
-          <span className="stat-note">Đã chấm điểm thang 10</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Điểm trung bình</span>
-          <strong className="stat-value">{loadingSubs ? "…" : avgScore}</strong>
-          <span className="stat-note">Trên các bài đã nộp</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Điểm cao nhất</span>
-          <strong className="stat-value">{loadingSubs ? "…" : bestScore}</strong>
-          <span className="stat-note">Thành tích cá nhân</span>
+
+        {/* Card 3: Right stack (Dark Cobalt stats banner + History quick card) */}
+        <div className="az-bento-side stack-md">
+          <div className="az-feature-banner">
+            <span className="az-feature-kicker">Thành tích cá nhân</span>
+            <h2 className="az-feature-title num">
+              {loadingSubs
+                ? "Đang tải điểm…"
+                : scoredSubs.length > 0
+                ? `Điểm TB: ${avgScore} / 10`
+                : "Sẵn sàng bài thi đầu tiên"}
+            </h2>
+            <p className="az-feature-desc num">
+              {scoredSubs.length > 0
+                ? `Điểm cao nhất: ${bestScore} · ${exams.length} đề đang mở trên hệ thống.`
+                : `Hiện có ${exams.length} đề thi chuẩn GDPT 2018 đang mở.`}
+            </p>
+            <Link to="/student/history" className="az-banner-btn">
+              Xem bảng điểm
+            </Link>
+          </div>
+
+          <Link to="/student/history" className="az-compact-card">
+            <span className="az-task-icon is-amber" aria-hidden="true">
+              <ClockHistoryIcon size={18} />
+            </span>
+            <div className="az-task-body">
+              <strong className="az-task-title num">
+                {loadingSubs ? "…" : `${mySubs.length} bài đã hoàn thành`}
+              </strong>
+              <span className="az-task-meta">Xem lại đáp án từng phần hoặc tải bảng điểm CSV</span>
+            </div>
+            <ChevronRightIcon size={18} className="az-chevron" />
+          </Link>
         </div>
       </section>
 
-      <section className="stack-md" aria-labelledby="student-recent-heading">
-        <div className="auth-row">
-          <h2 id="student-recent-heading">Đề thi mới phát hành</h2>
-          <Link to="/student/exams" className="text-action">
-            Xem tất cả đề thi
+      {/* Bottom Wide Card: Tiếp tục học / Kết quả gần đây */}
+      <section className="az-card stack-md" aria-labelledby="student-recent-history">
+        <div className="az-card-head">
+          <h2 id="student-recent-history">Tiếp tục ôn tập</h2>
+          <Link to="/student/history" className="az-link-more">
+            <span>Tất cả kết quả</span>
+            <ChevronRightIcon size={15} />
           </Link>
         </div>
 
-        {examsLoading ? (
-          <TableSkeleton rows={4} cols={4} />
-        ) : examsError ? (
-          <ErrorState message={examsError} onRetry={onRetryExams} />
-        ) : recentExams.length === 0 ? (
-          <EmptyState
-            icon={<BookOpenIcon size={24} />}
-            title="Chưa có đề thi nào được mở"
-            description="Giáo viên bộ môn hiện chưa phát hành đề kiểm tra mới."
-          />
+        {loadingSubs ? (
+          <TableSkeleton rows={3} cols={4} />
+        ) : recentSubs.length === 0 ? (
+          <div className="az-empty-inline">
+            <p className="page-sub">Chưa có bài thi nào được nộp.</p>
+          </div>
         ) : (
-          <div className="surface-card table-wrapper">
+          <div className="table-wrapper">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Tên đề kiểm tra / luyện thi</th>
-                  <th>Khối & Môn</th>
-                  <th>Cấu trúc câu hỏi</th>
-                  <th>Thời gian</th>
-                  <th className="cell-end">Vào thi</th>
+                  <th>Đề thi</th>
+                  <th>Khối &amp; Môn</th>
+                  <th>Thời gian nộp</th>
+                  <th className="cell-center">Điểm</th>
+                  <th className="cell-end">Thao tác</th>
                 </tr>
               </thead>
               <tbody>
-                {recentExams.map((ex) => {
-                  const done = attemptedSet.has(ex.id);
+                {recentSubs.map((sub) => {
+                  const ex = examById[sub.exam_id];
                   return (
-                    <tr key={ex.id}>
+                    <tr key={sub.id}>
                       <td>
-                        <strong>{ex.title}</strong>
+                        <strong>{ex?.title || "Đề thi đã gỡ"}</strong>
                       </td>
                       <td>
-                        <div className="row-wrap">
-                          <span className="tag tag-accent">{getGradeLabel(ex.grade_level)}</span>
-                          <span className="tag">{ex.subject || "Toán"}</span>
-                          {ex.anti_cheat_enabled ? (
-                            <span className="tag tag-warning">Giám sát thi</span>
-                          ) : null}
-                          {done ? <span className="tag tag-success">Đã làm</span> : null}
-                        </div>
+                        {ex ? (
+                          <div className="row-wrap">
+                            <span className="tag tag-accent">{getGradeLabel(ex.grade_level)}</span>
+                            <span className="tag">{ex.subject || "Toán"}</span>
+                          </div>
+                        ) : (
+                          "—"
+                        )}
                       </td>
-                      <td className="cell-num">{formatStructure(ex)}</td>
                       <td className="cell-num">
-                        <span className="row-wrap">
-                          <ClockIcon size={14} />
-                          <span>{ex.duration} phút</span>
+                        {new Date(sub.created_at).toLocaleString("vi-VN")}
+                      </td>
+                      <td className="cell-center cell-num">
+                        <span className="tag tag-success">
+                          {sub.score !== null && sub.score !== undefined
+                            ? Number(sub.score).toFixed(2)
+                            : "—"}
                         </span>
                       </td>
                       <td className="cell-end">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => navigate(`/student/exams/${ex.id}/take`)}
-                        >
-                          {done ? "Làm lại" : "Làm bài"}
-                        </button>
+                        {ex ? (
+                          <button
+                            type="button"
+                            className="az-pill-btn"
+                            onClick={() => navigate(`/student/exams/${ex.id}/take`)}
+                          >
+                            Làm lại
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                   );

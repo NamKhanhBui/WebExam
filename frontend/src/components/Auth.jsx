@@ -86,12 +86,12 @@ export function Login() {
     <main className="auth-shell">
       <div className="surface-card auth-panel">
         <div className="auth-header">
-          <div className="row-wrap">
-            <span className="brand-mark">
+          <Link to="/" className="auth-brand-link" aria-label="Về trang chủ Hệ thống Thi THPT 2018">
+            <span className="brand-mark" aria-hidden="true">
               <GraduationCapIcon size={18} />
             </span>
             <span className="brand-text">Hệ thống Thi THPT 2018</span>
-          </div>
+          </Link>
           <h1>Đăng nhập hệ thống</h1>
           <p className="page-sub">
             Hệ thống tự động nhận diện vai trò và chuyển bạn về đúng phân khu: Học sinh (/student), Giáo viên (/teacher) hoặc Quản trị (/admin).
@@ -292,7 +292,7 @@ export function Register() {
     setError("");
 
     if (!form.u.trim() || !form.fn.trim() || !form.email.trim() || !form.p) {
-      setError("Vui lòng điền đầy đủ họ tên, tên đăng nhập, email và mật khẩu.");
+      setError("Điền đầy đủ họ tên, tên đăng nhập, email và mật khẩu.");
       return;
     }
 
@@ -306,8 +306,10 @@ export function Register() {
       return;
     }
 
-    if (isTeacherReg && !form.inviteCode.trim()) {
-      setError("Vui lòng nhập Mã mời giáo viên do nhà trường cấp.");
+    if (isTeacherReg) {
+      setError(
+        "Tài khoản Giáo viên do Quản trị viên cấp. Liên hệ Quản trị viên của trường để được tạo tài khoản."
+      );
       return;
     }
 
@@ -319,14 +321,9 @@ export function Register() {
         email: form.email.trim(),
         full_name: form.fn.trim(),
         class_name: form.cls.trim(),
-        role: isTeacherReg ? "teacher" : "student",
-        invite_code: isTeacherReg ? form.inviteCode.trim() : ""
+        role: "student"
       });
-      toast.success(
-        isTeacherReg
-          ? "Đăng ký tài khoản Giáo viên thành công."
-          : "Đăng ký tài khoản Học sinh thành công."
-      );
+      toast.success("Đã tạo tài khoản Học sinh.");
       navigate("/login", { replace: true });
     } catch (err) {
       const msg = err?.message || "Không thể đăng ký. Tên đăng nhập hoặc email đã được sử dụng.";
@@ -340,12 +337,12 @@ export function Register() {
     <main className="auth-shell">
       <div className="surface-card auth-panel">
         <div className="auth-header">
-          <div className="row-wrap">
-            <span className="brand-mark">
+          <Link to="/" className="auth-brand-link" aria-label="Về trang chủ Hệ thống Thi THPT 2018">
+            <span className="brand-mark" aria-hidden="true">
               <GraduationCapIcon size={18} />
             </span>
             <span className="brand-text">Hệ thống Thi THPT 2018</span>
-          </div>
+          </Link>
           <h1>{isTeacherReg ? "Đăng ký Giáo viên bộ môn" : "Đăng ký Học sinh THPT"}</h1>
           <p className="page-sub">
             {isTeacherReg

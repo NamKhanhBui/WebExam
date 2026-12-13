@@ -1,20 +1,86 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
-import { listAllUsers, listAllViolations } from "../../services/firebaseApi";
+import {
+  listAllUsers,
+  listAllViolations,
+  getExamSecurityStatus,
+  migrateLegacyExamSecurity
+} from "../../services/firebaseApi";
 import {
   UserIcon,
   FolderIcon,
   DatabaseIcon,
-  ShieldIcon
+  ShieldIcon,
+  BookOpenIcon,
+  ChevronRightIcon,
+  CheckCircleIcon,
+  AlertTriangleIcon,
+  RefreshCwIcon
 } from "../../components/Icons";
-import { EmptyState, TableSkeleton } from "../../components/Feedback";
+import { EmptyState, TableSkeleton, useFeedback } from "../../components/Feedback";
 
 export function AdminOverview({ exams, examsLoading }) {
   const { token, user } = useAuth();
+  const { toast, confirm } = useFeedback();
   const [users, setUsers] = useState([]);
   const [violations, setViolations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [secStatus, setSecStatus] = useState({
+    loading: true,
+    serverGradingReady: false,
+    aiParserReady: false,
+    unreachable: false
+  });
+  const [migrating, setMigrating] = useState(false);
+  const [migrationSummary, setMigrationSummary] = useState(null);
+
+  const loadSecurityStatus = useCallback(async () => {
+    setSecStatus((prev) => ({ ...prev, loading: true }));
+    const res = await getExamSecurityStatus();
+    setSecStatus({
+      loading: false,
+      serverGradingReady: Boolean(res.serverGradingReady),
+      aiParserReady: Boolean(res.aiParserReady),
+      unreachable: Boolean(res.unreachable)
+    });
+  }, []);
+
+  useEffect(() => {
+    loadSecurityStatus();
+  }, [loadSecurityStatus]);
+
+  async function handleMigrateLegacy() {
+    if (migrating) return;
+    const accepted = await confirm({
+      title: "Đồng bộ dữ liệu sang chuẩn bảo mật mới?",
+      description:
+        "Hệ thống sẽ tách đáp án của các đề thi cũ sang vùng bảo mật riêng và cập nhật bảng tra cứu tên đăng nhập. Nội dung câu hỏi và kết quả đã thi được giữ nguyên.",
+      confirmLabel: "Đồng bộ ngay",
+      cancelLabel: "Hủy"
+    });
+    if (!accepted) return;
+
+    setMigrating(true);
+    setMigrationSummary(null);
+    try {
+      const result = await migrateLegacyExamSecurity();
+      setMigrationSummary(result);
+      if (result.migratedExams === 0 && result.migratedUsers === 0) {
+        toast.info("Toàn bộ dữ liệu đề thi và tài khoản đã đạt chuẩn bảo mật mới.");
+      } else {
+        toast.success(
+          `Đã đồng bộ ${result.migratedExams} đề thi (${result.migratedQuestions} câu hỏi) và ${result.migratedUsers} tài khoản.`
+        );
+      }
+    } catch (err) {
+      toast.error(
+        err?.message || "Không thể đồng bộ dữ liệu cũ lúc này. Kiểm tra kết nối và thử lại."
+      );
+    } finally {
+      setMigrating(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -40,6 +106,9 @@ export function AdminOverview({ exams, examsLoading }) {
   const studentCount = users.filter((u) => (u.role || "student") === "student").length;
   const teacherCount = users.filter((u) => u.role === "teacher").length;
   const proctoredExams = exams.filter((e) => e.anti_cheat_enabled).length;
+  const autoSubmittedCount = violations.filter(
+    (v) => v.auto_submitted_reason === "violation_limit"
+  ).length;
   const recentViolations = violations.slice(0, 5);
 
   const usersById = {};
@@ -53,107 +122,185 @@ export function AdminOverview({ exams, examsLoading }) {
 
   return (
     <div className="stack-lg">
-      <div className="page-head">
-        <div className="page-head-copy">
-          <h1>Điều hành hệ thống: {displayName}</h1>
-          <p className="page-sub">
-            Quản trị tập trung tài khoản Giáo viên và Học sinh, kho đề toàn trường, ngân hàng câu hỏi và nhật ký chống gian lận.
-          </p>
+      {/* Dark Cobalt Welcome Banner (Image 2 style) */}
+      <section className="az-welcome-banner" aria-labelledby="admin-welcome">
+        <h1 id="admin-welcome" className="az-welcome-title">
+          Chào mừng trở lại, {displayName}
+        </h1>
+        <p className="az-welcome-sub">
+          Quản trị tài khoản Giáo viên và Học sinh, kho đề toàn trường và nhật ký giám sát phòng thi.
+        </p>
+      </section>
+
+      {/* Group 1: Quản lý hệ thống */}
+      <section className="stack-md" aria-labelledby="admin-group-system">
+        <h2 id="admin-group-system" className="az-group-title">
+          Quản lý hệ thống
+        </h2>
+        <div className="az-tile-grid">
+          <Link to="/admin/users" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <UserIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Tài khoản nhà trường</strong>
+            <span className="az-tile-sub num">
+              {loading ? "…" : `${studentCount} Học sinh · ${teacherCount} Giáo viên`}
+            </span>
+          </Link>
+
+          <Link to="/admin/exams" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <FolderIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Kho đề toàn trường</strong>
+            <span className="az-tile-sub num">
+              {examsLoading ? "…" : `${exams.length} đề · ${proctoredExams} bật giám sát`}
+            </span>
+          </Link>
+
+          <Link to="/admin/question-bank" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <DatabaseIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Ngân hàng câu hỏi</strong>
+            <span className="az-tile-sub">Tra cứu và chỉnh sửa câu hỏi 3 phần</span>
+          </Link>
+
+          <Link to="/admin/violations" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <ShieldIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Nhật ký vi phạm</strong>
+            <span className="az-tile-sub num">
+              {loading ? "…" : `${violations.length} lượt · ${autoSubmittedCount} tự thu bài`}
+            </span>
+          </Link>
+        </div>
+      </section>
+
+      {/* Group 2: Trạng thái bảo mật phòng thi & đồng bộ dữ liệu */}
+      <section className="az-card stack-md" aria-labelledby="admin-security-status">
+        <div className="az-card-head">
+          <div className="stack-xs">
+            <h2 id="admin-security-status">Trạng thái bảo mật phòng thi</h2>
+            <p className="page-sub">
+              Kiểm tra kết nối chấm bài máy chủ, quyền đọc đề AI và đồng bộ dữ liệu cũ sang chuẩn bảo mật mới.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={loadSecurityStatus}
+            disabled={secStatus.loading}
+          >
+            <RefreshCwIcon size={15} />
+            <span>{secStatus.loading ? "Đang kiểm tra…" : "Kiểm tra lại"}</span>
+          </button>
         </div>
 
-        <div className="page-actions">
-          <Link to="/admin/users" className="btn btn-primary">
-            <UserIcon size={16} />
-            <span>Quản lý tài khoản</span>
-          </Link>
-          <Link to="/admin/violations" className="btn btn-secondary">
+        <div className="split-equal">
+          <div className="surface-card stack-xs">
+            <div className="az-card-head">
+              <strong>Chấm bài phía máy chủ</strong>
+              {secStatus.loading ? (
+                <span className="tag">Đang kiểm tra…</span>
+              ) : secStatus.serverGradingReady ? (
+                <span className="tag tag-success">
+                  <CheckCircleIcon size={14} />
+                  <span>Đang bật</span>
+                </span>
+              ) : (
+                <span className="tag tag-warning">
+                  <AlertTriangleIcon size={14} />
+                  <span>Chưa cấu hình khóa máy chủ</span>
+                </span>
+              )}
+            </div>
+            <p className="page-sub">
+              {secStatus.serverGradingReady
+                ? "Đáp án đề thi được khóa ở vùng bảo mật riêng và chấm điểm trực tiếp trên máy chủ."
+                : "Chưa bật chấm bài phía máy chủ. Thêm biến FIREBASE_SERVICE_ACCOUNT_JSON trên Vercel rồi triển khai lại để khóa đáp án đề thi."}
+            </p>
+          </div>
+
+          <div className="surface-card stack-xs">
+            <div className="az-card-head">
+              <strong>Trình đọc đề AI</strong>
+              {secStatus.loading ? (
+                <span className="tag">Đang kiểm tra…</span>
+              ) : secStatus.aiParserReady ? (
+                <span className="tag tag-success">
+                  <CheckCircleIcon size={14} />
+                  <span>Sẵn sàng</span>
+                </span>
+              ) : (
+                <span className="tag tag-warning">
+                  <AlertTriangleIcon size={14} />
+                  <span>Chưa gắn khóa AI</span>
+                </span>
+              )}
+            </div>
+            <p className="page-sub">
+              {secStatus.aiParserReady
+                ? "Đã bật xác thực vai trò Giáo viên và Quản trị viên cho trình đọc đề AI."
+                : "Thêm biến GEMINI_API_KEY trên Vercel rồi triển khai lại để bật trình đọc đề AI."}
+            </p>
+          </div>
+        </div>
+
+        <div className="az-card-head" style={{ flexWrap: "wrap", gap: "12px" }}>
+          <div className="stack-xs">
+            <strong>Đồng bộ dữ liệu cũ</strong>
+            <p className="page-sub">
+              Tách đáp án còn nằm trong đề thi cũ sang vùng bảo mật riêng và bổ sung bảng tra cứu tên đăng nhập.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleMigrateLegacy}
+            disabled={migrating}
+            aria-busy={migrating ? "true" : undefined}
+          >
             <ShieldIcon size={16} />
-            <span>Nhật ký vi phạm</span>
-          </Link>
+            <span>
+              {migrating ? "Đang đồng bộ…" : "Đồng bộ dữ liệu cũ sang chuẩn bảo mật mới"}
+            </span>
+          </button>
         </div>
-      </div>
 
-      <section aria-label="Chỉ số vận hành toàn trường" className="stat-strip">
-        <div className="stat-cell">
-          <span className="stat-label">Tổng tài khoản</span>
-          <strong className="stat-value">{loading ? "…" : users.length}</strong>
-          <span className="stat-note">
-            {studentCount} Học sinh, {teacherCount} Giáo viên
-          </span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Kho đề toàn trường</span>
-          <strong className="stat-value">{examsLoading ? "…" : exams.length}</strong>
-          <span className="stat-note">{proctoredExams} đề đang bật giám sát</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Bài thi có vi phạm</span>
-          <strong className="stat-value">{loading ? "…" : violations.length}</strong>
-          <span className="stat-note">Ghi nhận từ hệ thống giám sát</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Tự động thu bài</span>
-          <strong className="stat-value">
-            {loading
-              ? "…"
-              : violations.filter((v) => v.auto_submitted_reason === "violation_limit").length}
-          </strong>
-          <span className="stat-note">Vượt giới hạn cảnh báo</span>
+        {migrationSummary ? (
+          <div className="surface-card" role="status" aria-live="polite">
+            <p className="page-sub num">
+              Kết quả đồng bộ: đã cập nhật {migrationSummary.migratedExams}/{migrationSummary.totalExams} đề thi ({migrationSummary.migratedQuestions} câu hỏi) và {migrationSummary.migratedUsers}/{migrationSummary.totalUsers} tài khoản.
+            </p>
+          </div>
+        ) : null}
+      </section>
+
+      {/* Group 3: Cài đặt */}
+      <section className="stack-md" aria-labelledby="admin-group-settings">
+        <h2 id="admin-group-settings" className="az-group-title">
+          Tiện ích quản trị
+        </h2>
+        <div className="az-tile-grid">
+          <Link to="/admin/profile" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <BookOpenIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Hồ sơ quản trị</strong>
+            <span className="az-tile-sub">Thông tin tài khoản và bảo mật</span>
+          </Link>
         </div>
       </section>
 
-      <section className="card-grid" aria-label="Phân khu quản trị nhanh">
-        <article className="surface-card exam-item">
-          <div className="stack-xs">
-            <div className="row-wrap">
-              <UserIcon size={18} />
-              <strong>Tài khoản Giáo viên & Học sinh</strong>
-            </div>
-            <p className="page-sub">
-              Tạo mới trực tiếp tài khoản Giáo viên hoặc Học sinh, phân quyền và xuất danh sách CSV toàn trường.
-            </p>
-          </div>
-          <Link to="/admin/users" className="btn btn-secondary btn-block">
-            Mở quản lý tài khoản
-          </Link>
-        </article>
-
-        <article className="surface-card exam-item">
-          <div className="stack-xs">
-            <div className="row-wrap">
-              <FolderIcon size={18} />
-              <strong>Kho đề & Chống gian lận</strong>
-            </div>
-            <p className="page-sub">
-              Kiểm duyệt đề thi các bộ môn, dán ảnh Ctrl + V cho câu thiếu hình, bật/tắt chống gian lận và xem điểm.
-            </p>
-          </div>
-          <Link to="/admin/exams" className="btn btn-secondary btn-block">
-            Mở kho đề nhà trường
-          </Link>
-        </article>
-
-        <article className="surface-card exam-item">
-          <div className="stack-xs">
-            <div className="row-wrap">
-              <DatabaseIcon size={18} />
-              <strong>Ngân hàng câu hỏi chung</strong>
-            </div>
-            <p className="page-sub">
-              Tra cứu, chỉnh sửa và bổ sung câu hỏi chuẩn GDPT 2018 (Phần I, II, III) của tất cả các tổ bộ môn.
-            </p>
-          </div>
-          <Link to="/admin/question-bank" className="btn btn-secondary btn-block">
-            Mở ngân hàng câu hỏi
-          </Link>
-        </article>
-      </section>
-
-      <section className="stack-md" aria-labelledby="admin-recent-violations">
-        <div className="auth-row">
+      {/* Group 3: Cảnh báo vi phạm gần đây */}
+      <section className="az-card stack-md" aria-labelledby="admin-recent-violations">
+        <div className="az-card-head">
           <h2 id="admin-recent-violations">Cảnh báo vi phạm gần đây</h2>
-          <Link to="/admin/violations" className="text-action">
-            Xem toàn bộ nhật ký
+          <Link to="/admin/violations" className="az-link-more">
+            <span>Xem toàn bộ nhật ký</span>
+            <ChevronRightIcon size={15} />
           </Link>
         </div>
 
@@ -166,7 +313,7 @@ export function AdminOverview({ exams, examsLoading }) {
             description="Mọi lượt làm bài gần đây đều tuân thủ quy chế phòng thi."
           />
         ) : (
-          <div className="surface-card table-wrapper">
+          <div className="table-wrapper">
             <table className="data-table">
               <thead>
                 <tr>

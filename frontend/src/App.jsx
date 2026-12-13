@@ -32,8 +32,9 @@ import {
   ExamQuestionEditor
 } from "./pages/Teacher";
 import { ProfileSettings } from "./pages/Profile";
+import { Landing } from "./pages/Landing";
 
-function RootRedirect() {
+function RootLanding() {
   const { token, user, roles, loading } = useAuth();
   if (loading) {
     return (
@@ -41,13 +42,13 @@ function RootRedirect() {
         <div className="surface-card auth-panel stack-sm">
           <div className="skeleton-line w-50 h-20" />
           <div className="skeleton-line w-85 h-16" />
-          <p className="page-sub">Đang chuyển đến cổng tương ứng…</p>
+          <p className="page-sub">Đang kiểm tra phiên đăng nhập…</p>
         </div>
       </main>
     );
   }
-  if (!token || !user) return <Navigate to="/login" replace />;
-  return <Navigate to={getHomeRouteByRole(roles)} replace />;
+  if (token && user) return <Navigate to={getHomeRouteByRole(roles)} replace />;
+  return <Landing />;
 }
 
 function StudentExamTakeRoute() {
@@ -306,9 +307,9 @@ function PortalRoutes() {
         />
       </Route>
 
-      {/* 5. ĐIỀU HƯỚNG MẶC ĐỊNH */}
-      <Route path="/" element={<RootRedirect />} />
-      <Route path="*" element={<RootRedirect />} />
+      {/* 5. TRANG CHỦ CÔNG KHAI & ĐIỀU HƯỚNG MẶC ĐỊNH */}
+      <Route path="/" element={<RootLanding />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

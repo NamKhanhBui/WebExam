@@ -2,6 +2,9 @@
   "functions": {
     "api/parse-pdf-ai.js": {
       "maxDuration": 60
+    },
+    "api/submit-exam.js": {
+      "maxDuration": 30
     }
   },
   "rewrites": [

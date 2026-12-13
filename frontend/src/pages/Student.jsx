@@ -688,14 +688,14 @@ export function ExamReview({ token, submissionId, onClose }) {
                   ) : null}
                 </div>
                 {sec.items.map((q, i) => {
-                  const hasPassage = Boolean(q.passage && String(q.passage).trim());
-                  const showPassage =
-                    hasPassage && (i === 0 || sec.items[i - 1]?.passage !== q.passage);
+                  const passageText = String(q.passage || "").trim();
+                  const prevPassage = i > 0 ? String(sec.items[i - 1]?.passage || "").trim() : "";
+                  const showPassage = Boolean(passageText) && passageText !== prevPassage;
                   let groupEnd = i;
                   if (showPassage) {
                     while (
                       groupEnd + 1 < sec.items.length &&
-                      sec.items[groupEnd + 1]?.passage === q.passage
+                      String(sec.items[groupEnd + 1]?.passage || "").trim() === passageText
                     ) {
                       groupEnd += 1;
                     }
@@ -708,12 +708,12 @@ export function ExamReview({ token, submissionId, onClose }) {
                             <span className="tag tag-accent">Đoạn văn / Ngữ liệu đọc hiểu</span>
                             <span className="page-sub num">
                               {groupEnd > i
-                                ? `Áp dụng cho Câu ${i + 1} đến Câu ${groupEnd + 1}`
-                                : `Áp dụng cho Câu ${i + 1}`}
+                                ? `Đoạn văn áp dụng cho Câu ${i + 1} – Câu ${groupEnd + 1}`
+                                : `Đoạn văn áp dụng cho Câu ${i + 1}`}
                             </span>
                           </div>
                           <div className="passage-box-body">
-                            <MathText text={q.passage} />
+                            <MathText text={passageText} />
                           </div>
                         </section>
                       ) : null}
@@ -988,11 +988,14 @@ export function ExamTake({ token, examId, me, onClose }) {
       if (autoReason === "violation_limit") {
         toast.warning("Vượt quá số lần vi phạm quy chế cho phép. Hệ thống đã tự động thu bài.");
       } else {
-        toast.success(isAuto ? "Hết giờ làm bài. Hệ thống đã tự động thu bài." : "Nộp bài thành công.");
+        toast.success(isAuto ? "Hết giờ làm bài. Hệ thống đã tự động thu bài." : "Đã nộp bài làm.");
       }
       setTimeout(() => onClose(true), 1100);
-    } catch {
-      toast.error("Không thể nộp bài lúc này. Vui lòng kiểm tra kết nối và thử lại.");
+    } catch (err) {
+      toast.error(
+        err?.message ||
+          "Chưa gửi được bài làm do kết nối gián đoạn. Câu trả lời đã được lưu nháp; kiểm tra mạng và bấm Nộp bài lại."
+      );
       setIsSubmitting(false);
     }
   };
@@ -1272,14 +1275,14 @@ export function ExamTake({ token, examId, me, onClose }) {
           {section.items.map((q, i) => {
             const isQFlagged = !!flagged[q.id];
             const st = stateOf(q);
-            const hasPassage = Boolean(q.passage && String(q.passage).trim());
-            const showPassage =
-              hasPassage && (i === 0 || section.items[i - 1]?.passage !== q.passage);
+            const passageText = String(q.passage || "").trim();
+            const prevPassage = i > 0 ? String(section.items[i - 1]?.passage || "").trim() : "";
+            const showPassage = Boolean(passageText) && passageText !== prevPassage;
             let groupEnd = i;
             if (showPassage) {
               while (
                 groupEnd + 1 < section.items.length &&
-                section.items[groupEnd + 1]?.passage === q.passage
+                String(section.items[groupEnd + 1]?.passage || "").trim() === passageText
               ) {
                 groupEnd += 1;
               }
@@ -1292,12 +1295,12 @@ export function ExamTake({ token, examId, me, onClose }) {
                       <span className="tag tag-accent">Đoạn văn / Ngữ liệu đọc hiểu</span>
                       <span className="page-sub num">
                         {groupEnd > i
-                          ? `Áp dụng cho Câu ${i + 1} đến Câu ${groupEnd + 1}`
-                          : `Áp dụng cho Câu ${i + 1}`}
+                          ? `Đoạn văn áp dụng cho Câu ${i + 1} – Câu ${groupEnd + 1}`
+                          : `Đoạn văn áp dụng cho Câu ${i + 1}`}
                       </span>
                     </div>
                     <div className="passage-box-body">
-                      <MathText text={q.passage} />
+                      <MathText text={passageText} />
                     </div>
                   </section>
                 ) : null}

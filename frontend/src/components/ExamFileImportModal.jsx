@@ -1,7 +1,18 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { MathText } from "./MathText";
-import { TrashIcon, UploadIcon, CheckCircleIcon, XIcon, SaveIcon } from "./Icons";
+import { QuestionMedia } from "./QuestionMedia";
+import { useFeedback } from "./Feedback";
 import {
+  TrashIcon,
+  UploadIcon,
+  CheckCircleIcon,
+  XIcon,
+  SaveIcon,
+  AlertTriangleIcon
+} from "./Icons";
+import {
+  GRADE_LEVELS,
+  getGradeLabel,
   getQuestionTypeMeta,
   sanitizeShortAnswer,
   isValidShortAnswerFormat
@@ -14,20 +25,58 @@ const SOURCE_LABELS = {
   inline: "Nhận diện: Dòng Đáp án",
   answer_table: "Nhận diện: Bảng đáp án riêng",
   solution: "Nhận diện: Lời giải chi tiết",
-  ai: "Nhận diện: AI Gemini",
+  ai: "Nhận diện: AI",
   manual: "Đã chỉnh tay",
   missing: "Chưa rõ đáp án"
 };
 
-export function ExamUploadDropzone({ onFileSelected, onAiFileSelected, loading, label, hint }) {
+function extractClipboardImage(event) {
+  const items = event?.clipboardData?.items;
+  if (!items) return null;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind === "file" && it.type && it.type.startsWith("image/")) {
+      return it.getAsFile();
+    }
+  }
+  return null;
+}
+
+function isImageFile(file) {
+  if (!file) return false;
+  const name = String(file.name || "").toLowerCase();
+  const type = String(file.type || "").toLowerCase();
+  return type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(name);
+}
+
+export function ExamUploadDropzone({
+  onFileSelected,
+  onAiFileSelected,
+  loadingMode = null,
+  loading = false,
+  scannedPdfFile = null,
+  onSwitchToAi,
+  label,
+  hint
+}) {
   const [dragging, setDragging] = useState(false);
+
+  const activeMode = loadingMode || (loading ? "local" : null);
+  const isBusy = Boolean(activeMode);
+  const isLocalBusy = activeMode === "local";
+  const isAiBusy = activeMode === "ai";
 
   const handleDrop = (e) => {
     e.preventDefault();
     setDragging(false);
-    if (loading) return;
+    if (isBusy) return;
     const f = e.dataTransfer?.files?.[0];
-    if (f) onFileSelected(f);
+    if (!f) return;
+    if (isImageFile(f) && onAiFileSelected) {
+      onAiFileSelected(f);
+      return;
+    }
+    onFileSelected(f);
   };
 
   return (
@@ -35,24 +84,29 @@ export function ExamUploadDropzone({ onFileSelected, onAiFileSelected, loading, 
       className={`upload-zone ${dragging ? "is-dragging" : ""}`}
       onDragOver={(e) => {
         e.preventDefault();
-        if (!loading) setDragging(true);
+        if (!isBusy) setDragging(true);
       }}
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
     >
       <UploadIcon size={22} />
-      <strong>{label || "Tải đề thi từ tệp Word (.docx) hoặc PDF (.pdf)"}</strong>
+      <strong>{label || "Kéo thả hoặc chọn tệp đề thi Word / PDF"}</strong>
       <p className="page-sub">
         {hint ||
-          "Tự động nhận diện 3 phần GDPT 2018 và mọi kiểu đáp án: dấu *, highlight/tô màu, gạch chân, in đậm, dòng Đáp án hoặc Bảng đáp án riêng cuối đề."}
+          "Tự động tách 3 phần chuẩn GDPT 2018 và nhận diện đáp án từ dấu *, tô nền, gạch chân, màu chữ, dòng Đáp án hoặc bảng đáp án cuối đề."}
       </p>
+
       <div className="row-wrap">
-        <label className="btn btn-secondary btn-sm">
-          <span>{loading ? "Đang phân tích tệp…" : "Chọn tệp .docx / .pdf"}</span>
+        <label
+          className="btn btn-secondary btn-sm"
+          aria-disabled={isBusy ? "true" : undefined}
+          aria-busy={isLocalBusy ? "true" : undefined}
+        >
+          <span>{isLocalBusy ? "Đang đọc tệp…" : "Chọn tệp Word / PDF"}</span>
           <input
             type="file"
             accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            disabled={loading}
+            disabled={isBusy}
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
@@ -62,12 +116,16 @@ export function ExamUploadDropzone({ onFileSelected, onAiFileSelected, loading, 
           />
         </label>
         {onAiFileSelected ? (
-          <label className="btn btn-primary btn-sm">
-            <span>{loading ? "AI đang đọc đề…" : "Đọc PDF / Ảnh bằng AI"}</span>
+          <label
+            className="btn btn-primary btn-sm"
+            aria-disabled={isBusy ? "true" : undefined}
+            aria-busy={isAiBusy ? "true" : undefined}
+          >
+            <span>{isAiBusy ? "AI đang phân tích đề…" : "Đọc PDF scan / Ảnh bằng AI"}</span>
             <input
               type="file"
               accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"
-              disabled={loading}
+              disabled={isBusy}
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";
@@ -78,12 +136,55 @@ export function ExamUploadDropzone({ onFileSelected, onAiFileSelected, loading, 
           </label>
         ) : null}
       </div>
+
+      <ul className="upload-zone-specs">
+        <li>
+          <strong>Đọc nhanh:</strong> tệp <code>.docx</code>, <code>.pdf</code> xuất từ Word/LaTeX (có lớp văn bản).
+        </li>
+        <li>
+          <strong>Đọc bằng AI:</strong> tệp <code>.pdf</code> bản scan, ảnh <code>.png/.jpg/.webp</code> hoặc đề Toán/Lí/Hóa có công thức MathType (tối đa 3,8 MB).
+        </li>
+      </ul>
+
+      {scannedPdfFile && onSwitchToAi ? (
+        <div className="upload-zone-alert" role="alert">
+          <div className="row-wrap">
+            <AlertTriangleIcon size={16} />
+            <span>
+              Tệp <strong>{scannedPdfFile.name}</strong> là bản PDF scan ảnh nên không có lớp văn bản trực tiếp.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={isBusy}
+            onClick={() => onSwitchToAi(scannedPdfFile)}
+          >
+            Đọc tệp này bằng AI
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear }) {
+export function ImportedQuestionsEditor({
+  questions,
+  onChange,
+  fileName,
+  onClear,
+  onUploadImage,
+  focusMissingSignal = 0,
+  validationNotice = ""
+}) {
   const [filterMode, setFilterMode] = useState("all");
+  const [activePasteIdx, setActivePasteIdx] = useState(null);
+  const [uploadingIdx, setUploadingIdx] = useState(null);
+  const [openPassageMap, setOpenPassageMap] = useState({});
+  const [openImageMap, setOpenImageMap] = useState({});
+  const [openExpMap, setOpenExpMap] = useState({});
+  const listRef = useRef(null);
+  const { toast, confirm } = useFeedback();
 
   const mcCount = questions.filter((q) => q.question_type === "multiple_choice").length;
   const tfCount = questions.filter((q) => q.question_type === "true_false").length;
@@ -94,6 +195,21 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
       (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer))
   ).length;
 
+  useEffect(() => {
+    if (missingCount === 0 && filterMode === "missing") {
+      setFilterMode("all");
+    }
+  }, [missingCount, filterMode]);
+
+  useEffect(() => {
+    if (focusMissingSignal > 0 && missingCount > 0) {
+      setFilterMode("missing");
+      if (listRef.current) {
+        listRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+  }, [focusMissingSignal, missingCount]);
+
   const updateAt = (index, updater) => {
     const next = questions.map((item, idx) => (idx === index ? updater(item) : item));
     onChange(next);
@@ -103,8 +219,54 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
     onChange(questions.filter((_, idx) => idx !== index));
   };
 
+  const handleAttachImage = async (index, file) => {
+    if (!file || !onUploadImage) return;
+    setUploadingIdx(index);
+    try {
+      const storageUrl = await onUploadImage(file);
+      updateAt(index, (cur) => ({
+        ...cur,
+        image_url: storageUrl,
+        imageUrl: storageUrl
+      }));
+      toast.success("Đã đính kèm hình minh họa.");
+    } catch (err) {
+      toast.error(err?.message || "Không thể đính kèm hình minh họa. Kiểm tra kết nối và thử lại.");
+    } finally {
+      setUploadingIdx(null);
+    }
+  };
+
+  useEffect(() => {
+    if (activePasteIdx === null || !onUploadImage) return undefined;
+    const onWindowPaste = (e) => {
+      const imgFile = extractClipboardImage(e);
+      if (!imgFile) return;
+      e.preventDefault();
+      handleAttachImage(activePasteIdx, imgFile);
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [activePasteIdx, onUploadImage, questions]);
+
+  const handleRequestClear = async () => {
+    if (!onClear) return;
+    if (questions.length > 0) {
+      const ok = await confirm({
+        title: `Bỏ ${questions.length} câu hỏi đang xem trước?`,
+        description:
+          "Các câu hỏi vừa trích xuất và những chỉnh sửa đáp án chưa lưu sẽ bị xóa.",
+        confirmLabel: "Bỏ danh sách",
+        cancelLabel: "Tiếp tục kiểm tra",
+        variant: "danger"
+      });
+      if (!ok) return;
+    }
+    onClear();
+  };
+
   return (
-    <div className="stack-md">
+    <div className="stack-md" ref={listRef}>
       <div className="well anti-cheat-bar">
         <div className="row-wrap">
           {fileName ? <span className="tag tag-accent">{fileName}</span> : null}
@@ -141,13 +303,19 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
             </div>
           ) : null}
           {onClear ? (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClear}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleRequestClear}>
               <XIcon size={15} />
               <span>Chọn tệp khác</span>
             </button>
           ) : null}
         </div>
       </div>
+
+      {validationNotice && missingCount > 0 ? (
+        <div className="field-error" role="alert">
+          {validationNotice}
+        </div>
+      ) : null}
 
       <div className="stack-sm">
         {questions.map((q, idx) => {
@@ -161,6 +329,15 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
           const prevPassage = idx > 0 ? questions[idx - 1]?.passage : null;
           const hasPassage = Boolean(q.passage && String(q.passage).trim());
           const isSharedWithPrev = hasPassage && prevPassage === q.passage;
+          const noteText = q.image_note || q.imageNote || "";
+          const imgUrl = q.image_url || q.imageUrl || "";
+          const svgCode = q.svg_code || q.svgCode || "";
+          const hasMedia = Boolean(imgUrl || svgCode);
+          const showImageBox = Boolean(noteText || hasMedia || openImageMap[idx]);
+          const isPasteActive = activePasteIdx === idx;
+          const isUploadingImg = uploadingIdx === idx;
+          const hasExplanation = Boolean(q.explanation && String(q.explanation).trim());
+          const showExplanation = Boolean(openExpMap[idx]);
 
           return (
             <article key={idx} className="surface-card stack-sm">
@@ -175,29 +352,86 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                       {isSharedWithPrev ? "Dùng chung đoạn văn phía trên" : "Có đoạn văn đọc hiểu"}
                     </span>
                   ) : null}
+                  {noteText && !hasMedia ? (
+                    <span className="tag tag-warning">Cần bổ sung hình</span>
+                  ) : null}
                   <span className={`tag ${needsAttention ? "tag-warning" : "tag-success"}`}>
-                    {isInvalidSa ? "Cần nhập đáp số (tối đa 4 ký tự)" : sourceLabel}
+                    {isInvalidSa ? "Nhập đáp số Phần III (tối đa 4 ký tự)" : sourceLabel}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={() => removeAt(idx)}
-                  aria-label={`Xóa câu ${idx + 1} khỏi danh sách nhập`}
-                >
-                  <TrashIcon size={16} />
-                </button>
+                <div className="row-wrap">
+                  {!hasPassage && !openPassageMap[idx] ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setOpenPassageMap((prev) => ({ ...prev, [idx]: true }))}
+                    >
+                      + Thêm đoạn văn đọc hiểu
+                    </button>
+                  ) : null}
+                  {onUploadImage && !showImageBox ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setOpenImageMap((prev) => ({ ...prev, [idx]: true }));
+                        setActivePasteIdx(idx);
+                      }}
+                    >
+                      + Chèn hình
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() =>
+                      setOpenExpMap((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                    }
+                  >
+                    {showExplanation
+                      ? "Ẩn lời giải"
+                      : hasExplanation
+                      ? "Xem / sửa lời giải"
+                      : "+ Thêm lời giải"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={() => removeAt(idx)}
+                    aria-label={`Xóa câu ${idx + 1} khỏi danh sách nhập`}
+                  >
+                    <TrashIcon size={16} />
+                  </button>
+                </div>
               </div>
 
-              {hasPassage && !isSharedWithPrev ? (
+              {(hasPassage && !isSharedWithPrev) || openPassageMap[idx] ? (
                 <div className="field">
-                  <label className="field-label" htmlFor={`imp-q-passage-${idx}`}>
-                    Đoạn văn / Ngữ liệu đọc hiểu (áp dụng cho nhóm câu hỏi cùng đoạn)
-                  </label>
+                  <div className="auth-row">
+                    <label className="field-label" htmlFor={`imp-q-passage-${idx}`}>
+                      Đoạn văn / Ngữ liệu đọc hiểu
+                    </label>
+                    {!hasPassage ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() =>
+                          setOpenPassageMap((prev) => {
+                            const next = { ...prev };
+                            delete next[idx];
+                            return next;
+                          })
+                        }
+                      >
+                        Ẩn
+                      </button>
+                    ) : null}
+                  </div>
                   <textarea
                     id={`imp-q-passage-${idx}`}
                     className="field-textarea passage-textarea"
-                    rows={6}
+                    rows={5}
+                    placeholder="Ví dụ: Đọc đoạn thông tin sau và trả lời các câu hỏi từ câu 1 đến câu 4…"
                     value={q.passage || ""}
                     onChange={(e) => {
                       const oldVal = q.passage;
@@ -211,6 +445,9 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                       );
                     }}
                   />
+                  <span className="field-help">
+                    Nội dung chỉnh sửa được áp dụng đồng thời cho các câu dùng chung đoạn văn này.
+                  </span>
                 </div>
               ) : null}
 
@@ -233,11 +470,93 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                 ) : null}
               </div>
 
+              {showImageBox ? (
+                <div
+                  className={`question-image-editor ${isPasteActive ? "is-paste-active" : ""}`}
+                  tabIndex={0}
+                  onFocus={() => setActivePasteIdx(idx)}
+                  onClick={() => setActivePasteIdx(idx)}
+                >
+                  <div className="question-image-actions">
+                    <span className="field-label">
+                      Hình minh họa
+                      {isPasteActive ? " (Đang chọn: nhấn Ctrl + V để dán ảnh)" : ""}
+                    </span>
+                    <div className="row-wrap">
+                      {onUploadImage ? (
+                        <label
+                          className="btn btn-secondary btn-sm"
+                          aria-disabled={isUploadingImg ? "true" : undefined}
+                          aria-busy={isUploadingImg ? "true" : undefined}
+                        >
+                          <UploadIcon size={15} />
+                          <span>
+                            {isUploadingImg
+                              ? "Đang tải ảnh…"
+                              : hasMedia
+                              ? "Thay hình minh họa"
+                              : "Chọn tệp ảnh"}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                            className="sr-only"
+                            disabled={isUploadingImg}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = "";
+                              if (f) handleAttachImage(idx, f);
+                            }}
+                          />
+                        </label>
+                      ) : null}
+                      {hasMedia ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={isUploadingImg}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateAt(idx, (cur) => ({
+                              ...cur,
+                              image_url: null,
+                              imageUrl: null,
+                              svg_code: null,
+                              svgCode: null
+                            }));
+                          }}
+                        >
+                          <TrashIcon size={15} />
+                          <span>Xóa hình</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {noteText ? (
+                    <div className="image-note-hint">
+                      <strong>Đề gốc có hình vẽ:</strong> {noteText} — dán ảnh minh họa tại đây
+                    </div>
+                  ) : null}
+
+                  {hasMedia ? (
+                    <QuestionMedia
+                      question={{ imageUrl: imgUrl, svgCode }}
+                      alt={`Hình minh họa Câu ${idx + 1}`}
+                    />
+                  ) : (
+                    <span className="page-sub">
+                      Bấm vào khung này rồi nhấn Ctrl + V để dán ảnh chụp màn hình, hoặc chọn tệp PNG, JPG, WEBP, SVG.
+                    </span>
+                  )}
+                </div>
+              ) : null}
+
               {q.question_type === "short_answer" ? (
                 <div className="sa-sheet">
                   <div className="sa-input-wrap">
                     <label className="field-label" htmlFor={`imp-sa-${idx}`}>
-                      Đáp số chuẩn Phần III (tối đa 4 ký tự, VD: -2,5 hoặc 1990)
+                      Đáp số Phần III (tối đa 4 ký tự)
                     </label>
                     <input
                       id={`imp-sa-${idx}`}
@@ -245,7 +564,8 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                       inputMode="decimal"
                       maxLength={4}
                       className="field-input num"
-                      placeholder="Nhập đáp số…"
+                      placeholder="Ví dụ: -2,5"
+                      aria-invalid={isInvalidSa ? "true" : undefined}
                       value={q.short_answer || ""}
                       onChange={(e) => {
                         const val = sanitizeShortAnswer(e.target.value);
@@ -257,6 +577,9 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                         }));
                       }}
                     />
+                    <span className="field-help">
+                      Chấp nhận chữ số, dấu âm (-) ở đầu và dấu phẩy thập phân.
+                    </span>
                   </div>
                 </div>
               ) : q.question_type === "true_false" ? (
@@ -360,6 +683,29 @@ export function ImportedQuestionsEditor({ questions, onChange, fileName, onClear
                   ))}
                 </div>
               )}
+
+              {showExplanation ? (
+                <div className="field">
+                  <label className="field-label" htmlFor={`imp-q-exp-${idx}`}>
+                    Lời giải chi tiết (tùy chọn)
+                  </label>
+                  <textarea
+                    id={`imp-q-exp-${idx}`}
+                    className="field-textarea"
+                    rows={3}
+                    placeholder="Ví dụ: Đạo hàm y' = 3x^2 - 3 = 0 ⇔ x = ±1."
+                    value={q.explanation || ""}
+                    onChange={(e) =>
+                      updateAt(idx, (cur) => ({ ...cur, explanation: e.target.value }))
+                    }
+                  />
+                  {/[$\\]/.test(q.explanation || "") ? (
+                    <div className="math-preview-box">
+                      <MathText text={q.explanation} />
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </article>
           );
         })}
@@ -376,9 +722,40 @@ export function ExamFileImportModal({
   onConfirm,
   onCancel,
   saving,
-  confirmLabel = "Lưu vào ngân hàng câu hỏi"
+  confirmLabel = "Lưu vào ngân hàng câu hỏi",
+  subject = "",
+  subjectOptions = [],
+  onChangeSubject,
+  newSubject = "",
+  onChangeNewSubject,
+  gradeLevel = "12",
+  onChangeGradeLevel,
+  onUploadImage,
+  focusMissingSignal = 0,
+  validationNotice = "",
+  subjectError = ""
 }) {
+  const { confirm } = useFeedback();
+
   if (!open) return null;
+
+  const destinationSubject = (newSubject || "").trim() || subject;
+
+  const handleRequestClose = async () => {
+    if (saving) return;
+    if (questions.length > 0) {
+      const ok = await confirm({
+        title: `Bỏ ${questions.length} câu hỏi đang xem trước?`,
+        description:
+          "Các câu hỏi vừa trích xuất và những chỉnh sửa đáp án chưa lưu sẽ bị xóa.",
+        confirmLabel: "Bỏ danh sách",
+        cancelLabel: "Tiếp tục kiểm tra",
+        variant: "danger"
+      });
+      if (!ok) return;
+    }
+    onCancel();
+  };
 
   return (
     <div
@@ -387,22 +764,22 @@ export function ExamFileImportModal({
       aria-modal="true"
       aria-labelledby="import-preview-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onCancel();
+        if (e.target === e.currentTarget) handleRequestClose();
       }}
     >
       <div className="modal-panel">
         <div className="modal-head">
           <div>
-            <h2 id="import-preview-modal-title">Xem trước & kiểm tra đáp án từ tệp</h2>
+            <h2 id="import-preview-modal-title">Xem trước & kiểm tra câu hỏi từ tệp</h2>
             <p className="page-sub">
-              Kiểm tra hoặc điều chỉnh nhanh đáp án trước khi lưu chính thức vào hệ thống.
+              Kiểm tra đáp án, hình minh họa và môn học đích trước khi lưu vào Ngân hàng câu hỏi.
             </p>
           </div>
           <button
             type="button"
             className="btn-icon"
             disabled={saving}
-            onClick={onCancel}
+            onClick={handleRequestClose}
             aria-label="Đóng hộp thoại xem trước"
           >
             <XIcon size={18} />
@@ -410,23 +787,105 @@ export function ExamFileImportModal({
         </div>
 
         <div className="modal-scroll">
+          {onChangeSubject || onChangeGradeLevel ? (
+            <div className="import-dest-bar stack-sm">
+              <div className="split-2">
+                {onChangeSubject ? (
+                  <div className="field">
+                    <label className="field-label" htmlFor="modal-dest-subject">
+                      Môn học lưu vào Ngân hàng câu hỏi
+                    </label>
+                    <select
+                      id="modal-dest-subject"
+                      className="field-select"
+                      value={subject}
+                      aria-invalid={subjectError ? "true" : undefined}
+                      onChange={(e) => onChangeSubject(e.target.value)}
+                    >
+                      <option value="">Chọn môn học…</option>
+                      {subjectOptions.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    {subjectError ? (
+                      <div className="field-error" role="alert">
+                        {subjectError}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {onChangeGradeLevel ? (
+                  <div className="field">
+                    <label className="field-label" htmlFor="modal-dest-grade">
+                      Khối lớp
+                    </label>
+                    <select
+                      id="modal-dest-grade"
+                      className="field-select"
+                      value={gradeLevel}
+                      onChange={(e) => onChangeGradeLevel(e.target.value)}
+                    >
+                      {GRADE_LEVELS.map((g) => (
+                        <option key={g.value} value={g.value}>
+                          {g.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </div>
+
+              {onChangeNewSubject ? (
+                <div className="field">
+                  <label className="field-label" htmlFor="modal-dest-new-subject">
+                    Hoặc tạo tên môn / chuyên đề mới (tùy chọn)
+                  </label>
+                  <input
+                    id="modal-dest-new-subject"
+                    type="text"
+                    className="field-input"
+                    placeholder="Ví dụ: Chuyên đề Hàm số 12"
+                    value={newSubject}
+                    onChange={(e) => onChangeNewSubject(e.target.value)}
+                  />
+                  <span className="field-help">
+                    Để trống nếu lưu vào môn học đã chọn.
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           <ImportedQuestionsEditor
             questions={questions}
             onChange={onChangeQuestions}
             fileName={fileName}
+            onUploadImage={onUploadImage}
+            focusMissingSignal={focusMissingSignal}
+            validationNotice={validationNotice}
           />
         </div>
 
         <div className="modal-head">
-          <span className="page-sub num">Sẵn sàng lưu {questions.length} câu hỏi</span>
+          <div className="row-wrap">
+            <span className="page-sub num">Sẵn sàng lưu {questions.length} câu hỏi</span>
+            {destinationSubject ? (
+              <span className="tag tag-accent">
+                {destinationSubject} · {getGradeLabel(gradeLevel)}
+              </span>
+            ) : null}
+          </div>
           <div className="row-wrap">
             <button
               type="button"
               className="btn btn-secondary"
               disabled={saving}
-              onClick={onCancel}
+              onClick={handleRequestClose}
             >
-              Hủy
+              Đóng
             </button>
             <button
               type="button"

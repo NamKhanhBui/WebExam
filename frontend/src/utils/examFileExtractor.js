@@ -630,10 +630,16 @@ export async function extractFromPdfBuffer(arrayBuffer) {
 
 export async function parseExamFile(file) {
   if (!file) {
-    throw new Error("Vui lòng chọn tệp đề thi (.docx hoặc .pdf).");
+    throw new Error("Chọn tệp Word (.docx) hoặc PDF (.pdf) trước khi tiếp tục.");
   }
   const name = String(file.name || "").toLowerCase();
   const type = String(file.type || "").toLowerCase();
+
+  if (name.endsWith(".doc") && !name.endsWith(".docx")) {
+    throw new Error(
+      "Chưa hỗ trợ định dạng Word 97-2003 (.doc). Mở tệp trong Word và lưu lại dưới dạng .docx hoặc .pdf rồi tải lên."
+    );
+  }
 
   const isPdf = name.endsWith(".pdf") || type === "application/pdf";
   const isDocx =
@@ -641,7 +647,9 @@ export async function parseExamFile(file) {
     type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
   if (!isPdf && !isDocx) {
-    throw new Error("Chỉ hỗ trợ tệp Word (.docx) hoặc PDF (.pdf). Tệp .doc cũ vui lòng lưu sang .docx hoặc .pdf.");
+    throw new Error(
+      "Định dạng tệp chưa hỗ trợ. Chọn tệp Word (.docx), PDF (.pdf), hoặc dùng 'Đọc PDF scan / Ảnh bằng AI' cho ảnh chụp đề (.png, .jpg, .webp)."
+    );
   }
 
   const arrayBuffer = await file.arrayBuffer();
@@ -655,9 +663,11 @@ export async function parseExamFile(file) {
     extracted.pdfMeta.totalPages > 0 &&
     extracted.pdfMeta.textPages === 0
   ) {
-    throw new Error(
-      "Tệp PDF này là bản chụp/scan ảnh (không có lớp văn bản). Vui lòng dùng tệp PDF xuất từ Word/LaTeX hoặc chuyển OCR sang .docx."
+    const scanErr = new Error(
+      "Tệp PDF này là bản scan hoặc ảnh chụp nên không có lớp văn bản trực tiếp. Chọn 'Đọc PDF scan / Ảnh bằng AI' để trích xuất câu hỏi tự động."
     );
+    scanErr.code = "PDF_SCANNED_IMAGE";
+    throw scanErr;
   }
 
   const result = parseExamDocument(extracted);
@@ -681,7 +691,7 @@ function arrayBufferToBase64(buffer) {
 
 export async function parseExamFileWithAI(file) {
   if (!file) {
-    throw new Error("Vui lòng chọn tệp PDF hoặc ảnh chụp đề thi.");
+    throw new Error("Chọn tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp) trước khi tiếp tục.");
   }
   const name = String(file.name || "").toLowerCase();
   const type = String(file.type || "").toLowerCase();
@@ -691,30 +701,63 @@ export async function parseExamFileWithAI(file) {
 
   if (!isPdf && !isImg) {
     throw new Error(
-      "Chế độ AI hỗ trợ tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp). Nếu là Word MathType, hãy lưu sang PDF rồi tải lên bằng AI."
+      "Định dạng tệp chưa hỗ trợ trong chế độ AI. Chọn tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp); nếu là tệp Word có công thức MathType, lưu sang PDF rồi tải lên."
     );
   }
   if (file.size > 3.8 * 1024 * 1024) {
-    throw new Error("Tệp vượt quá 3,8MB. Vui lòng nén nhẹ PDF trước khi gửi AI phân tích.");
+    throw new Error(
+      "Tệp vượt giới hạn 3,8 MB của chế độ AI. Nén nhỏ tệp PDF hoặc tách bớt trang trước khi tải lên."
+    );
+  }
+
+  const { auth } = await import("../firebase.js");
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  let idToken = "";
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
   }
 
   const ab = await file.arrayBuffer();
   const fileBase64 = arrayBufferToBase64(ab);
   const mimeType = isPdf ? "application/pdf" : type || "image/png";
 
-  const resp = await fetch("/api/parse-pdf-ai", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      fileName: file.name,
-      mimeType,
-      fileBase64
-    })
-  });
+  let resp;
+  try {
+    resp = await fetch("/api/parse-pdf-ai", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({
+        fileName: file.name,
+        mimeType,
+        fileBase64
+      })
+    });
+  } catch {
+    throw new Error("Không thể kết nối trình đọc đề AI. Kiểm tra mạng và thử lại.");
+  }
 
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(data?.error || "Không thể phân tích tệp bằng AI lúc này.");
+    if (resp.status === 401) {
+      throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+    }
+    if (resp.status === 403) {
+      throw new Error(
+        "Tài khoản hiện tại không có quyền dùng trình đọc đề AI. Đăng nhập bằng tài khoản Giáo viên hoặc Quản trị viên."
+      );
+    }
+    throw new Error(
+      data?.error || "Không thể đọc tệp bằng AI lúc này. Kiểm tra kết nối và thử lại."
+    );
   }
   return data;
 }

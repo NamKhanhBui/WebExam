@@ -147,7 +147,7 @@ export function ExamStats({ token, examId, onClose }) {
         console.error("Lỗi tải danh sách học sinh:", err);
       }
     } catch {
-      setError("Không thể tải dữ liệu thống kê của đề thi này từ Firestore.");
+      setError("Không thể tải dữ liệu thống kê của đề thi này. Kiểm tra kết nối và thử lại.");
     } finally {
       setLoadingStats(false);
     }
@@ -170,7 +170,7 @@ export function ExamStats({ token, examId, onClose }) {
     setRegrading(true);
     try {
       await regradeExamSubmissions(examId);
-      toast.success("Đã chấm lại toàn bộ bài nộp trên Firestore.");
+      toast.success("Đã chấm lại toàn bộ bài nộp.");
       await loadStats();
     } catch {
       toast.error("Không thể chấm lại toàn bộ bài nộp.");
@@ -217,7 +217,7 @@ export function ExamStats({ token, examId, onClose }) {
         <div className="page-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             <ArrowLeftIcon size={16} />
-            <span>Quay lại kho đề</span>
+            <span>Quay lại Kho đề thi</span>
           </button>
           <button
             type="button"
@@ -349,13 +349,14 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
   const [saveNotice, setSaveNotice] = useState("");
   const [activePasteQId, setActivePasteQId] = useState(null);
   const [onlyMissingImg, setOnlyMissingImg] = useState(false);
+  const [openPassageIds, setOpenPassageIds] = useState({});
   const { toast } = useFeedback();
 
   const fetchFullExam = () => {
     setError("");
     getExamWithAnswers(examId)
       .then((r) => setData(r))
-      .catch(() => setError("Không thể tải danh sách câu hỏi của đề thi từ Firestore."));
+      .catch(() => setError("Không thể tải danh sách câu hỏi của đề thi. Kiểm tra kết nối và thử lại."));
   };
 
   useEffect(() => {
@@ -400,6 +401,14 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
 
   const handleUpdatePassage = async (qId, oldPassage, newPassage) => {
     const cleaned = (newPassage || "").trim() || null;
+    if (!cleaned) {
+      setOpenPassageIds((prev) => {
+        if (!prev[qId]) return prev;
+        const next = { ...prev };
+        delete next[qId];
+        return next;
+      });
+    }
     if (cleaned === (oldPassage || null)) return;
     try {
       const targetIds = oldPassage
@@ -430,14 +439,10 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
       setLoading(true);
       await uploadQuestionImageToStorage(examId, qId, file);
       markSaved();
-      toast.success(
-        fromClipboard
-          ? "Đã dán ảnh từ clipboard (Ctrl + V) lên Firebase Storage."
-          : "Đã tải hình vẽ lên Firebase Storage."
-      );
+      toast.success("Đã đính kèm hình minh họa.");
       fetchFullExam();
     } catch (err) {
-      toast.error(err?.message || "Không thể tải hình vẽ lên Firebase Storage.");
+      toast.error(err?.message || "Không thể đính kèm hình minh họa. Kiểm tra kết nối và thử lại.");
     } finally {
       setLoading(false);
     }
@@ -528,7 +533,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
   const updateShortAnswer = async (qId, rawValue) => {
     const clean = sanitizeShortAnswer(rawValue);
     if (!isValidShortAnswerFormat(clean)) {
-      toast.warning("Đáp số Phần III phải là số hợp lệ, tối đa 4 ký tự (VD: -2,5).");
+      toast.warning("Nhập đáp số Phần III là số hợp lệ, tối đa 4 ký tự (ví dụ: -2,5).");
       return;
     }
     setLoading(true);
@@ -557,7 +562,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
           {saveNotice ? <span className="tag tag-success">{saveNotice}</span> : null}
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             <ArrowLeftIcon size={16} />
-            <span>Quay lại kho đề</span>
+            <span>Quay lại Kho đề thi</span>
           </button>
         </div>
       </div>
@@ -661,21 +666,51 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                     <span className="tag">
                       {isSharedPassageWithPrev ? "Dùng chung đoạn văn phía trên" : "Có đoạn văn đọc hiểu"}
                     </span>
+                  ) : !openPassageIds[q.id] ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenPassageIds((prev) => ({ ...prev, [q.id]: true }));
+                      }}
+                    >
+                      + Thêm đoạn văn đọc hiểu
+                    </button>
                   ) : null}
                   {needsImg ? <span className="tag tag-warning">Cần bổ sung hình</span> : null}
                   {q.svgCode && !(q.imageUrl || q.image_url) ? (
                     <span className="tag">SVG tự động</span>
                   ) : null}
                 </div>
-                {hasPassage && !isSharedPassageWithPrev ? (
+                {(hasPassage && !isSharedPassageWithPrev) || openPassageIds[q.id] ? (
                   <div className="field">
-                    <label className="field-label" htmlFor={`edit-passage-${q.id}`}>
-                      Đoạn văn / Ngữ liệu đọc hiểu (lưu khi rời ô)
-                    </label>
+                    <div className="auth-row">
+                      <label className="field-label" htmlFor={`edit-passage-${q.id}`}>
+                        Đoạn văn / Ngữ liệu đọc hiểu (lưu khi rời ô)
+                      </label>
+                      {!hasPassage ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenPassageIds((prev) => {
+                              const next = { ...prev };
+                              delete next[q.id];
+                              return next;
+                            });
+                          }}
+                        >
+                          Ẩn
+                        </button>
+                      ) : null}
+                    </div>
                     <textarea
                       id={`edit-passage-${q.id}`}
                       className="field-textarea passage-textarea"
                       rows={6}
+                      placeholder="Ví dụ: Đọc đoạn thông tin sau và trả lời các câu hỏi từ câu 1 đến câu 4…"
                       defaultValue={q.passage || ""}
                       onBlur={(e) => handleUpdatePassage(q.id, q.passage, e.target.value)}
                     />
@@ -848,7 +883,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
                     id={`edit-exp-${q.id}`}
                     className="field-textarea"
                     defaultValue={q.explanation || ""}
-                    placeholder="Nhập lời giải chi tiết cho câu hỏi này…"
+                    placeholder="Ví dụ: Đạo hàm y' = 3x^2 - 3 = 0 ⇔ x = ±1."
                     onBlur={(e) => handleUpdateExplanation(q.id, e.target.value)}
                   />
                   {q.explanation ? (
@@ -883,7 +918,7 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
     setError("");
     listExams()
       .then((list) => setExams(Array.isArray(list) ? list : []))
-      .catch(() => setError("Không thể tải danh sách kho đề thi từ Firestore."))
+      .catch(() => setError("Không thể tải danh sách Kho đề thi. Kiểm tra kết nối và thử lại."))
       .finally(() => setLoading(false));
   };
 
@@ -895,7 +930,7 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
 
   const handleDeleteExam = async (exam) => {
     const ok = await confirm({
-      title: "Xóa đề thi khỏi kho?",
+      title: "Xóa đề thi khỏi Kho đề thi?",
       description: `Đề thi "${exam.title}" và toàn bộ câu hỏi trong đề này sẽ bị xóa vĩnh viễn.`,
       confirmLabel: "Xóa đề thi",
       cancelLabel: "Hủy",
@@ -934,7 +969,7 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
     <div className="stack-lg">
       <div className="page-head">
         <div className="page-head-copy">
-          <h1>{isAdmin ? "Kho đề toàn trường" : "Kho đề bộ môn THPT"}</h1>
+          <h1>{isAdmin ? "Kho đề thi toàn trường" : "Kho đề thi bộ môn THPT"}</h1>
           <p className="page-sub">
             {isAdmin
               ? "Kiểm duyệt đề thi các bộ môn, dán ảnh Ctrl + V, cấu hình chống gian lận và tra cứu bảng điểm."
@@ -1099,8 +1134,12 @@ export function TeacherPanel({ token, me, refresh }) {
   const [sourceMode, setSourceMode] = useState("file");
   const [importedQuestions, setImportedQuestions] = useState([]);
   const [importedFileName, setImportedFileName] = useState("");
-  const [parsingFile, setParsingFile] = useState(false);
+  const [parsingMode, setParsingMode] = useState(null);
+  const [scannedPdfFile, setScannedPdfFile] = useState(null);
   const [alsoSaveToBank, setAlsoSaveToBank] = useState(true);
+  const [fieldErrors, setFieldErrors] = useState({ title: "", subject: "" });
+  const [focusMissingSignal, setFocusMissingSignal] = useState(0);
+  const [importValidationNotice, setImportValidationNotice] = useState("");
   const { toast } = useFeedback();
 
   const subjectOptions = Array.from(new Set([...THPT_SUBJECTS, ...subjects]));
@@ -1132,7 +1171,9 @@ export function TeacherPanel({ token, me, refresh }) {
     setRand(preset.mc);
     setRandTf(preset.tf);
     setRandSa(preset.sa);
-    toast.info(`Đã áp dụng ma trận: ${preset.mc} câu P.I, ${preset.tf} câu P.II, ${preset.sa} câu P.III.`);
+    toast.info(
+      `Đã áp dụng ma trận: ${preset.mc} câu Phần I, ${preset.tf} câu Phần II, ${preset.sa} câu Phần III.`
+    );
   };
 
   const handleRandomMatrixPick = () => {
@@ -1152,11 +1193,15 @@ export function TeacherPanel({ token, me, refresh }) {
   };
 
   const handleExamFileSelected = async (file, useAi = false) => {
-    setParsingFile(true);
+    setParsingMode(useAi ? "ai" : "local");
+    setScannedPdfFile(null);
+    setImportValidationNotice("");
     try {
       const result = useAi ? await parseExamFileWithAI(file) : await parseExamFile(file);
       if (!result.questions || result.questions.length === 0) {
-        toast.warning("Không tìm thấy câu hỏi đúng cấu trúc trong tệp vừa tải lên.");
+        toast.warning(
+          "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
+        );
         return;
       }
       setImportedQuestions(result.questions);
@@ -1168,24 +1213,28 @@ export function TeacherPanel({ token, me, refresh }) {
           .trim();
         if (baseTitle) {
           setForm((prev) => ({ ...prev, title: baseTitle }));
+          setFieldErrors((prev) => (prev.title ? { ...prev, title: "" } : prev));
         }
       }
       const missing = result.stats?.missingAnswers || 0;
       if (missing > 0) {
         toast.warning(
-          `Đã bóc tách ${result.questions.length} câu hỏi. Có ${missing} câu chưa rõ đáp án, vui lòng chọn bổ sung ngay bên dưới.`
+          `Đã trích xuất ${result.questions.length} câu hỏi. Chọn đáp án bổ sung cho ${missing} câu còn thiếu bên dưới.`
         );
       } else {
         toast.success(
-          useAi
-            ? `AI Gemini đã bóc tách ${result.questions.length} câu hỏi kèm công thức LaTeX và nhận diện đủ 100% đáp án.`
-            : `Đã bóc tách ${result.questions.length} câu hỏi và nhận diện đủ 100% đáp án.`
+          `Đã trích xuất ${result.questions.length} câu hỏi và nhận diện đủ 100% đáp án.`
         );
       }
     } catch (err) {
-      toast.error(err?.message || "Lỗi khi phân tích tệp đề thi.");
+      if (!useAi && err?.code === "PDF_SCANNED_IMAGE") {
+        setScannedPdfFile(file);
+        toast.warning(err.message);
+      } else {
+        toast.error(err?.message || "Không thể đọc tệp đề thi. Kiểm tra lại tệp và thử lại.");
+      }
     } finally {
-      setParsingFile(false);
+      setParsingMode(null);
     }
   };
 
@@ -1197,21 +1246,31 @@ export function TeacherPanel({ token, me, refresh }) {
       options: Array.isArray(q.options) ? q.options : [],
       short_answer: q.question_type === "short_answer" ? sanitizeShortAnswer(q.short_answer || "") : null,
       explanation: q.explanation || null,
-      svg_code: q.svg_code || null,
-      image_url: q.image_url || null,
-      image_note: q.image_note || null
+      svg_code: q.svg_code || q.svgCode || null,
+      image_url: q.image_url || q.imageUrl || null,
+      image_note: q.image_note || q.imageNote || null
     }));
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!form.title.trim() || !form.subject) {
-      toast.warning("Vui lòng nhập tên đề thi và chọn môn học.");
+    const nextErrors = {
+      title: !form.title.trim() ? "Nhập tên đề thi trước khi phát hành." : "",
+      subject: !form.subject ? "Chọn môn học cho đề thi." : ""
+    };
+    setFieldErrors(nextErrors);
+    if (nextErrors.title || nextErrors.subject) {
+      const firstId = nextErrors.title ? "exam-title-input" : "exam-subject-select";
+      const el = document.getElementById(firstId);
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
       return;
     }
 
     if (sourceMode === "file") {
       if (importedQuestions.length === 0) {
-        toast.warning("Vui lòng tải lên tệp đề thi (.docx hoặc .pdf) có ít nhất 1 câu hỏi.");
+        toast.warning("Tải lên tệp Word (.docx) hoặc PDF (.pdf) có ít nhất 1 câu hỏi trước khi phát hành.");
         return;
       }
       const unresolved = importedQuestions.filter(
@@ -1220,13 +1279,15 @@ export function TeacherPanel({ token, me, refresh }) {
           (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer))
       );
       if (unresolved.length > 0) {
-        toast.warning(
-          `Còn ${unresolved.length} câu hỏi chưa có đáp án hợp lệ. Vui lòng chọn đáp án bổ sung trước khi phát hành.`
+        setImportValidationNotice(
+          `Còn ${unresolved.length} câu hỏi chưa có đáp án hợp lệ hoặc sai định dạng đáp số Phần III. Chọn đáp án cho các câu đang lọc bên dưới rồi bấm Phát hành đề thi.`
         );
+        setFocusMissingSignal((n) => n + 1);
+        toast.warning(`Còn ${unresolved.length} câu hỏi chưa rõ đáp án.`);
         return;
       }
     } else if (selected.length === 0) {
-      toast.warning("Vui lòng chọn ít nhất 1 câu hỏi từ ngân hàng đề.");
+      toast.warning("Chọn ít nhất 1 câu hỏi từ Ngân hàng câu hỏi.");
       return;
     }
 
@@ -1249,10 +1310,10 @@ export function TeacherPanel({ token, me, refresh }) {
         await createBankQuestionsBatch(form.subject, form.grade_level, qs);
       }
 
-      toast.success("Đã tạo và phát hành đề thi lên Cloud Firestore.");
+      toast.success("Đã phát hành đề thi.");
       refresh();
     } catch (err) {
-      toast.error(err?.message || "Có lỗi khi lưu đề thi mới.");
+      toast.error(err?.message || "Không thể phát hành đề thi. Kiểm tra kết nối và thử lại.");
     } finally {
       setSaving(false);
     }
@@ -1270,16 +1331,17 @@ export function TeacherPanel({ token, me, refresh }) {
     const qType = q.question_type || "multiple_choice";
     if (typeFilter !== "all" && qType !== typeFilter) return false;
     if (!bankFilter.trim()) return true;
-    return q.text?.toLowerCase().includes(bankFilter.trim().toLowerCase());
+    const kw = bankFilter.trim().toLowerCase();
+    return q.text?.toLowerCase().includes(kw) || q.passage?.toLowerCase().includes(kw);
   });
 
   return (
-    <form className="stack-lg" onSubmit={handleSave}>
+    <form className="stack-lg" onSubmit={handleSave} noValidate>
       <div className="page-head">
         <div className="page-head-copy">
           <h1>Ra đề chuẩn GDPT 2018</h1>
           <p className="page-sub">
-            Tải đề trực tiếp từ tệp Word (.docx) / PDF (.pdf) hoặc bốc câu hỏi từ ngân hàng theo cấu trúc 3 phần.
+            Nhập từ tệp Word / PDF hoặc bốc câu hỏi từ Ngân hàng câu hỏi theo cấu trúc 3 phần.
           </p>
         </div>
 
@@ -1301,39 +1363,49 @@ export function TeacherPanel({ token, me, refresh }) {
 
       <section className="surface-card stack-md" aria-label="Thông tin đề thi THPT">
         <div className="auth-row">
-          <h2>Thông tin chung & ma trận Bộ GD&ĐT</h2>
-          <select
-            className="field-select"
-            style={{ width: "auto" }}
-            aria-label="Áp dụng cấu trúc đề mẫu Bộ GD&ĐT"
-            defaultValue=""
-            onChange={(e) => {
-              if (e.target.value) applyPreset(e.target.value);
-            }}
-          >
-            <option value="">Chọn cấu trúc đề mẫu…</option>
-            {GDPT_2018_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+          <h2>{sourceMode === "bank" ? "Thông tin chung & ma trận Bộ GD&ĐT" : "Thông tin chung đề thi"}</h2>
+          {sourceMode === "bank" ? (
+            <select
+              className="field-select"
+              style={{ width: "auto" }}
+              aria-label="Áp dụng cấu trúc đề mẫu Bộ GD&ĐT"
+              defaultValue=""
+              onChange={(e) => {
+                if (e.target.value) applyPreset(e.target.value);
+              }}
+            >
+              <option value="">Chọn cấu trúc đề mẫu…</option>
+              {GDPT_2018_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
         </div>
 
         <div className="split-2">
           <div className="field">
             <label className="field-label" htmlFor="exam-title-input">
-              Tên đề kiểm tra / luyện thi
+              Tên đề thi
             </label>
             <input
               id="exam-title-input"
               type="text"
               className="field-input"
               placeholder="Ví dụ: Đề thi thử Tốt nghiệp THPT 2026 môn Toán - Đề số 01"
+              aria-invalid={fieldErrors.title ? "true" : undefined}
               value={form.title}
-              onChange={e => setForm({ ...form, title: e.target.value })}
-              required
+              onChange={(e) => {
+                setForm({ ...form, title: e.target.value });
+                if (fieldErrors.title) setFieldErrors((prev) => ({ ...prev, title: "" }));
+              }}
             />
+            {fieldErrors.title ? (
+              <div className="field-error" role="alert">
+                {fieldErrors.title}
+              </div>
+            ) : null}
           </div>
 
           <div className="split-equal">
@@ -1362,17 +1434,25 @@ export function TeacherPanel({ token, me, refresh }) {
               <select
                 id="exam-subject-select"
                 className="field-select"
+                aria-invalid={fieldErrors.subject ? "true" : undefined}
                 value={form.subject}
-                onChange={e => setForm({ ...form, subject: e.target.value })}
-                required
+                onChange={(e) => {
+                  setForm({ ...form, subject: e.target.value });
+                  if (fieldErrors.subject) setFieldErrors((prev) => ({ ...prev, subject: "" }));
+                }}
               >
-                <option value="">Chọn môn…</option>
+                <option value="">Chọn môn học…</option>
                 {subjectOptions.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
                 ))}
               </select>
+              {fieldErrors.subject ? (
+                <div className="field-error" role="alert">
+                  {fieldErrors.subject}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -1389,8 +1469,7 @@ export function TeacherPanel({ token, me, refresh }) {
               max={180}
               className="field-input num"
               value={form.duration}
-              onChange={e => setForm({ ...form, duration: e.target.value })}
-              required
+              onChange={(e) => setForm({ ...form, duration: e.target.value })}
             />
           </div>
         </div>
@@ -1427,14 +1506,14 @@ export function TeacherPanel({ token, me, refresh }) {
                 className={`seg-btn ${sourceMode === "file" ? "is-active" : ""}`}
                 onClick={() => setSourceMode("file")}
               >
-                Tải tệp Word / PDF
+                Nhập từ tệp Word / PDF
               </button>
               <button
                 type="button"
                 className={`seg-btn ${sourceMode === "bank" ? "is-active" : ""}`}
                 onClick={() => setSourceMode("bank")}
               >
-                Bốc từ ngân hàng
+                Bốc từ Ngân hàng câu hỏi
               </button>
             </div>
           </div>
@@ -1446,19 +1525,19 @@ export function TeacherPanel({ token, me, refresh }) {
                 checked={alsoSaveToBank}
                 onChange={(e) => setAlsoSaveToBank(e.target.checked)}
               />
-              <span>Lưu đồng thời bộ câu hỏi vào Ngân hàng môn học</span>
+              <span>Lưu đồng thời bộ câu hỏi vào Ngân hàng câu hỏi</span>
             </label>
           ) : null}
         </div>
       </section>
 
       {sourceMode === "file" ? (
-        <section className="surface-card stack-md" aria-label="Tải đề thi từ tệp Word hoặc PDF">
+        <section className="surface-card stack-md" aria-label="Nhập từ tệp Word hoặc PDF">
           <div className="auth-row">
             <div>
-              <h2>Nhập đề trực tiếp từ tệp Word hoặc PDF</h2>
+              <h2>Nhập từ tệp Word / PDF</h2>
               <p className="page-sub">
-                Nhận diện tự động dấu *, tô nền highlight, gạch chân, màu chữ, in đậm, dòng Đáp án và Bảng đáp án riêng cuối đề.
+                Tự động nhận diện 3 phần thi và đáp án từ dấu *, tô nền, gạch chân, màu chữ, dòng Đáp án hoặc bảng đáp án cuối đề.
               </p>
             </div>
           </div>
@@ -1467,18 +1546,24 @@ export function TeacherPanel({ token, me, refresh }) {
             <ExamUploadDropzone
               onFileSelected={(f) => handleExamFileSelected(f, false)}
               onAiFileSelected={(f) => handleExamFileSelected(f, true)}
-              loading={parsingFile}
-              label="Kéo thả hoặc chọn tệp đề thi Word (.docx) / PDF (.pdf)"
-              hint="Dùng nút Đọc PDF / Ảnh bằng AI cho đề Toán, Lí, Hóa, Sinh có công thức phức tạp, MathType hoặc PDF ảnh scan."
+              loadingMode={parsingMode}
+              scannedPdfFile={scannedPdfFile}
+              onSwitchToAi={(f) => handleExamFileSelected(f, true)}
+              label="Kéo thả hoặc chọn tệp đề thi Word / PDF"
+              hint="Chọn chế độ đọc nhanh cho tệp có lớp văn bản, hoặc dùng AI cho PDF scan, ảnh chụp đề và đề có công thức MathType."
             />
           ) : (
             <ImportedQuestionsEditor
               questions={importedQuestions}
               onChange={setImportedQuestions}
               fileName={importedFileName}
+              onUploadImage={uploadBankImageToStorage}
+              focusMissingSignal={focusMissingSignal}
+              validationNotice={importValidationNotice}
               onClear={() => {
                 setImportedQuestions([]);
                 setImportedFileName("");
+                setImportValidationNotice("");
               }}
             />
           )}
@@ -1486,8 +1571,8 @@ export function TeacherPanel({ token, me, refresh }) {
       ) : !form.subject ? (
         <EmptyState
           icon={<DatabaseIcon size={24} />}
-          title="Chọn môn học để tải ngân hàng câu hỏi"
-          description="Câu hỏi 3 phần thuộc môn học đã chọn sẽ hiển thị tại đây để bạn chọn thủ công hoặc bốc ngẫu nhiên."
+          title="Chọn môn học để tải Ngân hàng câu hỏi"
+          description="Câu hỏi Phần I, Phần II và Phần III thuộc môn học đã chọn sẽ hiển thị tại đây để bạn chọn thủ công hoặc bốc ngẫu nhiên."
         />
       ) : loadingBank ? (
         <TableSkeleton rows={5} cols={2} />
@@ -1495,14 +1580,14 @@ export function TeacherPanel({ token, me, refresh }) {
         <EmptyState
           icon={<PlusCircleIcon size={24} />}
           title="Môn học này chưa có câu hỏi"
-          description="Hãy mở mục Ngân hàng câu hỏi để thêm câu hỏi hoặc nạp bộ đề mẫu chuẩn 2018."
+          description="Mở mục Ngân hàng câu hỏi để nhập từ tệp Word / PDF hoặc nạp bộ câu hỏi mẫu 2018."
         />
       ) : (
         <section className="surface-card stack-md" aria-label="Chọn câu hỏi theo 3 phần">
           <div className="well row-wrap">
             <span className="field-label">Bốc ngẫu nhiên theo ma trận:</span>
             <label className="row-wrap">
-              <span className="page-sub">P.I</span>
+              <span className="page-sub">Phần I</span>
               <input
                 type="number"
                 min={0}
@@ -1510,11 +1595,11 @@ export function TeacherPanel({ token, me, refresh }) {
                 style={{ width: "68px" }}
                 aria-label="Số câu Phần I"
                 value={rand}
-                onChange={e => setRand(e.target.value)}
+                onChange={(e) => setRand(e.target.value)}
               />
             </label>
             <label className="row-wrap">
-              <span className="page-sub">P.II</span>
+              <span className="page-sub">Phần II</span>
               <input
                 type="number"
                 min={0}
@@ -1526,7 +1611,7 @@ export function TeacherPanel({ token, me, refresh }) {
               />
             </label>
             <label className="row-wrap">
-              <span className="page-sub">P.III</span>
+              <span className="page-sub">Phần III</span>
               <input
                 type="number"
                 min={0}
@@ -1604,6 +1689,11 @@ export function TeacherPanel({ token, me, refresh }) {
                   />
                   <span>
                     <span className="tag">{meta.partLabel}</span>{" "}
+                    {q.passage && String(q.passage).trim() ? (
+                      <>
+                        <span className="tag tag-accent">Đọc hiểu</span>{" "}
+                      </>
+                    ) : null}
                     <strong className="num">Câu {idx + 1}:</strong>{" "}
                     <MathText text={q.text} />
                   </span>
@@ -1626,6 +1716,7 @@ export function QuestionBankManager({ token }) {
   const [questions, setQuestions] = useState([]);
   const [loadingQs, setLoadingQs] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [passage, setPassage] = useState("");
   const [qText, setQText] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [svgCode, setSvgCode] = useState("");
@@ -1638,11 +1729,16 @@ export function QuestionBankManager({ token }) {
   const [editId, setEditId] = useState(null);
   const [listTypeFilter, setListTypeFilter] = useState("all");
   const [filterText, setFilterText] = useState("");
-  const [parsingImport, setParsingImport] = useState(false);
+  const [entryMode, setEntryMode] = useState("import");
+  const [parsingImportMode, setParsingImportMode] = useState(null);
+  const [scannedPdfFile, setScannedPdfFile] = useState(null);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewFileName, setPreviewFileName] = useState("");
   const [previewQuestions, setPreviewQuestions] = useState([]);
   const [savingImport, setSavingImport] = useState(false);
+  const [modalFocusMissingSignal, setModalFocusMissingSignal] = useState(0);
+  const [modalValidationNotice, setModalValidationNotice] = useState("");
+  const [modalSubjectError, setModalSubjectError] = useState("");
   const { toast, confirm } = useFeedback();
 
   const loadQs = (s) => {
@@ -1650,7 +1746,7 @@ export function QuestionBankManager({ token }) {
     setLoadingQs(true);
     listBankBySubject(s)
       .then((list) => setQuestions(Array.isArray(list) ? list : []))
-      .catch(() => toast.error("Không thể tải ngân hàng câu hỏi."))
+      .catch(() => toast.error("Không thể tải Ngân hàng câu hỏi. Kiểm tra kết nối và thử lại."))
       .finally(() => setLoadingQs(false));
   };
 
@@ -1672,32 +1768,43 @@ export function QuestionBankManager({ token }) {
   }, [selectedSub]);
 
   const handleBankFileSelected = async (file, useAi = false) => {
-    const sub = newSub.trim() || selectedSub;
-    if (!sub) {
-      toast.warning("Vui lòng chọn môn học có sẵn hoặc nhập tên môn mới trước khi tải tệp.");
-      return;
-    }
-
-    setParsingImport(true);
+    setParsingImportMode(useAi ? "ai" : "local");
+    setScannedPdfFile(null);
+    setModalValidationNotice("");
+    setModalSubjectError("");
     try {
       const result = useAi ? await parseExamFileWithAI(file) : await parseExamFile(file);
       if (!result.questions || result.questions.length === 0) {
-        toast.warning("Không tìm thấy câu hỏi đúng định dạng GDPT 2018 trong tệp vừa chọn.");
+        toast.warning(
+          "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
+        );
         return;
       }
       setPreviewFileName(result.fileName);
       setPreviewQuestions(result.questions);
       setPreviewModalOpen(true);
     } catch (err) {
-      toast.error(err?.message || "Lỗi khi đọc tệp Word / PDF.");
+      if (!useAi && err?.code === "PDF_SCANNED_IMAGE") {
+        setScannedPdfFile(file);
+        toast.warning(err.message);
+      } else {
+        toast.error(err?.message || "Không thể đọc tệp đề thi. Kiểm tra lại tệp và thử lại.");
+      }
     } finally {
-      setParsingImport(false);
+      setParsingImportMode(null);
     }
   };
 
   const handleConfirmBankImport = async () => {
+    if (previewQuestions.length === 0) return;
     const sub = newSub.trim() || selectedSub;
-    if (!sub || previewQuestions.length === 0) return;
+    if (!sub) {
+      setModalSubjectError("Chọn môn học hoặc nhập tên chuyên đề trước khi lưu.");
+      const el = document.getElementById("modal-dest-subject");
+      if (el) el.focus();
+      return;
+    }
+    setModalSubjectError("");
 
     const unresolved = previewQuestions.filter(
       (q) =>
@@ -1705,9 +1812,11 @@ export function QuestionBankManager({ token }) {
         (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer))
     );
     if (unresolved.length > 0) {
-      toast.warning(
-        `Còn ${unresolved.length} câu hỏi chưa rõ đáp án hợp lệ. Vui lòng chọn đáp án bổ sung trước khi lưu.`
+      setModalValidationNotice(
+        `Còn ${unresolved.length} câu hỏi chưa có đáp án hợp lệ hoặc sai định dạng đáp số Phần III. Chọn đáp án cho các câu đang lọc bên dưới rồi bấm Lưu.`
       );
+      setModalFocusMissingSignal((n) => n + 1);
+      toast.warning(`Còn ${unresolved.length} câu hỏi chưa rõ đáp án.`);
       return;
     }
 
@@ -1721,22 +1830,23 @@ export function QuestionBankManager({ token }) {
         short_answer:
           q.question_type === "short_answer" ? sanitizeShortAnswer(q.short_answer || "") : null,
         explanation: q.explanation || null,
-        svg_code: q.svg_code || null,
-        image_url: q.image_url || null,
-        image_note: q.image_note || null
+        svg_code: q.svg_code || q.svgCode || null,
+        image_url: q.image_url || q.imageUrl || null,
+        image_note: q.image_note || q.imageNote || null
       }));
 
       await createBankQuestionsBatch(sub, gradeLevel, payload);
-      toast.success(`Đã nhập ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
+      toast.success(`Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
       setPreviewModalOpen(false);
       setPreviewQuestions([]);
       setPreviewFileName("");
+      setModalValidationNotice("");
       await loadSubs();
       setSelectedSub(sub);
       setNewSub("");
       loadQs(sub);
     } catch (err) {
-      toast.error(err?.message || "Lỗi khi lưu câu hỏi vào ngân hàng.");
+      toast.error(err?.message || "Không thể lưu câu hỏi vào Ngân hàng câu hỏi. Kiểm tra kết nối và thử lại.");
     } finally {
       setSavingImport(false);
     }
@@ -1746,21 +1856,23 @@ export function QuestionBankManager({ token }) {
     const sub = newSub.trim() || selectedSub || "Toán";
     try {
       await createBankQuestionsBatch(sub, gradeLevel, SAMPLE_THPT_2018_QUESTIONS);
-      toast.success(`Đã nạp ${SAMPLE_THPT_2018_QUESTIONS.length} câu hỏi mẫu đủ 3 phần vào môn ${sub}.`);
+      toast.success(`Đã lưu ${SAMPLE_THPT_2018_QUESTIONS.length} câu hỏi mẫu đủ 3 phần vào ngân hàng môn ${sub}.`);
       await loadSubs();
       setSelectedSub(sub);
       setNewSub("");
       loadQs(sub);
     } catch (err) {
-      toast.error(err?.message || "Không thể nạp câu hỏi mẫu.");
+      toast.error(err?.message || "Không thể nạp câu hỏi mẫu. Kiểm tra kết nối và thử lại.");
     }
   };
 
   const startEdit = (q) => {
     const qType = q.question_type || "multiple_choice";
+    setEntryMode("manual");
     setEditId(q.id);
     setQuestionType(qType);
     setGradeLevel(q.grade_level || "12");
+    setPassage(q.passage || "");
     setQText(q.text);
     setImageUrl(q.imageUrl || q.image_url || "");
     setSvgCode(q.svgCode || q.svg_code || "");
@@ -1781,6 +1893,7 @@ export function QuestionBankManager({ token }) {
 
   const resetForm = () => {
     setEditId(null);
+    setPassage("");
     setQText("");
     setImageUrl("");
     setSvgCode("");
@@ -1795,21 +1908,23 @@ export function QuestionBankManager({ token }) {
     e.preventDefault();
     const sub = newSub.trim() || selectedSub;
     if (!sub || !qText.trim()) {
-      toast.warning("Vui lòng chọn môn học và nhập nội dung câu hỏi.");
+      toast.warning("Chọn môn học và nhập nội dung câu hỏi trước khi lưu.");
       return;
     }
 
+    const cleanPassage = passage.trim() || null;
     let payload;
     if (questionType === "short_answer") {
       const cleanAns = sanitizeShortAnswer(shortAnswer);
       if (!isValidShortAnswerFormat(cleanAns)) {
-        toast.warning("Đáp số Phần III phải là số hợp lệ, tối đa 4 ký tự (VD: -2,5 hoặc 2026).");
+        toast.warning("Nhập đáp số Phần III là số hợp lệ, tối đa 4 ký tự (ví dụ: -2,5).");
         return;
       }
       payload = {
         subject: sub,
         grade_level: gradeLevel,
         question_type: "short_answer",
+        passage: cleanPassage,
         short_answer: cleanAns,
         imageUrl: imageUrl || null,
         svgCode: svgCode || null,
@@ -1819,7 +1934,7 @@ export function QuestionBankManager({ token }) {
       };
     } else if (questionType === "true_false") {
       if (opts.some((t) => !t.trim())) {
-        toast.warning("Vui lòng nhập đầy đủ 4 mệnh đề a, b, c, d.");
+        toast.warning("Nhập đầy đủ 4 mệnh đề a, b, c, d trước khi lưu.");
         return;
       }
       const codes = ["a", "b", "c", "d"];
@@ -1827,6 +1942,7 @@ export function QuestionBankManager({ token }) {
         subject: sub,
         grade_level: gradeLevel,
         question_type: "true_false",
+        passage: cleanPassage,
         imageUrl: imageUrl || null,
         svgCode: svgCode || null,
         imageNote: imageNote.trim() || null,
@@ -1839,13 +1955,14 @@ export function QuestionBankManager({ token }) {
       };
     } else {
       if (opts.some((t) => !t.trim())) {
-        toast.warning("Vui lòng nhập đầy đủ 4 phương án A, B, C, D.");
+        toast.warning("Nhập đầy đủ 4 phương án A, B, C, D trước khi lưu.");
         return;
       }
       payload = {
         subject: sub,
         grade_level: gradeLevel,
         question_type: "multiple_choice",
+        passage: cleanPassage,
         imageUrl: imageUrl || null,
         svgCode: svgCode || null,
         imageNote: imageNote.trim() || null,
@@ -1865,7 +1982,7 @@ export function QuestionBankManager({ token }) {
         toast.success("Đã cập nhật câu hỏi.");
       } else {
         await createBankQuestion(payload);
-        toast.success("Đã thêm câu hỏi vào ngân hàng.");
+        toast.success(`Đã lưu câu hỏi vào ngân hàng môn ${sub}.`);
       }
       resetForm();
       await loadSubs();
@@ -1873,7 +1990,7 @@ export function QuestionBankManager({ token }) {
       setNewSub("");
       loadQs(sub);
     } catch (err) {
-      toast.error(err?.message || "Không thể lưu câu hỏi.");
+      toast.error(err?.message || "Không thể lưu câu hỏi. Kiểm tra kết nối và thử lại.");
     } finally {
       setSaving(false);
     }
@@ -1881,8 +1998,8 @@ export function QuestionBankManager({ token }) {
 
   const handleDeleteQuestion = async (qId) => {
     const ok = await confirm({
-      title: "Xóa câu hỏi khỏi ngân hàng?",
-      description: "Câu hỏi này sẽ bị xóa vĩnh viễn khỏi ngân hàng của môn học.",
+      title: "Xóa câu hỏi khỏi Ngân hàng câu hỏi?",
+      description: "Câu hỏi này sẽ bị xóa vĩnh viễn khỏi Ngân hàng câu hỏi của môn học.",
       confirmLabel: "Xóa câu hỏi",
       cancelLabel: "Hủy",
       variant: "danger"
@@ -1894,7 +2011,7 @@ export function QuestionBankManager({ token }) {
       toast.success("Đã xóa câu hỏi.");
       loadQs(selectedSub);
     } catch {
-      toast.error("Lỗi khi xóa câu hỏi.");
+      toast.error("Không thể xóa câu hỏi. Kiểm tra kết nối và thử lại.");
     }
   };
 
@@ -1903,10 +2020,12 @@ export function QuestionBankManager({ token }) {
     const qt = q.question_type || "multiple_choice";
     if (listTypeFilter !== "all" && qt !== listTypeFilter) return false;
     if (!filterText.trim()) return true;
-    return q.text?.toLowerCase().includes(filterText.trim().toLowerCase());
+    const kw = filterText.trim().toLowerCase();
+    return q.text?.toLowerCase().includes(kw) || q.passage?.toLowerCase().includes(kw);
   });
 
   const saPreviewChars = String(shortAnswer || "").split("");
+  const targetSubjectLabel = newSub.trim() || selectedSub;
 
   return (
     <div className="stack-lg">
@@ -1914,7 +2033,7 @@ export function QuestionBankManager({ token }) {
         <div className="page-head-copy">
           <h1>Ngân hàng câu hỏi GDPT 2018</h1>
           <p className="page-sub">
-            Soạn thảo và quản lý câu hỏi theo 3 định dạng chuẩn Bộ GD&ĐT (4 lựa chọn, Đúng/Sai 4 ý, Trả lời ngắn điền đáp số).
+            Nhập từ tệp Word / PDF hoặc soạn từng câu theo 3 định dạng chuẩn Bộ GD&ĐT (Phần I, Phần II, Phần III).
           </p>
         </div>
 
@@ -1927,290 +2046,357 @@ export function QuestionBankManager({ token }) {
       </div>
 
       <div className="split-2">
-        {/* CỘT TRÁI: BIỂU MẪU SOẠN CÂU HỎI 3 DẠNG */}
-        <section className="surface-card stack-md" aria-label="Biểu mẫu soạn câu hỏi">
+        {/* CỘT TRÁI: NHẬP TỪ TỆP HOẶC SOẠN TỪNG CÂU */}
+        <section className="surface-card stack-md" aria-label="Thêm câu hỏi vào Ngân hàng câu hỏi">
           <div className="auth-row">
-            <h2>{editId ? "Chỉnh sửa câu hỏi" : "Thêm câu hỏi mới"}</h2>
+            <h2>
+              {editId
+                ? "Chỉnh sửa câu hỏi"
+                : entryMode === "import"
+                ? "Nhập từ tệp Word / PDF"
+                : "Soạn từng câu"}
+            </h2>
             {editId ? <span className="tag tag-warning">Đang sửa</span> : null}
           </div>
 
-          <div className="segmented" role="tablist" aria-label="Chọn dạng thức câu hỏi">
-            {QUESTION_TYPES.map((t) => (
-              <button
-                key={t.value}
-                type="button"
-                role="tab"
-                aria-selected={questionType === t.value}
-                className={`seg-btn ${questionType === t.value ? "is-active" : ""}`}
-                onClick={() => setQuestionType(t.value)}
-              >
-                {t.partLabel}
-              </button>
-            ))}
+          <div className="segmented" role="tablist" aria-label="Chọn cách thêm câu hỏi">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={entryMode === "import"}
+              className={`seg-btn ${entryMode === "import" ? "is-active" : ""}`}
+              onClick={() => setEntryMode("import")}
+            >
+              Nhập từ tệp Word / PDF
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={entryMode === "manual"}
+              className={`seg-btn ${entryMode === "manual" ? "is-active" : ""}`}
+              onClick={() => setEntryMode("manual")}
+            >
+              Soạn từng câu
+            </button>
           </div>
 
-          <form className="stack-md" onSubmit={handleSave}>
-            <div className="split-equal">
-              <div className="field">
-                <label className="field-label" htmlFor="bank-subject-select">
-                  Môn học THPT
-                </label>
-                <select
-                  id="bank-subject-select"
-                  className="field-select"
-                  value={selectedSub}
-                  onChange={e => setSelectedSub(e.target.value)}
-                >
-                  <option value="">Chọn môn…</option>
-                  {allSubjectChoices.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="field">
-                <label className="field-label" htmlFor="bank-grade-select">
-                  Khối lớp
-                </label>
-                <select
-                  id="bank-grade-select"
-                  className="field-select"
-                  value={gradeLevel}
-                  onChange={(e) => setGradeLevel(e.target.value)}
-                >
-                  {GRADE_LEVELS.map((g) => (
-                    <option key={g.value} value={g.value}>
-                      {g.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <div className="split-equal">
+            <div className="field">
+              <label className="field-label" htmlFor="bank-subject-select">
+                Môn học THPT
+              </label>
+              <select
+                id="bank-subject-select"
+                className="field-select"
+                value={selectedSub}
+                onChange={(e) => {
+                  setSelectedSub(e.target.value);
+                  if (modalSubjectError) setModalSubjectError("");
+                }}
+              >
+                <option value="">Chọn môn học…</option>
+                {allSubjectChoices.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="field">
-              <label className="field-label" htmlFor="bank-new-subject">
-                Hoặc tạo tên môn/chuyên đề riêng (tùy chọn)
+              <label className="field-label" htmlFor="bank-grade-select">
+                Khối lớp
               </label>
-              <input
-                id="bank-new-subject"
-                type="text"
-                className="field-input"
-                placeholder="Để trống nếu dùng môn đã chọn phía trên"
-                value={newSub}
-                onChange={e => setNewSub(e.target.value)}
-              />
+              <select
+                id="bank-grade-select"
+                className="field-select"
+                value={gradeLevel}
+                onChange={(e) => setGradeLevel(e.target.value)}
+              >
+                {GRADE_LEVELS.map((g) => (
+                  <option key={g.value} value={g.value}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
             </div>
+          </div>
 
-            <div className="field">
-              <label className="field-label" htmlFor="bank-question-text">
-                {questionType === "true_false"
-                  ? "Đề dẫn chung cho 4 mệnh đề Đúng/Sai"
-                  : "Nội dung câu hỏi"}
-              </label>
-              <textarea
-                id="bank-question-text"
-                className="field-textarea"
-                placeholder="Nhập nội dung câu hỏi (hỗ trợ LaTeX $...$ và $$...$$)…"
-                value={qText}
-                onChange={e => setQText(e.target.value)}
-                required
-              />
-              {/[$\\]/.test(qText) ? (
-                <div className="math-preview-box" aria-live="polite">
-                  <span className="page-sub">Xem trước công thức KaTeX:</span>
-                  <MathText text={qText} />
-                </div>
-              ) : null}
-            </div>
-
-            <div
-              className="question-image-editor"
-              tabIndex={0}
-              onPaste={async (e) => {
-                const imgFile = extractClipboardImage(e);
-                if (!imgFile) return;
-                e.preventDefault();
-                try {
-                  const storageUrl = await uploadBankImageToStorage(imgFile);
-                  setImageUrl(storageUrl);
-                  toast.success("Đã tải ảnh dán (Ctrl + V) lên Firebase Storage.");
-                } catch (err) {
-                  toast.error(err?.message || "Không thể tải ảnh lên Firebase Storage.");
-                }
+          <div className="field">
+            <label className="field-label" htmlFor="bank-new-subject">
+              Hoặc tạo tên môn / chuyên đề riêng (tùy chọn)
+            </label>
+            <input
+              id="bank-new-subject"
+              type="text"
+              className="field-input"
+              placeholder="Ví dụ: Chuyên đề Hàm số 12"
+              value={newSub}
+              onChange={(e) => {
+                setNewSub(e.target.value);
+                if (modalSubjectError) setModalSubjectError("");
               }}
-            >
-              <div className="question-image-actions">
-                <span className="field-label">Hình vẽ / ảnh minh họa (bấm vào đây + Ctrl + V để dán)</span>
-                <div className="row-wrap">
-                  <label className="btn btn-secondary btn-sm">
-                    <UploadIcon size={15} />
-                    <span>{imageUrl || svgCode ? "Thay hình vẽ" : "Chèn hình vẽ"}</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                      hidden
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = "";
-                        if (!f) return;
-                        try {
-                          const storageUrl = await uploadBankImageToStorage(f);
-                          setImageUrl(storageUrl);
-                          toast.success("Đã tải hình vẽ lên Firebase Storage.");
-                        } catch (err) {
-                          toast.error(err?.message || "Không thể tải hình vẽ lên Firebase Storage.");
-                        }
-                      }}
-                    />
-                  </label>
-                  {imageUrl || svgCode ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => {
-                        setImageUrl("");
-                        setSvgCode("");
-                      }}
-                    >
-                      <TrashIcon size={15} />
-                      <span>Xóa hình</span>
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              {imageNote ? (
-                <div className="image-note-hint">
-                  <strong>Ghi chú hình từ PDF:</strong> {imageNote}
-                </div>
-              ) : null}
-              <QuestionMedia
-                question={{ imageUrl, svgCode }}
-                alt="Xem trước hình minh họa câu hỏi"
-              />
-            </div>
+            />
+            <span className="field-help">
+              Để trống nếu lưu vào môn học đã chọn.
+            </span>
+          </div>
 
-            {questionType === "short_answer" ? (
-              <div className="sa-sheet">
-                <div className="sa-boxes" aria-hidden="true">
-                  {[0, 1, 2, 3].map((i) => (
-                    <span key={i} className={`sa-cell ${saPreviewChars[i] ? "is-filled" : ""}`}>
-                      {saPreviewChars[i] || ""}
-                    </span>
-                  ))}
-                </div>
-                <div className="sa-input-wrap">
-                  <label className="field-label" htmlFor="bank-sa-input">
-                    Đáp số chuẩn (tối đa 4 ký tự)
+          {entryMode === "import" ? (
+            <ExamUploadDropzone
+              onFileSelected={(f) => handleBankFileSelected(f, false)}
+              onAiFileSelected={(f) => handleBankFileSelected(f, true)}
+              loadingMode={parsingImportMode}
+              scannedPdfFile={scannedPdfFile}
+              onSwitchToAi={(f) => handleBankFileSelected(f, true)}
+              label="Kéo thả hoặc chọn tệp đề thi Word / PDF"
+              hint="Xem trước toàn bộ câu hỏi, kiểm tra đáp án và chọn hoặc đổi môn học đích ngay trước khi lưu vào Ngân hàng câu hỏi."
+            />
+          ) : (
+            <>
+              <div className="segmented" role="tablist" aria-label="Chọn dạng thức câu hỏi">
+                {QUESTION_TYPES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={questionType === t.value}
+                    className={`seg-btn ${questionType === t.value ? "is-active" : ""}`}
+                    onClick={() => setQuestionType(t.value)}
+                  >
+                    {t.partLabel}
+                  </button>
+                ))}
+              </div>
+
+              <form className="stack-md" onSubmit={handleSave}>
+                <div className="field">
+                  <label className="field-label" htmlFor="bank-question-passage">
+                    Đoạn văn / Ngữ liệu đọc hiểu (tùy chọn)
                   </label>
-                  <input
-                    id="bank-sa-input"
-                    type="text"
-                    inputMode="decimal"
-                    className="field-input num"
-                    placeholder="VD: -2,5 hoặc 2026"
-                    value={shortAnswer}
-                    onChange={(e) => setShortAnswer(sanitizeShortAnswer(e.target.value))}
+                  <textarea
+                    id="bank-question-passage"
+                    className="field-textarea passage-textarea"
+                    rows={4}
+                    placeholder="Ví dụ: Đọc đoạn thông tin sau và trả lời câu hỏi…"
+                    value={passage}
+                    onChange={(e) => setPassage(e.target.value)}
+                  />
+                </div>
+
+                <div className="field">
+                  <label className="field-label" htmlFor="bank-question-text">
+                    {questionType === "true_false"
+                      ? "Đề dẫn chung cho 4 mệnh đề Đúng / Sai"
+                      : "Nội dung câu hỏi"}
+                  </label>
+                  <textarea
+                    id="bank-question-text"
+                    className="field-textarea"
+                    placeholder="Ví dụ: Cho hàm số $y = x^3 - 3x + 1$. Tìm giá trị cực đại của hàm số."
+                    value={qText}
+                    onChange={(e) => setQText(e.target.value)}
                     required
                   />
                   <span className="field-help">
-                    Chấp nhận dấu âm (-) ở đầu, dấu phẩy/chấm thập phân và chữ số.
+                    Hỗ trợ công thức LaTeX đặt trong dấu $...$ hoặc $$...$$.
                   </span>
+                  {/[$\\]/.test(qText) ? (
+                    <div className="math-preview-box" aria-live="polite">
+                      <span className="page-sub">Xem trước công thức:</span>
+                      <MathText text={qText} />
+                    </div>
+                  ) : null}
                 </div>
-              </div>
-            ) : questionType === "true_false" ? (
-              <div className="stack-sm">
-                <span className="field-label">
-                  4 mệnh đề a, b, c, d và đáp án Đúng / Sai tương ứng
-                </span>
-                {opts.map((t, i) => {
-                  const letter = ["a", "b", "c", "d"][i];
-                  const isTrue = tfCorrects[i];
-                  return (
-                    <div key={letter} className="row-wrap">
-                      <span className="option-keycap" aria-hidden="true">
-                        {letter}
-                      </span>
+
+                <div
+                  className="question-image-editor"
+                  tabIndex={0}
+                  onPaste={async (e) => {
+                    const imgFile = extractClipboardImage(e);
+                    if (!imgFile) return;
+                    e.preventDefault();
+                    try {
+                      const storageUrl = await uploadBankImageToStorage(imgFile);
+                      setImageUrl(storageUrl);
+                      toast.success("Đã đính kèm hình minh họa.");
+                    } catch (err) {
+                      toast.error(err?.message || "Không thể đính kèm hình minh họa. Kiểm tra kết nối và thử lại.");
+                    }
+                  }}
+                >
+                  <div className="question-image-actions">
+                    <span className="field-label">Hình minh họa (bấm vào khung rồi nhấn Ctrl + V để dán)</span>
+                    <div className="row-wrap">
+                      <label className="btn btn-secondary btn-sm">
+                        <UploadIcon size={15} />
+                        <span>{imageUrl || svgCode ? "Thay hình minh họa" : "Chọn tệp ảnh"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                          hidden
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            try {
+                              const storageUrl = await uploadBankImageToStorage(f);
+                              setImageUrl(storageUrl);
+                              toast.success("Đã đính kèm hình minh họa.");
+                            } catch (err) {
+                              toast.error(err?.message || "Không thể đính kèm hình minh họa. Kiểm tra kết nối và thử lại.");
+                            }
+                          }}
+                        />
+                      </label>
+                      {imageUrl || svgCode ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            setImageUrl("");
+                            setSvgCode("");
+                          }}
+                        >
+                          <TrashIcon size={15} />
+                          <span>Xóa hình</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  {imageNote ? (
+                    <div className="image-note-hint">
+                      <strong>Đề gốc có hình vẽ:</strong> {imageNote} — dán ảnh minh họa tại đây
+                    </div>
+                  ) : null}
+                  <QuestionMedia
+                    question={{ imageUrl, svgCode }}
+                    alt="Xem trước hình minh họa câu hỏi"
+                  />
+                </div>
+
+                {questionType === "short_answer" ? (
+                  <div className="sa-sheet">
+                    <div className="sa-boxes" aria-hidden="true">
+                      {[0, 1, 2, 3].map((i) => (
+                        <span key={i} className={`sa-cell ${saPreviewChars[i] ? "is-filled" : ""}`}>
+                          {saPreviewChars[i] || ""}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="sa-input-wrap">
+                      <label className="field-label" htmlFor="bank-sa-input">
+                        Đáp số Phần III (tối đa 4 ký tự)
+                      </label>
                       <input
+                        id="bank-sa-input"
                         type="text"
-                        className="field-input"
-                        style={{ flex: 1 }}
-                        placeholder={`Nội dung mệnh đề ${letter})`}
-                        aria-label={`Mệnh đề ${letter}`}
-                        value={t}
-                        onChange={e => { const n = [...opts]; n[i] = e.target.value; setOpts(n); }}
+                        inputMode="decimal"
+                        className="field-input num"
+                        placeholder="Ví dụ: -2,5"
+                        value={shortAnswer}
+                        onChange={(e) => setShortAnswer(sanitizeShortAnswer(e.target.value))}
                         required
                       />
-                      <button
-                        type="button"
-                        className={`tf-choice ${isTrue ? "is-true-selected" : "is-false-selected"}`}
-                        onClick={() =>
-                          setTfCorrects((prev) => prev.map((v, idx) => (idx === i ? !v : v)))
-                        }
-                      >
-                        {isTrue ? "Đúng" : "Sai"}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="stack-sm">
-                <span className="field-label">
-                  4 phương án A, B, C, D (chọn chấm tròn ở đáp án đúng)
-                </span>
-                {opts.map((t, i) => {
-                  const letter = String.fromCharCode(65 + i);
-                  return (
-                    <div key={letter} className="row-wrap">
-                      <input
-                        type="radio"
-                        name="bank-correct-opt"
-                        checked={correct === i}
-                        onChange={() => setCorrect(i)}
-                        aria-label={`Đặt phương án ${letter} là đáp án đúng`}
-                      />
-                      <span className="option-keycap" aria-hidden="true">
-                        {letter}
+                      <span className="field-help">
+                        Chấp nhận dấu âm (-) ở đầu, dấu phẩy thập phân và chữ số.
                       </span>
-                      <input
-                        type="text"
-                        className="field-input"
-                        style={{ flex: 1 }}
-                        placeholder={`Nội dung phương án ${letter}`}
-                        aria-label={`Phương án ${letter}`}
-                        value={t}
-                        onChange={e => { const n = [...opts]; n[i] = e.target.value; setOpts(n); }}
-                        required
-                      />
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  </div>
+                ) : questionType === "true_false" ? (
+                  <div className="stack-sm">
+                    <span className="field-label">
+                      4 mệnh đề a, b, c, d và đáp án Đúng / Sai tương ứng
+                    </span>
+                    {opts.map((t, i) => {
+                      const letter = ["a", "b", "c", "d"][i];
+                      const isTrue = tfCorrects[i];
+                      return (
+                        <div key={letter} className="row-wrap">
+                          <span className="option-keycap" aria-hidden="true">
+                            {letter}
+                          </span>
+                          <input
+                            type="text"
+                            className="field-input"
+                            style={{ flex: 1 }}
+                            placeholder={`Ví dụ: Mệnh đề ${letter}`}
+                            aria-label={`Mệnh đề ${letter}`}
+                            value={t}
+                            onChange={(e) => {
+                              const n = [...opts];
+                              n[i] = e.target.value;
+                              setOpts(n);
+                            }}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className={`tf-choice ${isTrue ? "is-true-selected" : "is-false-selected"}`}
+                            onClick={() =>
+                              setTfCorrects((prev) => prev.map((v, idx) => (idx === i ? !v : v)))
+                            }
+                          >
+                            {isTrue ? "Đúng" : "Sai"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="stack-sm">
+                    <span className="field-label">
+                      4 phương án A, B, C, D (chọn chấm tròn ở đáp án đúng)
+                    </span>
+                    {opts.map((t, i) => {
+                      const letter = String.fromCharCode(65 + i);
+                      return (
+                        <div key={letter} className="row-wrap">
+                          <input
+                            type="radio"
+                            name="bank-correct-opt"
+                            checked={correct === i}
+                            onChange={() => setCorrect(i)}
+                            aria-label={`Đặt phương án ${letter} là đáp án đúng`}
+                          />
+                          <span className="option-keycap" aria-hidden="true">
+                            {letter}
+                          </span>
+                          <input
+                            type="text"
+                            className="field-input"
+                            style={{ flex: 1 }}
+                            placeholder={`Ví dụ: Phương án ${letter}`}
+                            aria-label={`Phương án ${letter}`}
+                            value={t}
+                            onChange={(e) => {
+                              const n = [...opts];
+                              n[i] = e.target.value;
+                              setOpts(n);
+                            }}
+                            required
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-            <div className="row-wrap">
-              <button type="submit" className="btn btn-primary" disabled={saving}>
-                <SaveIcon size={16} />
-                <span>{saving ? "Đang lưu…" : editId ? "Cập nhật câu hỏi" : "Lưu câu hỏi"}</span>
-              </button>
-              {editId ? (
-                <button type="button" className="btn btn-secondary" onClick={resetForm}>
-                  <XIcon size={16} />
-                  <span>Hủy sửa</span>
-                </button>
-              ) : null}
-            </div>
-          </form>
-
-          <ExamUploadDropzone
-            onFileSelected={(f) => handleBankFileSelected(f, false)}
-            onAiFileSelected={(f) => handleBankFileSelected(f, true)}
-            loading={parsingImport}
-            label="Nhập nhanh từ tệp Word (.docx) hoặc PDF (.pdf) đủ 3 phần"
-            hint="Hỗ trợ đọc nhanh Word/PDF và nút Đọc PDF / Ảnh bằng AI cho đề Toán, Lí, Hóa, Sinh, MathType hoặc PDF scan."
-          />
+                <div className="row-wrap">
+                  <button type="submit" className="btn btn-primary" disabled={saving}>
+                    <SaveIcon size={16} />
+                    <span>{saving ? "Đang lưu…" : editId ? "Cập nhật câu hỏi" : "Lưu câu hỏi"}</span>
+                  </button>
+                  {editId ? (
+                    <button type="button" className="btn btn-secondary" onClick={resetForm}>
+                      <XIcon size={16} />
+                      <span>Hủy sửa</span>
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+            </>
+          )}
 
           <ExamFileImportModal
             open={previewModalOpen}
@@ -2219,17 +2405,44 @@ export function QuestionBankManager({ token }) {
             onChangeQuestions={setPreviewQuestions}
             onConfirm={handleConfirmBankImport}
             onCancel={() => {
-              if (!savingImport) setPreviewModalOpen(false);
+              if (!savingImport) {
+                setPreviewModalOpen(false);
+                setPreviewQuestions([]);
+                setPreviewFileName("");
+                setModalValidationNotice("");
+                setModalSubjectError("");
+              }
             }}
             saving={savingImport}
-            confirmLabel={`Lưu vào ngân hàng môn ${newSub.trim() || selectedSub || ""}`}
+            subject={selectedSub}
+            subjectOptions={allSubjectChoices}
+            onChangeSubject={(val) => {
+              setSelectedSub(val);
+              if (modalSubjectError) setModalSubjectError("");
+            }}
+            newSubject={newSub}
+            onChangeNewSubject={(val) => {
+              setNewSub(val);
+              if (modalSubjectError) setModalSubjectError("");
+            }}
+            gradeLevel={gradeLevel}
+            onChangeGradeLevel={setGradeLevel}
+            onUploadImage={uploadBankImageToStorage}
+            focusMissingSignal={modalFocusMissingSignal}
+            validationNotice={modalValidationNotice}
+            subjectError={modalSubjectError}
+            confirmLabel={
+              targetSubjectLabel
+                ? `Lưu vào ngân hàng môn ${targetSubjectLabel}`
+                : "Lưu vào Ngân hàng câu hỏi"
+            }
           />
         </section>
 
         {/* CỘT PHẢI: DANH SÁCH CÂU HỎI ĐÃ LƯU */}
         <section className="surface-card stack-md" aria-label="Danh sách câu hỏi đã lưu">
           <div className="auth-row">
-            <h2>{selectedSub ? `Ngân hàng môn ${selectedSub}` : "Danh sách câu hỏi"}</h2>
+            <h2>{selectedSub ? `Ngân hàng câu hỏi môn ${selectedSub}` : "Danh sách câu hỏi"}</h2>
             <span className="tag num">{questions.length} câu</span>
           </div>
 
@@ -2241,9 +2454,9 @@ export function QuestionBankManager({ token }) {
                 </span>
                 <input
                   type="search"
-                  aria-label="Tìm câu hỏi trong ngân hàng"
+                  aria-label="Tìm câu hỏi trong Ngân hàng câu hỏi"
                   className="field-input has-leading-icon"
-                  placeholder="Tìm nhanh nội dung câu hỏi…"
+                  placeholder="Tìm nội dung câu hỏi…"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                 />
@@ -2275,7 +2488,7 @@ export function QuestionBankManager({ token }) {
             <EmptyState
               icon={<DatabaseIcon size={24} />}
               title="Chưa chọn môn học"
-              description="Chọn một môn học THPT ở khung bên trái hoặc nhấn Nạp bộ câu hỏi mẫu 2018."
+              description="Chọn môn học ở khung bên trái, nhập từ tệp Word / PDF hoặc nhấn Nạp bộ câu hỏi mẫu 2018."
             />
           ) : loadingQs ? (
             <TableSkeleton rows={4} cols={2} />
@@ -2283,7 +2496,7 @@ export function QuestionBankManager({ token }) {
             <EmptyState
               icon={<DatabaseIcon size={24} />}
               title="Chưa có câu hỏi phù hợp"
-              description="Hãy thêm câu hỏi mới, nhập tệp Word hoặc đổi bộ lọc phần thi."
+              description="Nhập từ tệp Word / PDF, soạn câu hỏi mới hoặc đổi bộ lọc phần thi."
             />
           ) : (
             <div className="scroll-box ruled-list">
@@ -2296,6 +2509,9 @@ export function QuestionBankManager({ token }) {
                         <div className="row-wrap">
                           <span className="tag tag-accent">{meta.partLabel}</span>
                           <span className="tag">{getGradeLabel(q.grade_level)}</span>
+                          {q.passage && String(q.passage).trim() ? (
+                            <span className="tag">Đọc hiểu</span>
+                          ) : null}
                           {questionNeedsImage(q) ? (
                             <span className="tag tag-warning">Cần bổ sung hình</span>
                           ) : null}

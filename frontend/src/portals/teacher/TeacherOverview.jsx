@@ -5,11 +5,16 @@ import { listBankSubjects } from "../../services/firebaseApi";
 import { getGradeLabel } from "../../constants/thpt2018";
 import {
   PlusCircleIcon,
+  FolderIcon,
   DatabaseIcon,
   BookOpenIcon,
   BarChartIcon,
   EditIcon,
-  ClockIcon
+  ClockIcon,
+  ShieldIcon,
+  UploadIcon,
+  UserIcon,
+  ChevronRightIcon
 } from "../../components/Icons";
 import { EmptyState, ErrorState, TableSkeleton } from "../../components/Feedback";
 
@@ -50,54 +55,101 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
 
   return (
     <div className="stack-lg">
-      <div className="page-head">
-        <div className="page-head-copy">
-          <h1>Cổng Giáo viên: {displayName}</h1>
-          <p className="page-sub">
-            Biên soạn ngân hàng câu hỏi 3 phần GDPT 2018, phát hành đề thi đồng bộ ngay sang Cổng Học sinh và theo dõi bảng điểm lớp.
-          </p>
-        </div>
+      {/* Dark Cobalt Welcome Banner (Image 2 style) */}
+      <section className="az-welcome-banner" aria-labelledby="teacher-welcome">
+        <h1 id="teacher-welcome" className="az-welcome-title">
+          Chào mừng trở lại, {displayName}
+        </h1>
+        <p className="az-welcome-sub">
+          Biên soạn đề thi 3 phần GDPT 2018, quản lý Kho đề bộ môn và theo dõi bảng điểm lớp học.
+        </p>
+      </section>
 
-        <div className="page-actions">
-          <Link to="/teacher/exams/new" className="btn btn-primary">
-            <PlusCircleIcon size={16} />
-            <span>Ra đề chuẩn 2018</span>
+      {/* Group 1: Quản lý thi & đề */}
+      <section className="stack-md" aria-labelledby="teacher-group-manage">
+        <h2 id="teacher-group-manage" className="az-group-title">
+          Quản lý học tập
+        </h2>
+        <div className="az-tile-grid">
+          <Link to="/teacher/exams/new" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <PlusCircleIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Ra đề chuẩn 2018</strong>
+            <span className="az-tile-sub">Tạo đề mới đủ 3 phần</span>
           </Link>
-          <Link to="/teacher/question-bank" className="btn btn-secondary">
-            <DatabaseIcon size={16} />
-            <span>Ngân hàng câu hỏi</span>
-          </Link>
-        </div>
-      </div>
 
-      <section aria-label="Thống kê chuyên môn giáo viên" className="stat-strip">
-        <div className="stat-cell">
-          <span className="stat-label">Đề đang phát hành</span>
-          <strong className="stat-value">{examsLoading ? "…" : exams.length}</strong>
-          <span className="stat-note">Hiển thị bên Cổng Học sinh</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Môn trong ngân hàng</span>
-          <strong className="stat-value">{bankSubjects.length}</strong>
-          <span className="stat-note">Sẵn sàng bốc ma trận</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Đề bật giám sát</span>
-          <strong className="stat-value">{examsLoading ? "…" : proctoredCount}</strong>
-          <span className="stat-note">Chống gian lận phòng thi</span>
-        </div>
-        <div className="stat-cell">
-          <span className="stat-label">Tổng câu hỏi trên đề</span>
-          <strong className="stat-value">{examsLoading ? "…" : totalQuestionsInExams}</strong>
-          <span className="stat-note">Cấu trúc Phần I, II, III</span>
+          <Link to="/teacher/exams" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <FolderIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Kho đề bộ môn</strong>
+            <span className="az-tile-sub num">
+              {examsLoading ? "…" : `${exams.length} đề đang phát hành`}
+            </span>
+          </Link>
+
+          <Link to="/teacher/exams" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <ShieldIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Giám sát phòng thi</strong>
+            <span className="az-tile-sub num">
+              {examsLoading ? "…" : `${proctoredCount} đề đang bật giám sát`}
+            </span>
+          </Link>
+
+          <Link to="/teacher/exams" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <BarChartIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Bảng điểm &amp; thống kê</strong>
+            <span className="az-tile-sub num">
+              {examsLoading ? "…" : `${totalQuestionsInExams} câu hỏi trên đề`}
+            </span>
+          </Link>
         </div>
       </section>
 
-      <section className="stack-md" aria-labelledby="teacher-recent-heading">
-        <div className="auth-row">
+      {/* Group 2: Nội dung & Công cụ */}
+      <section className="stack-md" aria-labelledby="teacher-group-tools">
+        <h2 id="teacher-group-tools" className="az-group-title">
+          Nội dung &amp; Công cụ
+        </h2>
+        <div className="az-tile-grid">
+          <Link to="/teacher/question-bank" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <DatabaseIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Ngân hàng câu hỏi</strong>
+            <span className="az-tile-sub num">{bankSubjects.length} môn đã có dữ liệu</span>
+          </Link>
+
+          <Link to="/teacher/exams/new" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <UploadIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Nhập tệp Word / PDF</strong>
+            <span className="az-tile-sub">Bóc tách công thức LaTeX &amp; ngữ liệu</span>
+          </Link>
+
+          <Link to="/teacher/profile" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <UserIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Hồ sơ giáo viên</strong>
+            <span className="az-tile-sub">Cập nhật tổ chuyên môn &amp; mật khẩu</span>
+          </Link>
+        </div>
+      </section>
+
+      {/* Group 3: Truy cập nhanh — Đề thi quản lý gần đây */}
+      <section className="az-card stack-md" aria-labelledby="teacher-recent-heading">
+        <div className="az-card-head">
           <h2 id="teacher-recent-heading">Đề thi quản lý gần đây</h2>
-          <Link to="/teacher/exams" className="text-action">
-            Mở toàn bộ kho đề
+          <Link to="/teacher/exams" className="az-link-more">
+            <span>Mở toàn bộ kho đề</span>
+            <ChevronRightIcon size={15} />
           </Link>
         </div>
 
@@ -117,12 +169,12 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
             }
           />
         ) : (
-          <div className="surface-card table-wrapper">
+          <div className="table-wrapper">
             <table className="data-table">
               <thead>
                 <tr>
                   <th>Tên đề thi</th>
-                  <th>Khối & Môn</th>
+                  <th>Khối &amp; Môn</th>
                   <th>Cấu trúc 2018</th>
                   <th>Thời gian</th>
                   <th className="cell-end">Quản lý nhanh</th>

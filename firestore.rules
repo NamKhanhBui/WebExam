@@ -17,6 +17,14 @@ rules_version = '2';
 //   - created_at: timestamp (optional, immutable)
 //   - updated_at: timestamp (optional)
 //
+// Collection: usernames
+// Document ID: {uname} (lowercased username, e.g. "nguyenvana")
+// Fields:
+//   - uid: string (required, 1..128, immutable)
+//   - username: string (required, 1..64, uname must equal username.lower())
+//   - email: string (required, valid email, <= 254)
+//   - created_at: timestamp (optional, immutable)
+//
 // Collection: exams
 // Document ID: auto-generated {examId}
 // Fields:
@@ -34,7 +42,7 @@ rules_version = '2';
 //   - created_at: timestamp (optional, immutable)
 //   - updated_at: timestamp (optional)
 //
-// Subcollection: exams/{examId}/questions
+// Subcollection: exams/{examId}/questions (Public question payload only — no answers/explanations)
 // Document ID: auto-generated {questionId}
 // Fields:
 //   - text: string (required, 1..15000, KaTeX supported)
@@ -42,12 +50,20 @@ rules_version = '2';
 //   - points: number (required, > 0 && <= 10)
 //   - order_index: number (required, 0..1000)
 //   - options: list<map> (required, size <= 10)
-//   - short_answer: string | null (optional, <= 200)
-//   - explanation: string | null (optional, <= 15000)
+//   - passage: string | null (optional, <= 30000)
 //   - svgCode / svg_code: string | null (optional, <= 100000)
 //   - imageUrl / image_url: string | null (optional, valid http(s) URL <= 2048)
-//   - imageNote / image_note: string | null (optional, <= 1000)
 //   - created_at: timestamp (optional, immutable)
+//   - updated_at: timestamp (optional)
+//
+// Subcollection: exams/{examId}/answer_keys (Secret grading keys — Teacher/Admin/Server only)
+// Document ID: {questionId} (matches exams/{examId}/questions/{questionId})
+// Fields:
+//   - question_type: string (required, in ['multiple_choice', 'true_false', 'short_answer'])
+//   - options_key: list<map> (required, size <= 10)
+//   - short_answer: string | null (optional, <= 200)
+//   - explanation: string | null (optional, <= 15000)
+//   - imageNote / image_note: string | null (optional, <= 1000)
 //   - updated_at: timestamp (optional)
 //
 // Collection: question_banks
@@ -60,6 +76,7 @@ rules_version = '2';
 //   - options: list<map> (required, size <= 10)
 //   - short_answer: string | null (optional, <= 200)
 //   - explanation: string | null (optional, <= 15000)
+//   - passage: string | null (optional, <= 30000)
 //   - svgCode / svg_code: string | null (optional, <= 100000)
 //   - imageUrl / image_url: string | null (optional, valid http(s) URL <= 2048)
 //   - imageNote / image_note: string | null (optional, <= 1000)
@@ -93,6 +110,9 @@ rules_version = '2';
 //   - score: number (required, 0..10)
 //   - raw_earned: number (required, 0..500)
 //   - raw_max: number (required, 0..500)
+//   - correct_count: number (optional, 0..500)
+//   - total_questions: number (optional, 0..500)
+//   - graded_by: string (optional, in ['server', 'local_dev'], immutable)
 //   - breakdown: map (required, keys only in ['multiple_choice', 'true_false', 'short_answer'])
 //   - review: list (required, size <= 200)
 //   - created_at: timestamp (optional, immutable)
@@ -253,6 +273,16 @@ service cloud.firestore {
         isValidOptionalTimestamp(data, 'updated_at');
     }
 
+    function isValidUsernameMapping(data, uname) {
+      return hasOnlyAllowedFields(['uid', 'username', 'email', 'created_at']) &&
+        hasRequiredFields(['uid', 'username', 'email']) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.username, 1, 64) &&
+        uname == data.username.lower() &&
+        isValidEmail(data.email) &&
+        isValidOptionalTimestamp(data, 'created_at');
+    }
+
     function isValidExam(data) {
       return hasOnlyAllowedFields([
           'title', 'subject', 'grade_level', 'duration',
@@ -280,11 +310,10 @@ service cloud.firestore {
         isValidOptionalTimestamp(data, 'updated_at');
     }
 
-    function isValidExamQuestion(data) {
+    function isValidPublicExamQuestion(data) {
       return hasOnlyAllowedFields([
           'text', 'question_type', 'points', 'order_index', 'options',
-          'short_answer', 'explanation',
-          'svgCode', 'svg_code', 'imageUrl', 'image_url', 'imageNote', 'image_note',
+          'passage', 'svgCode', 'svg_code', 'imageUrl', 'image_url',
           'created_at', 'updated_at'
         ]) &&
         hasRequiredFields(['text', 'question_type', 'points', 'order_index', 'options']) &&
@@ -293,22 +322,34 @@ service cloud.firestore {
         data.points is number && data.points > 0 && data.points <= 10 &&
         isNumberInRange(data.order_index, 0, 1000) &&
         data.options is list && data.options.size() <= 10 &&
-        isValidNullableString(data, 'short_answer', 200) &&
-        isValidNullableString(data, 'explanation', 15000) &&
+        isValidNullableString(data, 'passage', 30000) &&
         isValidNullableString(data, 'svgCode', 100000) &&
         isValidNullableString(data, 'svg_code', 100000) &&
         isValidNullableUrl(data, 'imageUrl') &&
         isValidNullableUrl(data, 'image_url') &&
+        isValidOptionalTimestamp(data, 'created_at') &&
+        isValidOptionalTimestamp(data, 'updated_at');
+    }
+
+    function isValidAnswerKey(data) {
+      return hasOnlyAllowedFields([
+          'question_type', 'options_key', 'short_answer', 'explanation',
+          'imageNote', 'image_note', 'updated_at'
+        ]) &&
+        hasRequiredFields(['question_type', 'options_key']) &&
+        isValidQuestionType(data.question_type) &&
+        data.options_key is list && data.options_key.size() <= 10 &&
+        isValidNullableString(data, 'short_answer', 200) &&
+        isValidNullableString(data, 'explanation', 15000) &&
         isValidNullableString(data, 'imageNote', 1000) &&
         isValidNullableString(data, 'image_note', 1000) &&
-        isValidOptionalTimestamp(data, 'created_at') &&
         isValidOptionalTimestamp(data, 'updated_at');
     }
 
     function isValidBankQuestion(data) {
       return hasOnlyAllowedFields([
           'subject', 'grade_level', 'question_type', 'text', 'options',
-          'short_answer', 'explanation',
+          'short_answer', 'explanation', 'passage',
           'svgCode', 'svg_code', 'imageUrl', 'image_url', 'imageNote', 'image_note',
           'created_by', 'created_at', 'updated_at'
         ]) &&
@@ -320,6 +361,7 @@ service cloud.firestore {
         data.options is list && data.options.size() <= 10 &&
         isValidNullableString(data, 'short_answer', 200) &&
         isValidNullableString(data, 'explanation', 15000) &&
+        isValidNullableString(data, 'passage', 30000) &&
         isValidNullableString(data, 'svgCode', 100000) &&
         isValidNullableString(data, 'svg_code', 100000) &&
         isValidNullableUrl(data, 'imageUrl') &&
@@ -349,6 +391,7 @@ service cloud.firestore {
           'exam_id', 'title', 'subject', 'grade_level', 'user_id',
           'answers', 'duration_seconds', 'violations', 'violation_count',
           'auto_submitted_reason', 'score', 'raw_earned', 'raw_max',
+          'correct_count', 'total_questions', 'graded_by',
           'breakdown', 'review', 'created_at', 'regraded_at'
         ]) &&
         hasRequiredFields([
@@ -369,6 +412,9 @@ service cloud.firestore {
         isNumberInRange(data.score, 0, 10) &&
         isNumberInRange(data.raw_earned, 0, 500) &&
         isNumberInRange(data.raw_max, 0, 500) &&
+        (!('correct_count' in data) || isNumberInRange(data.correct_count, 0, 500)) &&
+        (!('total_questions' in data) || isNumberInRange(data.total_questions, 0, 500)) &&
+        (!('graded_by' in data) || data.graded_by in ['server', 'local_dev']) &&
         data.breakdown is map &&
         data.breakdown.keys().hasOnly(['multiple_choice', 'true_false', 'short_answer']) &&
         data.review is list && data.review.size() <= 200 &&
@@ -380,14 +426,10 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // 1. Users
-    // NOTE: Unauthenticated `list` is permitted solely for login/registration
-    // username lookup (`resolveEmailFromIdentifier` / duplicate username check).
-    // For production hardening, move username -> email mapping to a separate
-    // `usernames/{username}` collection or Cloud Function so `users` requires auth.
+    // 1. Users (Strictly protected — no unauthenticated list; self-registration student-only)
     match /users/{uid} {
       allow get: if isOwner(uid) || isTeacherOrAdmin();
-      allow list: if isTeacherOrAdmin() || !isAuthenticated();
+      allow list: if isTeacherOrAdmin();
 
       allow create: if isAuthenticated() &&
         isValidUser(request.resource.data, uid) &&
@@ -396,10 +438,7 @@ service cloud.firestore {
           (
             isOwner(uid) &&
             uidUnchanged() &&
-            (
-              request.resource.data.roles == ['student'] ||
-              request.resource.data.roles == ['teacher']
-            )
+            request.resource.data.roles == ['student']
           ) ||
           isAdmin()
         );
@@ -425,7 +464,23 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 2. Exams & Questions Subcollection
+    // 1b. Usernames (Single-document lookup for login/registration; enumeration blocked)
+    match /usernames/{uname} {
+      allow get: if true;
+      allow list: if false;
+
+      allow create: if isAuthenticated() &&
+        isValidUsernameMapping(request.resource.data, uname) &&
+        (request.resource.data.uid == request.auth.uid || isAdmin());
+
+      allow update: if isAdmin() &&
+        isValidUsernameMapping(request.resource.data, uname) &&
+        areImmutableFieldsUnchanged(['uid', 'created_at']);
+
+      allow delete: if isAdmin();
+    }
+
+    // 2. Exams, Public Questions & Secret Answer Keys Subcollections
     match /exams/{examId} {
       allow read: if isAuthenticated();
 
@@ -444,12 +499,22 @@ service cloud.firestore {
 
         allow create: if isTeacherOrAdmin() &&
           exists(/databases/$(database)/documents/exams/$(examId)) &&
-          isValidExamQuestion(request.resource.data);
+          isValidPublicExamQuestion(request.resource.data);
 
         allow update: if isTeacherOrAdmin() &&
           exists(/databases/$(database)/documents/exams/$(examId)) &&
-          isValidExamQuestion(request.resource.data) &&
+          isValidPublicExamQuestion(request.resource.data) &&
           areImmutableFieldsUnchanged(['created_at']);
+
+        allow delete: if isTeacherOrAdmin();
+      }
+
+      match /answer_keys/{questionId} {
+        allow read: if isTeacherOrAdmin();
+
+        allow create, update: if isTeacherOrAdmin() &&
+          exists(/databases/$(database)/documents/exams/$(examId)) &&
+          isValidAnswerKey(request.resource.data);
 
         allow delete: if isTeacherOrAdmin();
       }
@@ -514,11 +579,15 @@ service cloud.firestore {
       allow update: if isTeacherOrAdmin() &&
         isValidSubmission(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['score', 'raw_earned', 'raw_max', 'breakdown', 'review', 'regraded_at']) &&
+          .hasOnly([
+            'score', 'raw_earned', 'raw_max',
+            'correct_count', 'total_questions',
+            'breakdown', 'review', 'regraded_at'
+          ]) &&
         areImmutableFieldsUnchanged([
           'exam_id', 'title', 'subject', 'grade_level', 'user_id',
           'answers', 'duration_seconds', 'violations', 'violation_count',
-          'auto_submitted_reason', 'created_at'
+          'auto_submitted_reason', 'graded_by', 'created_at'
         ]);
 
       allow delete: if isAdmin();

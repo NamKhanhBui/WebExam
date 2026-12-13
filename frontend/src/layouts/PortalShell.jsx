@@ -1,7 +1,17 @@
 import React, { useState, useEffect } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { LogOutIcon, MenuIcon, XIcon } from "../components/Icons";
 import { useAuth } from "../context/AuthContext";
+
+function getInitials(name) {
+  const parts = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "U";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
 export function PortalShell({
   portalName,
@@ -39,29 +49,31 @@ export function PortalShell({
     ) || navItems[0];
 
   useEffect(() => {
-    document.title = `${activeItem?.label || "Tổng quan"} : ${portalName}`;
+    document.title = `${activeItem?.label || "Màn hình chính"} : ${portalName}`;
   }, [activeItem, portalName]);
 
   const displayName = user?.full_name || user?.username || roleTitle;
-  const userInitial = displayName.trim().charAt(0).toUpperCase();
-  const roleSummary = user?.class_name ? `${roleTitle} (${user.class_name})` : roleTitle;
+  const userInitials = getInitials(displayName);
+  const roleSummary = user?.class_name ? `${roleTitle} · ${user.class_name}` : roleTitle;
+  const homePath = navItems[0]?.to || "/";
 
   const handleLogout = () => {
     logout();
-    navigate("/login", { replace: true });
+    navigate("/", { replace: true });
   };
 
   return (
-    <div className="app-shell">
+    <div className="az-shell">
       <a className="skip-link" href="#main-content">
         Chuyển đến nội dung chính
       </a>
 
-      <header className="app-topbar">
-        <div className="row-wrap">
+      {/* Mobile top bar */}
+      <header className="az-mobile-bar">
+        <div className="az-mobile-bar-left">
           <button
             type="button"
-            className="btn-icon"
+            className="az-mobile-menu-btn"
             onClick={() => setMobileNavOpen(true)}
             aria-expanded={mobileNavOpen}
             aria-controls="app-sidebar"
@@ -69,12 +81,15 @@ export function PortalShell({
           >
             <MenuIcon size={20} />
           </button>
-          <span className="brand-text">{activeItem?.label || portalName}</span>
-          <span className={`tag ${portalBadgeClass}`}>{portalBadge}</span>
+          <span className="az-mobile-title">{activeItem?.label || portalName}</span>
         </div>
-        <span className="user-Initial" aria-hidden="true">
-          {userInitial}
-        </span>
+        <Link
+          to={navItems[navItems.length - 1]?.to || homePath}
+          className="az-avatar"
+          aria-label={`Hồ sơ ${displayName}`}
+        >
+          {userInitials}
+        </Link>
       </header>
 
       <div
@@ -83,23 +98,21 @@ export function PortalShell({
         aria-hidden="true"
       />
 
+      {/* Left Cobalt Icon Rail (Desktop) + Full Drawer (Mobile) */}
       <aside
         id="app-sidebar"
-        className={`app-sidebar ${mobileNavOpen ? "is-open" : ""}`}
+        className={`az-rail ${mobileNavOpen ? "is-open" : ""}`}
         aria-label={`Điều hướng ${portalName}`}
       >
-        <div className="sidebar-brand">
-          <span className="brand-mark">
-            <BrandIcon size={18} />
-          </span>
-          <div className="sidebar-brand-copy">
-            <span className="brand-text">{portalName}</span>
-            <span className={`tag ${portalBadgeClass}`}>{portalBadge}</span>
-          </div>
+        <div className="az-rail-head">
+          <Link to={homePath} className="az-rail-logo" title={portalName} aria-label={portalName}>
+            <BrandIcon size={20} />
+          </Link>
+          <span className="az-rail-brand-text">{portalName}</span>
           {mobileNavOpen ? (
             <button
               type="button"
-              className="btn-icon mt-auto"
+              className="az-rail-close"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Đóng trình đơn"
             >
@@ -108,19 +121,7 @@ export function PortalShell({
           ) : null}
         </div>
 
-        <div className="sidebar-user">
-          <span className="user-Initial" aria-hidden="true">
-            {userInitial}
-          </span>
-          <div className="user-meta">
-            <div className="user-name" title={displayName}>
-              {displayName}
-            </div>
-            <div className="user-role">{roleSummary}</div>
-          </div>
-        </div>
-
-        <nav className="sidebar-nav">
+        <nav className="az-rail-nav" aria-label="Điều hướng chính">
           {navItems.map((item) => {
             const IconComponent = item.icon;
             const customActive =
@@ -133,33 +134,66 @@ export function PortalShell({
                 key={item.to}
                 to={item.to}
                 end={item.end}
+                title={item.label}
+                aria-label={item.label}
                 className={({ isActive }) => {
                   const active = customActive !== null ? customActive : isActive;
-                  return `nav-item ${active ? "is-active" : ""}`;
+                  return `az-rail-item ${active ? "is-active" : ""}`;
                 }}
               >
-                <IconComponent size={18} />
-                <span>{item.label}</span>
+                <IconComponent size={20} />
+                <span className="az-rail-label">{item.label}</span>
               </NavLink>
             );
           })}
         </nav>
 
-        <div className="sidebar-footer">
+        <div className="az-rail-foot">
           <button
             type="button"
-            className="btn btn-danger btn-block"
+            className="az-rail-item az-rail-logout"
             onClick={handleLogout}
+            title="Đăng xuất"
+            aria-label="Đăng xuất"
           >
-            <LogOutIcon size={16} />
-            <span>Đăng xuất</span>
+            <LogOutIcon size={20} />
+            <span className="az-rail-label">Đăng xuất</span>
           </button>
         </div>
       </aside>
 
-      <main id="main-content" className="app-main" tabIndex={-1}>
-        <Outlet />
-      </main>
+      {/* Rounded White Workspace Canvas */}
+      <div className="az-canvas">
+        <header className="az-topbar">
+          <div className="az-topbar-left">
+            <span className={`tag ${portalBadgeClass}`}>{portalBadge}</span>
+          </div>
+
+          <div className="az-topbar-center">
+            <span className="az-topbar-title">{activeItem?.label || "Màn hình chính"}</span>
+          </div>
+
+          <div className="az-topbar-right">
+            <Link
+              to={navItems[navItems.length - 1]?.to || homePath}
+              className="az-user-chip"
+              title="Mở hồ sơ tài khoản"
+            >
+              <span className="az-avatar" aria-hidden="true">
+                {userInitials}
+              </span>
+              <span className="az-user-chip-text">
+                <strong className="az-user-chip-name">{displayName}</strong>
+                <span className="az-user-chip-role">{roleSummary}</span>
+              </span>
+            </Link>
+          </div>
+        </header>
+
+        <main id="main-content" className="az-main" tabIndex={-1}>
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }
