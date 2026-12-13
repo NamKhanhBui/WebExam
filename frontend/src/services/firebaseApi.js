@@ -25,7 +25,7 @@ import {
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { auth, db, storage, getSecondaryAuth, isFirebaseConfigured } from "../firebase";
-import { sanitizeShortAnswer } from "../constants/thpt2018";
+import { sanitizeShortAnswer, normalizeSubjectList } from "../constants/thpt2018";
 import {
   splitQuestionForStorage,
   stripQuestionToPublic,
@@ -152,6 +152,7 @@ export async function fetchUserProfile(uid) {
     full_name: d.full_name || "",
     class_name: d.class_name || "",
     roles: Array.isArray(d.roles) && d.roles.length > 0 ? d.roles : ["student"],
+    assigned_subjects: Array.isArray(d.assigned_subjects) ? d.assigned_subjects : [],
     created_at: toIsoDate(d.created_at)
   };
 }
@@ -172,7 +173,8 @@ export async function loginWithFirebase(identifier, password) {
         email: cred.user.email || "",
         full_name: cred.user.displayName || "",
         class_name: "",
-        roles: ["student"]
+        roles: ["student"],
+        assigned_subjects: []
       };
       await setDoc(doc(db, "users", cred.user.uid), {
         ...profile,
@@ -373,7 +375,8 @@ export async function bulkImportUsersViaApi(usersBatch = []) {
           class_name: item.class_name,
           username: item.username,
           email: item.email,
-          password: item.password
+          password: item.password,
+          assigned_subjects: item.assigned_subjects || []
         });
         created.push({ ...item, uid });
       } catch (err) {
@@ -411,16 +414,30 @@ export async function listAllUsers() {
       id: d.id,
       ...d.data(),
       roles: Array.isArray(d.data().roles) ? d.data().roles : ["student"],
+      assigned_subjects: Array.isArray(d.data().assigned_subjects)
+        ? d.data().assigned_subjects
+        : [],
       created_at: toIsoDate(d.data().created_at)
     }))
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
 
-export async function adminCreateUser({ role, full_name, class_name, username, email, password }) {
+export async function adminCreateUser({
+  role,
+  full_name,
+  class_name,
+  username,
+  email,
+  password,
+  assigned_subjects = []
+}) {
   assertReady();
   const cleanUser = String(username || "").trim();
   const usernameKey = cleanUser.toLowerCase();
   const cleanEmail = String(email || "").trim() || `${usernameKey}@thpt.local`;
+  const normalizedRole = role === "teacher" || role === "admin" ? role : "student";
+  const cleanSubjects =
+    normalizedRole === "teacher" ? normalizeSubjectList(assigned_subjects) : [];
 
   const [mapSnap, dupSnap] = await Promise.all([
     getDoc(doc(db, "usernames", usernameKey)),
@@ -442,7 +459,8 @@ export async function adminCreateUser({ role, full_name, class_name, username, e
       email: cleanEmail,
       full_name: String(full_name || "").trim(),
       class_name: String(class_name || "").trim(),
-      roles: [role === "teacher" || role === "admin" ? role : "student"],
+      roles: [normalizedRole],
+      ...(normalizedRole === "teacher" ? { assigned_subjects: cleanSubjects } : {}),
       created_at: serverTimestamp(),
       updated_at: serverTimestamp()
     });
@@ -458,6 +476,16 @@ export async function adminCreateUser({ role, full_name, class_name, username, e
   } catch (err) {
     throw new Error(formatAuthError(err));
   }
+}
+
+export async function adminUpdateTeacherSubjects(uid, subjects = []) {
+  assertReady();
+  const cleanSubjects = normalizeSubjectList(subjects);
+  await updateDoc(doc(db, "users", uid), {
+    assigned_subjects: cleanSubjects,
+    updated_at: serverTimestamp()
+  });
+  return cleanSubjects;
 }
 
 export async function adminUpdateUserRole(uid, newRole) {
@@ -483,8 +511,40 @@ export async function adminDeleteUser(uid) {
 
 // --- 2. EXAMS & QUESTIONS (FIRESTORE) ---
 
-export async function listExams() {
+function createForbiddenSubjectError(subject) {
+  const err = new Error(
+    `Đề thi này thuộc môn ${subject || "khác"}, nằm ngoài bộ môn bạn phụ trách.`
+  );
+  err.code = "FORBIDDEN_SUBJECT";
+  err.examSubject = subject || "";
+  return err;
+}
+
+export async function listExams({ allowedSubjects = null } = {}) {
   assertReady();
+  if (Array.isArray(allowedSubjects)) {
+    const cleanSubjects = Array.from(
+      new Set(allowedSubjects.map((s) => String(s || "").trim()).filter(Boolean))
+    );
+    if (cleanSubjects.length === 0) return [];
+    const q = query(
+      collection(db, "exams"),
+      where("subject", "in", cleanSubjects.slice(0, 10))
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ...data,
+          created_at: toIsoDate(data.created_at),
+          updated_at: toIsoDate(data.updated_at)
+        };
+      })
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  }
+
   const q = query(collection(db, "exams"), orderBy("created_at", "desc"));
   const snap = await getDocs(q);
   return snap.docs.map((d) => {
@@ -615,10 +675,16 @@ export async function getExamForStudent(examId) {
   };
 }
 
-export async function getExamWithAnswers(examId) {
+export async function getExamWithAnswers(examId, { allowedSubjects = null } = {}) {
   assertReady();
   const examSnap = await getDoc(doc(db, "exams", examId));
   if (!examSnap.exists()) throw new Error("Không tìm thấy đề thi.");
+
+  const examData = examSnap.data();
+  const examSubject = String(examData?.subject || "").trim();
+  if (Array.isArray(allowedSubjects) && !allowedSubjects.includes(examSubject)) {
+    throw createForbiddenSubjectError(examSubject);
+  }
 
   const [qSnap, kSnap] = await Promise.all([
     getDocs(query(collection(db, "exams", examId, "questions"), orderBy("order_index", "asc"))),
@@ -633,7 +699,7 @@ export async function getExamWithAnswers(examId) {
 
   const questions = mergeQuestionsWithAnswerKeys(publicQuestions, answerKeysById);
   return {
-    exam: { id: examSnap.id, ...examSnap.data() },
+    exam: { id: examSnap.id, ...examData },
     questions
   };
 }
@@ -926,8 +992,13 @@ export async function removeQuestionMediaFromFirestore(examId, qId) {
 
 // --- 4. QUESTION BANKS (FIRESTORE) ---
 
-export async function listBankSubjects() {
+export async function listBankSubjects({ allowedSubjects = null } = {}) {
   assertReady();
+  if (Array.isArray(allowedSubjects)) {
+    return Array.from(
+      new Set(allowedSubjects.map((s) => String(s || "").trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+  }
   const snap = await getDocs(collection(db, "question_banks"));
   const set = new Set();
   snap.docs.forEach((d) => {
@@ -937,9 +1008,14 @@ export async function listBankSubjects() {
   return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
 }
 
-export async function listBankBySubject(subject) {
+export async function listBankBySubject(subject, { allowedSubjects = null } = {}) {
   assertReady();
-  const q = query(collection(db, "question_banks"), where("subject", "==", subject));
+  const cleanSub = String(subject || "").trim();
+  if (!cleanSub) return [];
+  if (Array.isArray(allowedSubjects) && !allowedSubjects.includes(cleanSub)) {
+    return [];
+  }
+  const q = query(collection(db, "question_banks"), where("subject", "==", cleanSub));
   const snap = await getDocs(q);
   return snap.docs.map((d) => ({
     id: d.id,
@@ -1268,13 +1344,27 @@ export async function getSubmissionReview(submissionId) {
   return result;
 }
 
-export async function getExamResultsAndStats(examId) {
+export async function getExamResultsAndStats(examId, { allowedSubjects = null } = {}) {
   assertReady();
-  const [snap, examSnap] = await Promise.all([
-    getDocs(query(collection(db, "submissions"), where("exam_id", "==", examId))),
-    getDoc(doc(db, "exams", examId)).catch(() => null)
-  ]);
-  const examData = examSnap && examSnap.exists() ? { id: examSnap.id, ...examSnap.data() } : null;
+  const examSnap = await getDoc(doc(db, "exams", examId));
+  if (!examSnap.exists()) throw new Error("Không tìm thấy đề thi.");
+
+  const examData = { id: examSnap.id, ...examSnap.data() };
+  const examSubject = String(examData.subject || "").trim();
+  if (Array.isArray(allowedSubjects) && !allowedSubjects.includes(examSubject)) {
+    throw createForbiddenSubjectError(examSubject);
+  }
+
+  const subQuery =
+    Array.isArray(allowedSubjects) && examSubject
+      ? query(
+          collection(db, "submissions"),
+          where("exam_id", "==", examId),
+          where("subject", "==", examSubject)
+        )
+      : query(collection(db, "submissions"), where("exam_id", "==", examId));
+
+  const snap = await getDocs(subQuery);
   const list = snap.docs
     .map((d) => ({
       id: d.id,
@@ -1302,10 +1392,25 @@ export async function getExamResultsAndStats(examId) {
   };
 }
 
-export async function listExamViolations(examId) {
+export async function listExamViolations(examId, { allowedSubjects = null } = {}) {
   assertReady();
-  const q = query(collection(db, "submissions"), where("exam_id", "==", examId));
-  const snap = await getDocs(q);
+  let subQuery = query(collection(db, "submissions"), where("exam_id", "==", examId));
+  if (Array.isArray(allowedSubjects)) {
+    const examSnap = await getDoc(doc(db, "exams", examId));
+    if (!examSnap.exists()) throw new Error("Không tìm thấy đề thi.");
+    const examSubject = String(examSnap.data()?.subject || "").trim();
+    if (!allowedSubjects.includes(examSubject)) {
+      throw createForbiddenSubjectError(examSubject);
+    }
+    if (examSubject) {
+      subQuery = query(
+        collection(db, "submissions"),
+        where("exam_id", "==", examId),
+        where("subject", "==", examSubject)
+      );
+    }
+  }
+  const snap = await getDocs(subQuery);
   return snap.docs
     .map((d) => ({
       id: d.id,
@@ -1329,10 +1434,18 @@ export async function listAllViolations() {
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
 
-export async function regradeExamSubmissions(examId) {
+export async function regradeExamSubmissions(examId, { allowedSubjects = null } = {}) {
   assertReady();
-  const { exam, questions } = await getExamWithAnswers(examId);
-  const q = query(collection(db, "submissions"), where("exam_id", "==", examId));
+  const { exam, questions } = await getExamWithAnswers(examId, { allowedSubjects });
+  const examSubject = String(exam?.subject || "").trim();
+  const q =
+    Array.isArray(allowedSubjects) && examSubject
+      ? query(
+          collection(db, "submissions"),
+          where("exam_id", "==", examId),
+          where("subject", "==", examSubject)
+        )
+      : query(collection(db, "submissions"), where("exam_id", "==", examId));
   const snap = await getDocs(q);
 
   // Keep each writeBatch <= 200 operations (locked submissions take 2 writes each)

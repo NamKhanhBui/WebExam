@@ -33,6 +33,7 @@ export function BulkUserImportModal({ existingUsernames = [], onClose, onComplet
         Ma_tai_khoan: "hs12a1_01",
         Mat_khau: "",
         Vai_tro: "hoc_sinh",
+        Bo_mon_giang_day: "",
         Email_tuy_chon: ""
       },
       {
@@ -41,6 +42,7 @@ export function BulkUserImportModal({ existingUsernames = [], onClose, onComplet
         Ma_tai_khoan: "hs12a1_02",
         Mat_khau: "AnBinh26",
         Vai_tro: "hoc_sinh",
+        Bo_mon_giang_day: "",
         Email_tuy_chon: ""
       },
       {
@@ -49,6 +51,7 @@ export function BulkUserImportModal({ existingUsernames = [], onClose, onComplet
         Ma_tai_khoan: "gv_cuongtoan",
         Mat_khau: "",
         Vai_tro: "giao_vien",
+        Bo_mon_giang_day: "Toán",
         Email_tuy_chon: "cuong.le@thpt.edu.vn"
       }
     ];
@@ -60,6 +63,7 @@ export function BulkUserImportModal({ existingUsernames = [], onClose, onComplet
       { wch: 18 },
       { wch: 16 },
       { wch: 14 },
+      { wch: 22 },
       { wch: 24 }
     ];
     const wb = XLSX.utils.book_new();
@@ -141,6 +145,7 @@ export function BulkUserImportModal({ existingUsernames = [], onClose, onComplet
           username: r.username,
           password: r.password,
           role: r.role,
+          assigned_subjects: r.assigned_subjects || [],
           email: r.email
         }));
         const resp = await bulkImportUsersViaApi(chunk);
@@ -396,6 +401,7 @@ export function BulkUserImportModal({ existingUsernames = [], onClose, onComplet
                       <th>Mã tài khoản</th>
                       <th>Mật khẩu khởi tạo</th>
                       <th>Vai trò</th>
+                      <th>Bộ môn giảng dạy</th>
                       <th>Trạng thái</th>
                     </tr>
                   </thead>
@@ -410,6 +416,23 @@ export function BulkUserImportModal({ existingUsernames = [], onClose, onComplet
                         </td>
                         <td className="cell-num">{row.password}</td>
                         <td>{row.role === "teacher" ? "Giáo viên" : "Học sinh"}</td>
+                        <td>
+                          {row.role === "teacher" ? (
+                            row.assigned_subjects?.length > 0 ? (
+                              <div className="row-wrap">
+                                {row.assigned_subjects.map((sub) => (
+                                  <span key={sub} className="tag">
+                                    {sub}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="tag tag-warning">Chưa gán môn</span>
+                            )
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td>
                           {row.valid ? (
                             <span className="tag tag-success">Sẵn sàng</span>

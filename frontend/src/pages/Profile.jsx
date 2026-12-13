@@ -3,6 +3,7 @@ import { EyeIcon, EyeOffIcon, LockIcon, SaveIcon } from "../components/Icons";
 import { useFeedback } from "../components/Feedback";
 import { useBrand } from "../context/BrandContext";
 import { updateMyProfile, changeMyPassword } from "../services/firebaseApi";
+import { getUserAssignedSubjects, isTeacherOnlyUser } from "../constants/thpt2018";
 
 const ROLE_LABELS = {
   student: "Học sinh THPT",
@@ -78,6 +79,8 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
     (user.roles || [])
       .map((r) => ROLE_LABELS[r.toLowerCase()] || r)
       .join(", ") || "Học sinh THPT";
+  const teacherOnly = isTeacherOnlyUser(user);
+  const assignedSubjects = teacherOnly ? getUserAssignedSubjects(user) : [];
 
   return (
     <div className="stack-lg">
@@ -107,9 +110,31 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
             <div className="dl-row">
               <dt>Vai trò</dt>
               <dd>
-                <span className="tag tag-accent">{rolesText}</span>
+                <span className="tag tag-accent">
+                  {teacherOnly && assignedSubjects.length > 0
+                    ? `Giáo viên bộ môn · ${assignedSubjects.join(", ")}`
+                    : rolesText}
+                </span>
               </dd>
             </div>
+            {teacherOnly ? (
+              <div className="dl-row">
+                <dt>Bộ môn phụ trách</dt>
+                <dd>
+                  {assignedSubjects.length > 0 ? (
+                    <div className="row-wrap">
+                      {assignedSubjects.map((sub) => (
+                        <span key={sub} className="tag">
+                          {sub}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="tag tag-warning">Chưa được phân công bộ môn</span>
+                  )}
+                </dd>
+              </div>
+            ) : null}
           </dl>
 
           <form className="stack-md" onSubmit={handleUpdateProfile}>

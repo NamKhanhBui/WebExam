@@ -2,7 +2,11 @@ import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { listBankSubjects } from "../../services/firebaseApi";
-import { getGradeLabel } from "../../constants/thpt2018";
+import {
+  getGradeLabel,
+  getUserAssignedSubjects,
+  isTeacherOnlyUser
+} from "../../constants/thpt2018";
 import {
   PlusCircleIcon,
   FolderIcon,
@@ -31,9 +35,16 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
   const navigate = useNavigate();
   const [bankSubjects, setBankSubjects] = useState([]);
 
+  const teacherOnly = isTeacherOnlyUser(user);
+  const assignedSubjects = teacherOnly ? getUserAssignedSubjects(user) : null;
+  const isUnassignedTeacher = teacherOnly && assignedSubjects.length === 0;
+  const subjectsKey = Array.isArray(assignedSubjects) ? assignedSubjects.join("|") : "ALL";
+
   useEffect(() => {
     let active = true;
-    listBankSubjects()
+    const allowed =
+      subjectsKey === "ALL" ? null : subjectsKey ? subjectsKey.split("|") : [];
+    listBankSubjects({ allowedSubjects: allowed })
       .then((list) => {
         if (active) setBankSubjects(Array.isArray(list) ? list : []);
       })
@@ -43,7 +54,7 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, subjectsKey]);
 
   const displayName = user?.full_name || user?.username || "Giáo viên";
   const proctoredCount = exams.filter((e) => e.anti_cheat_enabled).length;
@@ -57,6 +68,17 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
     <div className="stack-lg">
       {/* Dark Cobalt Welcome Banner (Image 2 style) */}
       <section className="az-welcome-banner" aria-labelledby="teacher-welcome">
+        <div className="row-wrap" style={{ marginBottom: "8px" }}>
+          {teacherOnly ? (
+            assignedSubjects.length > 0 ? (
+              <span className="tag tag-accent">
+                Giáo viên bộ môn · {assignedSubjects.join(", ")}
+              </span>
+            ) : (
+              <span className="tag tag-warning">Chưa phân công bộ môn</span>
+            )
+          ) : null}
+        </div>
         <h1 id="teacher-welcome" className="az-welcome-title">
           Chào mừng trở lại, {displayName}
         </h1>
@@ -64,6 +86,14 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
           Biên soạn đề thi 3 phần GDPT 2018, quản lý Kho đề bộ môn và theo dõi bảng điểm lớp học.
         </p>
       </section>
+
+      {isUnassignedTeacher ? (
+        <EmptyState
+          icon={<ShieldIcon size={24} />}
+          title="Tài khoản chưa được phân công bộ môn"
+          description="Liên hệ Quản trị viên nhà trường để được gán bộ môn phụ trách trước khi soạn câu hỏi hoặc phát hành đề thi."
+        />
+      ) : null}
 
       {/* Group 1: Quản lý thi & đề */}
       <section className="stack-md" aria-labelledby="teacher-group-manage">
@@ -153,7 +183,13 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
           </Link>
         </div>
 
-        {examsLoading ? (
+        {isUnassignedTeacher ? (
+          <EmptyState
+            icon={<ShieldIcon size={24} />}
+            title="Tài khoản chưa được phân công bộ môn"
+            description="Liên hệ Quản trị viên nhà trường để được gán bộ môn phụ trách trước khi soạn câu hỏi hoặc phát hành đề thi."
+          />
+        ) : examsLoading ? (
           <TableSkeleton rows={4} cols={4} />
         ) : examsError ? (
           <ErrorState message={examsError} onRetry={onRetryExams} />
@@ -161,7 +197,7 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
           <EmptyState
             icon={<BookOpenIcon size={24} />}
             title="Chưa có đề thi nào trong kho"
-            description="Hãy nạp ngân hàng câu hỏi và tạo đề kiểm tra đầu tiên."
+            description="Nạp ngân hàng câu hỏi và tạo đề kiểm tra đầu tiên cho bộ môn phụ trách."
             action={
               <Link to="/teacher/exams/new" className="btn btn-primary">
                 Tạo đề đầu tiên

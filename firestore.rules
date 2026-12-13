@@ -14,6 +14,7 @@ rules_version = '2';
 //   - full_name: string (optional, 0..120)
 //   - class_name: string (optional, 0..60)
 //   - roles: list<string> (required, size 1..3, values in ['student', 'teacher', 'admin'], immutable for non-admin)
+//   - assigned_subjects: list<string> (optional, size 0..5, canonical THPT subjects, admin-only write)
 //   - created_at: timestamp (optional, immutable)
 //   - updated_at: timestamp (optional)
 //
@@ -227,6 +228,33 @@ service cloud.firestore {
       return isAdmin() || isTeacher();
     }
 
+    function getTeacherSubjects() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? getUserDoc().data.get('assigned_subjects', [])
+        : [];
+    }
+
+    function canTeacherAccessSubject(subj) {
+      return isTeacher() &&
+        subj is string &&
+        getTeacherSubjects() is list &&
+        subj in getTeacherSubjects();
+    }
+
+    function canManageExamById(examId) {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/exams/$(examId)) &&
+        canTeacherAccessSubject(get(/databases/$(database)/documents/exams/$(examId)).data.subject)
+      );
+    }
+
+    function canManageSubmissionById(submissionId) {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/submissions/$(submissionId)) &&
+        canTeacherAccessSubject(get(/databases/$(database)/documents/submissions/$(submissionId)).data.subject)
+      );
+    }
+
     // ===============================================================
     // Generic Validation Helper Functions
     // ===============================================================
@@ -299,7 +327,7 @@ service cloud.firestore {
     function isValidUser(data, uid) {
       return hasOnlyAllowedFields([
           'id', 'uid', 'username', 'email', 'full_name', 'class_name',
-          'roles', 'created_at', 'updated_at'
+          'roles', 'assigned_subjects', 'created_at', 'updated_at'
         ]) &&
         hasRequiredFields(['uid', 'username', 'email', 'roles']) &&
         data.uid is string && data.uid == uid &&
@@ -312,6 +340,15 @@ service cloud.firestore {
         data.roles.size() >= 1 &&
         data.roles.size() <= 3 &&
         data.roles.hasOnly(['student', 'teacher', 'admin']) &&
+        (!('assigned_subjects' in data) || (
+          data.assigned_subjects is list &&
+          data.assigned_subjects.size() <= 5 &&
+          data.assigned_subjects.hasOnly([
+            'Toán', 'Vật lí', 'Hóa học', 'Sinh học', 'Lịch sử',
+            'Địa lí', 'Giáo dục kinh tế và pháp luật', 'Tin học',
+            'Tiếng Anh', 'Công nghệ'
+          ])
+        )) &&
         isValidOptionalTimestamp(data, 'created_at') &&
         isValidOptionalTimestamp(data, 'updated_at');
     }
@@ -530,7 +567,8 @@ service cloud.firestore {
           (
             isOwner(uid) &&
             uidUnchanged() &&
-            request.resource.data.roles == ['student']
+            request.resource.data.roles == ['student'] &&
+            (!('assigned_subjects' in request.resource.data) || request.resource.data.assigned_subjects.size() == 0)
           ) ||
           isAdmin()
         );
@@ -545,7 +583,7 @@ service cloud.firestore {
             request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['full_name', 'email', 'class_name', 'updated_at']) &&
             request.resource.data.roles == resource.data.roles &&
-            areImmutableFieldsUnchanged(['uid', 'id', 'username', 'roles', 'created_at'])
+            areImmutableFieldsUnchanged(['uid', 'id', 'username', 'roles', 'assigned_subjects', 'created_at'])
           ) ||
           (
             isAdmin() &&
@@ -576,65 +614,71 @@ service cloud.firestore {
     match /exams/{examId} {
       allow read: if isAuthenticated();
 
-      allow create: if isTeacherOrAdmin() &&
+      allow create: if (isAdmin() || canTeacherAccessSubject(request.resource.data.subject)) &&
         isValidExam(request.resource.data) &&
         request.resource.data.created_by == request.auth.uid;
 
-      allow update: if isTeacherOrAdmin() &&
+      allow update: if (isAdmin() || (
+          canTeacherAccessSubject(resource.data.subject) &&
+          canTeacherAccessSubject(request.resource.data.subject)
+        )) &&
         isValidExam(request.resource.data) &&
         areImmutableFieldsUnchanged(['created_by', 'created_at']);
 
-      allow delete: if isTeacherOrAdmin();
+      allow delete: if isAdmin() || canTeacherAccessSubject(resource.data.subject);
 
       match /questions/{questionId} {
         allow read: if isAuthenticated();
 
-        allow create: if isTeacherOrAdmin() &&
+        allow create: if canManageExamById(examId) &&
           exists(/databases/$(database)/documents/exams/$(examId)) &&
           isValidPublicExamQuestion(request.resource.data);
 
-        allow update: if isTeacherOrAdmin() &&
+        allow update: if canManageExamById(examId) &&
           exists(/databases/$(database)/documents/exams/$(examId)) &&
           isValidPublicExamQuestion(request.resource.data) &&
           areImmutableFieldsUnchanged(['created_at']);
 
-        allow delete: if isTeacherOrAdmin();
+        allow delete: if canManageExamById(examId);
       }
 
       match /answer_keys/{questionId} {
-        allow read: if isTeacherOrAdmin();
+        allow read: if canManageExamById(examId);
 
-        allow create, update: if isTeacherOrAdmin() &&
+        allow create, update: if canManageExamById(examId) &&
           exists(/databases/$(database)/documents/exams/$(examId)) &&
           isValidAnswerKey(request.resource.data);
 
-        allow delete: if isTeacherOrAdmin();
+        allow delete: if canManageExamById(examId);
       }
 
       match /session_secret/{docId} {
-        allow read: if isTeacherOrAdmin();
+        allow read: if canManageExamById(examId);
 
-        allow create, update: if isTeacherOrAdmin() &&
+        allow create, update: if canManageExamById(examId) &&
           exists(/databases/$(database)/documents/exams/$(examId)) &&
           isValidSessionSecret(request.resource.data);
 
-        allow delete: if isTeacherOrAdmin();
+        allow delete: if canManageExamById(examId);
       }
     }
 
-    // 3. Question Banks (Teacher & Admin only)
+    // 3. Question Banks (Subject-scoped Teacher & Admin only)
     match /question_banks/{bankId} {
-      allow read: if isTeacherOrAdmin();
+      allow read: if isAdmin() || canTeacherAccessSubject(resource.data.subject);
 
-      allow create: if isTeacherOrAdmin() &&
+      allow create: if (isAdmin() || canTeacherAccessSubject(request.resource.data.subject)) &&
         isValidBankQuestion(request.resource.data) &&
         request.resource.data.created_by == request.auth.uid;
 
-      allow update: if isTeacherOrAdmin() &&
+      allow update: if (isAdmin() || (
+          canTeacherAccessSubject(resource.data.subject) &&
+          canTeacherAccessSubject(request.resource.data.subject)
+        )) &&
         isValidBankQuestion(request.resource.data) &&
         areImmutableFieldsUnchanged(['created_by', 'created_at']);
 
-      allow delete: if isTeacherOrAdmin();
+      allow delete: if isAdmin() || canTeacherAccessSubject(resource.data.subject);
     }
 
     // 4. Exam Drafts (Doc ID format: ${examId}_${uid})
@@ -669,7 +713,9 @@ service cloud.firestore {
     // 5. Submissions
     match /submissions/{submissionId} {
       allow read: if isAuthenticated() && (
-        resource.data.user_id == request.auth.uid || isTeacherOrAdmin()
+        resource.data.user_id == request.auth.uid ||
+        isAdmin() ||
+        canTeacherAccessSubject(resource.data.subject)
       );
 
       allow create: if isAuthenticated() &&
@@ -677,8 +723,8 @@ service cloud.firestore {
         isValidSubmission(request.resource.data) &&
         !('regraded_at' in request.resource.data);
 
-      // Only Teacher/Admin may update submissions, and only grading/answer-unlock fields
-      allow update: if isTeacherOrAdmin() &&
+      // Only Admin or subject-scoped Teacher may update submissions, and only grading/answer-unlock fields
+      allow update: if (isAdmin() || canTeacherAccessSubject(resource.data.subject)) &&
         isValidSubmission(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly([
@@ -697,13 +743,13 @@ service cloud.firestore {
       allow delete: if isAdmin();
 
       match /private_review/{docId} {
-        allow read: if isTeacherOrAdmin();
+        allow read: if canManageSubmissionById(submissionId);
 
-        allow create, update: if isTeacherOrAdmin() &&
+        allow create, update: if canManageSubmissionById(submissionId) &&
           exists(/databases/$(database)/documents/submissions/$(submissionId)) &&
           isValidPrivateReview(request.resource.data);
 
-        allow delete: if isTeacherOrAdmin();
+        allow delete: if canManageSubmissionById(submissionId);
       }
     }
 

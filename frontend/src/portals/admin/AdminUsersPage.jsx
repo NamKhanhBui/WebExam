@@ -5,9 +5,11 @@ import {
   listAllUsers,
   adminCreateUser,
   adminUpdateUserRole,
+  adminUpdateTeacherSubjects,
   adminDeleteUser
 } from "../../services/firebaseApi";
 import { getPrimaryRole } from "../../../api/_bulkAndScoreboardLogic.js";
+import { THPT_SUBJECTS } from "../../constants/thpt2018";
 import { BulkUserImportModal } from "./BulkUserImportModal";
 import {
   RefreshCwIcon,
@@ -57,8 +59,14 @@ export function AdminUsersPage() {
     class_name: "",
     username: "",
     email: "",
-    password: ""
+    password: "",
+    assigned_subjects: []
   });
+
+  const [subjectModalUser, setSubjectModalUser] = useState(null);
+  const [subjectDraft, setSubjectDraft] = useState([]);
+  const [subjectError, setSubjectError] = useState("");
+  const [savingSubjects, setSavingSubjects] = useState(false);
 
   const { toast, confirm } = useFeedback();
 
@@ -92,6 +100,10 @@ export function AdminUsersPage() {
       setCreateError("Mật khẩu khởi tạo cần tối thiểu 6 ký tự.");
       return;
     }
+    if (newUser.role === "teacher" && newUser.assigned_subjects.length === 0) {
+      setCreateError("Chọn ít nhất một bộ môn giảng dạy cho tài khoản Giáo viên.");
+      return;
+    }
 
     setCreating(true);
     try {
@@ -101,7 +113,8 @@ export function AdminUsersPage() {
         class_name: newUser.class_name.trim(),
         username: newUser.username.trim(),
         email: newUser.email.trim(),
-        password: newUser.password
+        password: newUser.password,
+        assigned_subjects: newUser.role === "teacher" ? newUser.assigned_subjects : []
       });
       toast.success(
         `Đã cấp tài khoản ${
@@ -115,7 +128,8 @@ export function AdminUsersPage() {
         class_name: "",
         username: "",
         email: "",
-        password: ""
+        password: "",
+        assigned_subjects: []
       });
       loadUsers();
     } catch (err) {
@@ -124,6 +138,61 @@ export function AdminUsersPage() {
       );
     } finally {
       setCreating(false);
+    }
+  };
+
+  const toggleNewUserSubject = (subj) => {
+    setNewUser((prev) => {
+      const exists = prev.assigned_subjects.includes(subj);
+      if (exists) {
+        return {
+          ...prev,
+          assigned_subjects: prev.assigned_subjects.filter((s) => s !== subj)
+        };
+      }
+      if (prev.assigned_subjects.length >= 5) return prev;
+      return {
+        ...prev,
+        assigned_subjects: [...prev.assigned_subjects, subj]
+      };
+    });
+    if (createError) setCreateError("");
+  };
+
+  const openSubjectModal = (userObj) => {
+    setSubjectModalUser(userObj);
+    setSubjectDraft(
+      Array.isArray(userObj.assigned_subjects) ? [...userObj.assigned_subjects] : []
+    );
+    setSubjectError("");
+  };
+
+  const toggleDraftSubject = (subj) => {
+    setSubjectDraft((prev) => {
+      if (prev.includes(subj)) return prev.filter((s) => s !== subj);
+      if (prev.length >= 5) return prev;
+      return [...prev, subj];
+    });
+    if (subjectError) setSubjectError("");
+  };
+
+  const handleSaveTeacherSubjects = async (e) => {
+    e.preventDefault();
+    if (!subjectModalUser) return;
+    if (subjectDraft.length === 0) {
+      setSubjectError("Chọn ít nhất một bộ môn giảng dạy cho tài khoản Giáo viên.");
+      return;
+    }
+    setSavingSubjects(true);
+    try {
+      await adminUpdateTeacherSubjects(subjectModalUser.id, subjectDraft);
+      toast.success(`Đã cập nhật bộ môn giảng dạy cho ${subjectModalUser.username}.`);
+      setSubjectModalUser(null);
+      loadUsers();
+    } catch {
+      setSubjectError("Không thể lưu bộ môn giảng dạy. Kiểm tra kết nối và thử lại.");
+    } finally {
+      setSavingSubjects(false);
     }
   };
 
@@ -170,14 +239,17 @@ export function AdminUsersPage() {
       toast.warning("Chưa có tài khoản để xuất danh sách.");
       return;
     }
-    const rows = [["ho_va_ten", "lop_hoac_to", "ma_tai_khoan", "email", "vai_tro"]];
+    const rows = [
+      ["ho_va_ten", "lop_hoac_to", "ma_tai_khoan", "email", "vai_tro", "bo_mon_giang_day"]
+    ];
     allUsers.forEach((u) => {
       rows.push([
         u.full_name || "",
         u.class_name || "",
         u.username || "",
         u.email || "",
-        getPrimaryRole(u)
+        getPrimaryRole(u),
+        Array.isArray(u.assigned_subjects) ? u.assigned_subjects.join(", ") : ""
       ]);
     });
     const csv = rows
@@ -414,10 +486,36 @@ export function AdminUsersPage() {
                       </td>
                       <td>{u.email || "—"}</td>
                       <td>
-                        <span className={`tag ${meta.tagClass}`}>{meta.label}</span>
+                        <div className="stack-sm">
+                          <span className={`tag ${meta.tagClass}`}>{meta.label}</span>
+                          {roleKey === "teacher" ? (
+                            <div className="row-wrap">
+                              {Array.isArray(u.assigned_subjects) &&
+                              u.assigned_subjects.length > 0 ? (
+                                u.assigned_subjects.map((sub) => (
+                                  <span key={sub} className="tag">
+                                    {sub}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="tag tag-warning">Chưa gán môn</span>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="cell-end">
                         <div className="cell-actions">
+                          {roleKey === "teacher" ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => openSubjectModal(u)}
+                            >
+                              Phân công môn
+                            </button>
+                          ) : null}
+
                           <select
                             aria-label={`Đổi vai trò cho ${u.username}`}
                             className="field-select"
@@ -543,6 +641,40 @@ export function AdminUsersPage() {
                 />
               </div>
 
+              {newUser.role === "teacher" ? (
+                <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+                  <legend className="field-label">Bộ môn giảng dạy</legend>
+                  <div className="row-wrap" role="group" aria-label="Chọn bộ môn giảng dạy">
+                    {THPT_SUBJECTS.map((subj) => {
+                      const checked = newUser.assigned_subjects.includes(subj);
+                      const disabled = !checked && newUser.assigned_subjects.length >= 5;
+                      return (
+                        <label
+                          key={subj}
+                          className={`tag ${checked ? "tag-accent" : ""}`}
+                          style={{
+                            cursor: disabled ? "not-allowed" : "pointer",
+                            opacity: disabled ? 0.5 : 1,
+                            gap: "6px"
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={() => toggleNewUserSubject(subj)}
+                          />
+                          <span>{subj}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <span className="field-help">
+                    Chọn 1 môn chính hoặc tối đa 5 môn kiêm nhiệm ({newUser.assigned_subjects.length}/5).
+                  </span>
+                </fieldset>
+              ) : null}
+
               <div className="field">
                 <label className="field-label" htmlFor="new-acc-class">
                   Lớp / Tổ
@@ -618,6 +750,92 @@ export function AdminUsersPage() {
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={creating}>
                   {creating ? "Đang cấp…" : "Cấp tài khoản"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {subjectModalUser ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assign-subject-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingSubjects) setSubjectModalUser(null);
+          }}
+        >
+          <div className="modal-panel modal-panel-sm">
+            <div className="modal-head">
+              <div>
+                <h2 id="assign-subject-title">Phân công bộ môn giảng dạy</h2>
+                <p className="page-sub">
+                  {subjectModalUser.full_name || subjectModalUser.username} (
+                  <code>{subjectModalUser.username}</code>)
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-icon"
+                disabled={savingSubjects}
+                onClick={() => setSubjectModalUser(null)}
+                aria-label="Đóng hộp thoại phân công bộ môn"
+              >
+                <XIcon size={18} />
+              </button>
+            </div>
+            <form className="modal-scroll" onSubmit={handleSaveTeacherSubjects} noValidate>
+              <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+                <legend className="field-label">Bộ môn giảng dạy</legend>
+                <div className="row-wrap" role="group" aria-label="Chọn bộ môn giảng dạy">
+                  {THPT_SUBJECTS.map((subj) => {
+                    const checked = subjectDraft.includes(subj);
+                    const disabled = !checked && subjectDraft.length >= 5;
+                    return (
+                      <label
+                        key={subj}
+                        className={`tag ${checked ? "tag-accent" : ""}`}
+                        style={{
+                          cursor: disabled ? "not-allowed" : "pointer",
+                          opacity: disabled ? 0.5 : 1,
+                          gap: "6px"
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={() => toggleDraftSubject(subj)}
+                        />
+                        <span>{subj}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <span className="field-help">
+                  Giáo viên chỉ xem và quản lý câu hỏi, đề thi, bảng điểm thuộc các môn được gán ({subjectDraft.length}/5).
+                </span>
+              </fieldset>
+
+              {subjectError ? (
+                <div className="field-error" role="alert">
+                  {subjectError}
+                </div>
+              ) : null}
+
+              <div className="confirm-dialog-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={savingSubjects}
+                  onClick={() => setSubjectModalUser(null)}
+                >
+                  Hủy
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingSubjects}>
+                  {savingSubjects ? "Đang lưu…" : "Lưu phân công"}
                 </button>
               </div>
             </form>

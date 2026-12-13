@@ -10,7 +10,11 @@ import {
   toFirestoreFields
 } from "./_firebaseAdmin.js";
 import { normalizeClassCode } from "./_examLogic.js";
-import { normalizeRoleInput, generateReadablePassword } from "./_bulkAndScoreboardLogic.js";
+import {
+  normalizeRoleInput,
+  normalizeSubjectList,
+  generateReadablePassword
+} from "./_bulkAndScoreboardLogic.js";
 
 const MAX_BATCH_USERS = 80;
 const WORKER_CONCURRENCY = 8;
@@ -125,6 +129,13 @@ export default async function handler(req, res) {
       const password = rawPassword || generateReadablePassword(6);
       const rawEmail = String(raw?.email || "").trim().slice(0, 254);
       const email = rawEmail || (usernameLower ? `${usernameLower}@thpt.local` : "");
+      let assigned_subjects = [];
+      if (role === "teacher") {
+        assigned_subjects = normalizeSubjectList(raw?.assigned_subjects);
+        if (assigned_subjects.length === 0 && rawClass) {
+          assigned_subjects = normalizeSubjectList(rawClass);
+        }
+      }
 
       let preError = "";
       if (!full_name) preError = "Thiếu họ và tên";
@@ -140,6 +151,7 @@ export default async function handler(req, res) {
         username,
         usernameLower,
         role,
+        assigned_subjects,
         class_name,
         password,
         email,
@@ -190,7 +202,8 @@ export default async function handler(req, res) {
           usernameLower: item.usernameLower,
           email: item.email,
           password: item.password,
-          role: item.role
+          role: item.role,
+          assigned_subjects: item.assigned_subjects
         };
       } catch (err) {
         return {
@@ -218,7 +231,8 @@ export default async function handler(req, res) {
           username: r.username,
           email: r.email,
           password: r.password,
-          role: r.role
+          role: r.role,
+          assigned_subjects: r.assigned_subjects
         });
         if (r.role === "student" && r.class_name) {
           newStudentClasses.add(r.class_name);
@@ -236,6 +250,9 @@ export default async function handler(req, res) {
                 full_name: r.full_name,
                 class_name: r.class_name,
                 roles: [r.role],
+                ...(r.role === "teacher" && Array.isArray(r.assigned_subjects)
+                  ? { assigned_subjects: r.assigned_subjects }
+                  : {}),
                 created_at: nowDate,
                 updated_at: nowDate
               })

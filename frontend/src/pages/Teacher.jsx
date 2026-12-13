@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import * as XLSX from "xlsx";
+import { useAuth } from "../context/AuthContext";
 import {
   getExamResultsAndStats,
   getUsersByIds,
@@ -78,8 +79,31 @@ import {
   GDPT_2018_PRESETS,
   sanitizeShortAnswer,
   isValidShortAnswerFormat,
-  SAMPLE_THPT_2018_QUESTIONS
+  SAMPLE_THPT_2018_QUESTIONS,
+  getUserAssignedSubjects
 } from "../constants/thpt2018";
+
+function useSubjectScope(me) {
+  const { user } = useAuth();
+  const activeUser = me || user;
+  const isAdmin = Boolean(
+    activeUser?.roles?.some((r) => String(r || "").toLowerCase() === "admin")
+  );
+  const assignedSubjects = isAdmin ? null : getUserAssignedSubjects(activeUser);
+  const subjectsKey = Array.isArray(assignedSubjects) ? assignedSubjects.join("|") : "ALL";
+  const isUnassignedTeacher = !isAdmin && assignedSubjects.length === 0;
+  const isSingleSubjectTeacher = !isAdmin && assignedSubjects.length === 1;
+  const lockedSubject = isSingleSubjectTeacher ? assignedSubjects[0] : "";
+  return {
+    activeUser,
+    isAdmin,
+    assignedSubjects,
+    subjectsKey,
+    isUnassignedTeacher,
+    isSingleSubjectTeacher,
+    lockedSubject
+  };
+}
 
 function examStructureLabel(ex) {
   const parts = [];
@@ -122,20 +146,25 @@ function slugifyFileName(raw, fallback = "DeThi") {
 }
 
 // --- 1. THỐNG KÊ KẾT QUẢ & CHẤM LẠI ---
-export function ExamStats({ token, examId, onClose }) {
+export function ExamStats({ token, me, examId, onClose }) {
   const [st, setSt] = useState(null);
   const [loadingStats, setLoadingStats] = useState(true);
   const [regrading, setRegrading] = useState(false);
   const [error, setError] = useState("");
+  const [forbiddenMsg, setForbiddenMsg] = useState("");
   const [usersInfo, setUsersInfo] = useState({});
   const [classFilter, setClassFilter] = useState("all");
   const { toast, confirm } = useFeedback();
+  const { assignedSubjects, subjectsKey } = useSubjectScope(me);
 
   const loadStats = async () => {
     setLoadingStats(true);
     setError("");
+    setForbiddenMsg("");
     try {
-      const statsData = await getExamResultsAndStats(examId);
+      const statsData = await getExamResultsAndStats(examId, {
+        allowedSubjects: assignedSubjects
+      });
       const submissions = Array.isArray(statsData.submissions) ? statsData.submissions : [];
       setSt({
         exam: statsData.exam || null,
@@ -162,8 +191,12 @@ export function ExamStats({ token, examId, onClose }) {
       } else {
         setUsersInfo({});
       }
-    } catch {
-      setError("Không thể tải bảng điểm của đề thi này. Kiểm tra kết nối và thử lại.");
+    } catch (err) {
+      if (err?.code === "FORBIDDEN_SUBJECT") {
+        setForbiddenMsg(err.message);
+      } else {
+        setError("Không thể tải bảng điểm của đề thi này. Kiểm tra kết nối và thử lại.");
+      }
     } finally {
       setLoadingStats(false);
     }
@@ -171,7 +204,7 @@ export function ExamStats({ token, examId, onClose }) {
 
   useEffect(() => {
     loadStats();
-  }, [examId, token]);
+  }, [examId, token, subjectsKey]);
 
   const handleRegrade = async () => {
     const ok = await confirm({
@@ -185,11 +218,15 @@ export function ExamStats({ token, examId, onClose }) {
 
     setRegrading(true);
     try {
-      await regradeExamSubmissions(examId);
+      await regradeExamSubmissions(examId, { allowedSubjects: assignedSubjects });
       toast.success("Đã chấm lại toàn bộ bài nộp.");
       await loadStats();
-    } catch {
-      toast.error("Không thể chấm lại toàn bộ bài nộp. Kiểm tra kết nối và thử lại.");
+    } catch (err) {
+      toast.error(
+        err?.code === "FORBIDDEN_SUBJECT"
+          ? err.message
+          : "Không thể chấm lại toàn bộ bài nộp. Kiểm tra kết nối và thử lại."
+      );
     } finally {
       setRegrading(false);
     }
@@ -263,7 +300,7 @@ export function ExamStats({ token, examId, onClose }) {
             type="button"
             className="btn btn-secondary"
             onClick={handleRegrade}
-            disabled={regrading}
+            disabled={regrading || Boolean(forbiddenMsg)}
           >
             <RefreshCwIcon size={16} />
             <span>{regrading ? "Đang chấm lại…" : "Chấm lại bài nộp"}</span>
@@ -272,7 +309,7 @@ export function ExamStats({ token, examId, onClose }) {
             type="button"
             className="btn btn-primary"
             onClick={handleExportExcel}
-            disabled={filteredDetails.length === 0}
+            disabled={filteredDetails.length === 0 || Boolean(forbiddenMsg)}
           >
             <DownloadIcon size={16} />
             <span>Xuất bảng điểm Excel</span>
@@ -282,6 +319,17 @@ export function ExamStats({ token, examId, onClose }) {
 
       {loadingStats ? (
         <TableSkeleton rows={5} cols={6} />
+      ) : forbiddenMsg ? (
+        <EmptyState
+          icon={<ShieldIcon size={24} />}
+          title="Ngoài bộ môn phụ trách"
+          description={forbiddenMsg}
+          action={
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Quay lại Kho đề bộ môn
+            </button>
+          }
+        />
       ) : error ? (
         <ErrorState message={error} onRetry={loadStats} />
       ) : (
@@ -433,10 +481,11 @@ export function ExamStats({ token, examId, onClose }) {
 }
 
 // --- 2. CHỈNH SỬA CÂU HỎI TRONG ĐỀ (3 DẠNG GDPT 2018, AUTO-SAVE) ---
-export function ExamQuestionEditor({ token, examId, onClose }) {
+export function ExamQuestionEditor({ token, me, examId, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [forbiddenMsg, setForbiddenMsg] = useState("");
   const [saveNotice, setSaveNotice] = useState("");
   const [activePasteQId, setActivePasteQId] = useState(null);
   const [onlyMissingImg, setOnlyMissingImg] = useState(false);
@@ -455,14 +504,14 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
   });
   const [savingSession, setSavingSession] = useState(false);
   const { toast } = useFeedback();
+  const { assignedSubjects, subjectsKey } = useSubjectScope(me);
 
   const fetchFullExam = () => {
     setError("");
-    Promise.all([
-      getExamWithAnswers(examId),
-      getExamSessionSecret(examId).catch(() => ({ access_code: "" }))
-    ])
-      .then(([r, secret]) => {
+    setForbiddenMsg("");
+    getExamWithAnswers(examId, { allowedSubjects: assignedSubjects })
+      .then(async (r) => {
+        const secret = await getExamSessionSecret(examId).catch(() => ({ access_code: "" }));
         setData(r);
         const ex = r?.exam || {};
         setSessionForm({
@@ -478,7 +527,13 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
           max_violations: Number(ex.max_violations) || 3
         });
       })
-      .catch(() => setError("Không thể tải danh sách câu hỏi của đề thi. Kiểm tra kết nối và thử lại."));
+      .catch((err) => {
+        if (err?.code === "FORBIDDEN_SUBJECT") {
+          setForbiddenMsg(err.message);
+        } else {
+          setError("Không thể tải danh sách câu hỏi của đề thi. Kiểm tra kết nối và thử lại.");
+        }
+      });
   };
 
   const handleSaveSessionSettings = async () => {
@@ -512,7 +567,7 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
 
   useEffect(() => {
     fetchFullExam();
-  }, [examId]);
+  }, [examId, subjectsKey]);
 
   const markSaved = () => {
     const now = new Date();
@@ -718,7 +773,18 @@ export function ExamQuestionEditor({ token, examId, onClose }) {
         </div>
       </div>
 
-      {error ? (
+      {forbiddenMsg ? (
+        <EmptyState
+          icon={<ShieldIcon size={24} />}
+          title="Ngoài bộ môn phụ trách"
+          description={forbiddenMsg}
+          action={
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Quay lại Kho đề bộ môn
+            </button>
+          }
+        />
+      ) : error ? (
         <ErrorState message={error} onRetry={fetchFullExam} />
       ) : !data ? (
         <TableSkeleton rows={4} cols={2} />
@@ -1083,11 +1149,18 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
   const [view, setView] = useState("list");
   const [id, setId] = useState(null);
   const { toast, confirm } = useFeedback();
+  const { isAdmin, assignedSubjects, subjectsKey, isUnassignedTeacher } = useSubjectScope(me);
 
   const load = () => {
+    if (isUnassignedTeacher) {
+      setExams([]);
+      setLoading(false);
+      setError("");
+      return;
+    }
     setLoading(true);
     setError("");
-    listExams()
+    listExams({ allowedSubjects: assignedSubjects })
       .then((list) => setExams(Array.isArray(list) ? list : []))
       .catch(() => setError("Không thể tải danh sách Kho đề thi. Kiểm tra kết nối và thử lại."))
       .finally(() => setLoading(false));
@@ -1095,9 +1168,7 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
 
   useEffect(() => {
     load();
-  }, [token]);
-
-  const isAdmin = me.roles?.some((r) => r.toLowerCase() === "admin");
+  }, [token, subjectsKey]);
 
   const handleDeleteExam = async (exam) => {
     const ok = await confirm({
@@ -1120,10 +1191,30 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
   };
 
   if (view === "stats") {
-    return <ExamStats token={token} examId={id} onClose={() => setView('list')} />;
+    return <ExamStats token={token} me={me} examId={id} onClose={() => setView('list')} />;
   }
   if (view === "edit") {
-    return <ExamQuestionEditor token={token} examId={id} onClose={() => setView('list')} />;
+    return <ExamQuestionEditor token={token} me={me} examId={id} onClose={() => setView('list')} />;
+  }
+
+  if (isUnassignedTeacher) {
+    return (
+      <div className="stack-lg">
+        <div className="page-head">
+          <div className="page-head-copy">
+            <h1>Kho đề thi bộ môn THPT</h1>
+            <p className="page-sub">
+              Quản lý đề kiểm tra theo khối lớp 10, 11, 12 và ôn thi TN THPT, xem bảng điểm hoặc điều chỉnh đáp án.
+            </p>
+          </div>
+        </div>
+        <EmptyState
+          icon={<ShieldIcon size={24} />}
+          title="Tài khoản chưa được phân công bộ môn"
+          description="Liên hệ Quản trị viên nhà trường để được gán bộ môn phụ trách trước khi soạn câu hỏi hoặc phát hành đề thi."
+        />
+      </div>
+    );
   }
 
   const filtered = exams.filter((ex) => {
@@ -1149,6 +1240,11 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
         </div>
 
         <div className="page-actions">
+          {!isAdmin && assignedSubjects?.length > 0 ? (
+            <span className="tag tag-accent">
+              Bộ môn phụ trách: {assignedSubjects.join(", ")}
+            </span>
+          ) : null}
           <button type="button" className="btn btn-secondary" onClick={load}>
             <RefreshCwIcon size={16} />
             <span>Làm mới</span>
@@ -1357,28 +1453,56 @@ export function TeacherPanel({ token, me, refresh }) {
   const [focusMissingSignal, setFocusMissingSignal] = useState(0);
   const [importValidationNotice, setImportValidationNotice] = useState("");
   const { toast } = useFeedback();
+  const {
+    activeUser,
+    isAdmin,
+    assignedSubjects,
+    subjectsKey,
+    isUnassignedTeacher,
+    isSingleSubjectTeacher,
+    lockedSubject
+  } = useSubjectScope(me);
 
-  const subjectOptions = Array.from(new Set([...THPT_SUBJECTS, ...subjects]));
+  const subjectOptions = isAdmin
+    ? Array.from(new Set([...THPT_SUBJECTS, ...subjects]))
+    : assignedSubjects || [];
 
   useEffect(() => {
-    listBankSubjects()
+    if (isUnassignedTeacher) {
+      setSubjects([]);
+      return;
+    }
+    listBankSubjects({ allowedSubjects: assignedSubjects })
       .then((list) => setSubjects(Array.isArray(list) ? list : []))
       .catch(() => console.error("Không tải được danh sách môn học"));
-  }, [token]);
+  }, [token, subjectsKey]);
 
   useEffect(() => {
-    if (!form.subject) {
+    if (isAdmin) return;
+    if (lockedSubject) {
+      setForm((prev) => (prev.subject === lockedSubject ? prev : { ...prev, subject: lockedSubject }));
+    } else if (Array.isArray(assignedSubjects) && assignedSubjects.length > 0) {
+      setForm((prev) =>
+        assignedSubjects.includes(prev.subject) ? prev : { ...prev, subject: assignedSubjects[0] }
+      );
+    } else {
+      setForm((prev) => (prev.subject ? { ...prev, subject: "" } : prev));
+    }
+  }, [isAdmin, lockedSubject, subjectsKey]);
+
+  useEffect(() => {
+    if (!form.subject || isUnassignedTeacher) {
       setBank([]);
       setSelected([]);
       return;
     }
     setLoadingBank(true);
     setSelected([]);
-    listBankBySubject(form.subject)
+    listBankBySubject(form.subject, { allowedSubjects: assignedSubjects })
       .then((list) => setBank(Array.isArray(list) ? list : []))
       .catch(() => toast.error("Không tải được câu hỏi của môn học này."))
       .finally(() => setLoadingBank(false));
-  }, [form.subject, token]);
+  }, [form.subject, token, subjectsKey]);
 
   const applyPreset = (presetId) => {
     const preset = GDPT_2018_PRESETS.find((p) => p.id === presetId);
@@ -1522,9 +1646,10 @@ export function TeacherPanel({ token, me, refresh }) {
     try {
       const res = await createExam({
         ...form,
+        subject: lockedSubject || form.subject,
         title: form.title.trim(),
         duration: Number(form.duration) || 50,
-        created_by: me.id
+        created_by: activeUser?.id || activeUser?.uid || me?.id
       });
       const qs =
         sourceMode === "file"
@@ -1561,6 +1686,26 @@ export function TeacherPanel({ token, me, refresh }) {
     const kw = bankFilter.trim().toLowerCase();
     return q.text?.toLowerCase().includes(kw) || q.passage?.toLowerCase().includes(kw);
   });
+
+  if (isUnassignedTeacher) {
+    return (
+      <div className="stack-lg">
+        <div className="page-head">
+          <div className="page-head-copy">
+            <h1>Ra đề chuẩn GDPT 2018</h1>
+            <p className="page-sub">
+              Nhập từ tệp Word / PDF hoặc bốc câu hỏi từ Ngân hàng câu hỏi theo cấu trúc 3 phần.
+            </p>
+          </div>
+        </div>
+        <EmptyState
+          icon={<ShieldIcon size={24} />}
+          title="Tài khoản chưa được phân công bộ môn"
+          description="Liên hệ Quản trị viên nhà trường để được gán bộ môn phụ trách trước khi soạn câu hỏi hoặc phát hành đề thi."
+        />
+      </div>
+    );
+  }
 
   return (
     <form className="stack-lg" onSubmit={handleSave} noValidate>
@@ -1656,25 +1801,35 @@ export function TeacherPanel({ token, me, refresh }) {
 
             <div className="field">
               <label className="field-label" htmlFor="exam-subject-select">
-                Môn học
+                {isSingleSubjectTeacher ? "Bộ môn phụ trách" : "Môn học"}
               </label>
-              <select
-                id="exam-subject-select"
-                className="field-select"
-                aria-invalid={fieldErrors.subject ? "true" : undefined}
-                value={form.subject}
-                onChange={(e) => {
-                  setForm({ ...form, subject: e.target.value });
-                  if (fieldErrors.subject) setFieldErrors((prev) => ({ ...prev, subject: "" }));
-                }}
-              >
-                <option value="">Chọn môn học…</option>
-                {subjectOptions.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+              {isSingleSubjectTeacher ? (
+                <div
+                  id="exam-subject-select"
+                  className="well"
+                  style={{ padding: "8px 12px" }}
+                >
+                  <strong>Bộ môn phụ trách: {lockedSubject}</strong>
+                </div>
+              ) : (
+                <select
+                  id="exam-subject-select"
+                  className="field-select"
+                  aria-invalid={fieldErrors.subject ? "true" : undefined}
+                  value={form.subject}
+                  onChange={(e) => {
+                    setForm({ ...form, subject: e.target.value });
+                    if (fieldErrors.subject) setFieldErrors((prev) => ({ ...prev, subject: "" }));
+                  }}
+                >
+                  {isAdmin ? <option value="">Chọn môn học…</option> : null}
+                  {subjectOptions.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              )}
               {fieldErrors.subject ? (
                 <div className="field-error" role="alert">
                   {fieldErrors.subject}
@@ -1944,7 +2099,7 @@ export function TeacherPanel({ token, me, refresh }) {
 }
 
 // --- 5. NGÂN HÀNG CÂU HỎI 3 DẠNG GDPT 2018 & IMPORT WORD ---
-export function QuestionBankManager({ token }) {
+export function QuestionBankManager({ token, me }) {
   const [subjects, setSubjects] = useState([]);
   const [selectedSub, setSelectedSub] = useState("");
   const [gradeLevel, setGradeLevel] = useState("12");
@@ -1976,32 +2131,72 @@ export function QuestionBankManager({ token }) {
   const [modalValidationNotice, setModalValidationNotice] = useState("");
   const [modalSubjectError, setModalSubjectError] = useState("");
   const { toast, confirm } = useFeedback();
+  const {
+    isAdmin,
+    assignedSubjects,
+    subjectsKey,
+    isUnassignedTeacher,
+    isSingleSubjectTeacher,
+    lockedSubject
+  } = useSubjectScope(me);
 
   const loadQs = (s) => {
-    if (!s) return;
+    if (!s || isUnassignedTeacher) {
+      setQuestions([]);
+      return;
+    }
     setLoadingQs(true);
-    listBankBySubject(s)
+    listBankBySubject(s, { allowedSubjects: assignedSubjects })
       .then((list) => setQuestions(Array.isArray(list) ? list : []))
       .catch(() => toast.error("Không thể tải Ngân hàng câu hỏi. Kiểm tra kết nối và thử lại."))
       .finally(() => setLoadingQs(false));
   };
 
-  const loadSubs = () =>
-    listBankSubjects()
+  const loadSubs = () => {
+    if (isUnassignedTeacher) {
+      setSubjects([]);
+      setSelectedSub("");
+      return Promise.resolve();
+    }
+    return listBankSubjects({ allowedSubjects: assignedSubjects })
       .then((list) => {
         const arr = Array.isArray(list) ? list : [];
         setSubjects(arr);
-        if (!selectedSub && arr.length > 0) setSelectedSub(arr[0]);
+        if (!isAdmin) {
+          if (lockedSubject) {
+            setSelectedSub(lockedSubject);
+          } else if (arr.length > 0 && !arr.includes(selectedSub)) {
+            setSelectedSub(arr[0]);
+          }
+        } else if (!selectedSub && arr.length > 0) {
+          setSelectedSub(arr[0]);
+        }
       })
       .catch(() => console.error("Không tải được danh mục môn"));
+  };
 
   useEffect(() => {
     loadSubs();
-  }, []);
+  }, [subjectsKey]);
 
   useEffect(() => {
-    if (selectedSub) loadQs(selectedSub);
-  }, [selectedSub]);
+    if (!isAdmin) {
+      setNewSub("");
+      if (lockedSubject && selectedSub !== lockedSubject) {
+        setSelectedSub(lockedSubject);
+      } else if (
+        Array.isArray(assignedSubjects) &&
+        assignedSubjects.length > 0 &&
+        !assignedSubjects.includes(selectedSub)
+      ) {
+        setSelectedSub(assignedSubjects[0]);
+      }
+    }
+  }, [isAdmin, lockedSubject, subjectsKey]);
+
+  useEffect(() => {
+    if (selectedSub && !isUnassignedTeacher) loadQs(selectedSub);
+  }, [selectedSub, subjectsKey]);
 
   const handleBankFileSelected = async (file, useAi = false) => {
     setParsingImportMode(useAi ? "ai" : "local");
@@ -2033,9 +2228,13 @@ export function QuestionBankManager({ token }) {
 
   const handleConfirmBankImport = async () => {
     if (previewQuestions.length === 0) return;
-    const sub = newSub.trim() || selectedSub;
+    const sub = isAdmin ? newSub.trim() || selectedSub : lockedSubject || selectedSub;
     if (!sub) {
-      setModalSubjectError("Chọn môn học hoặc nhập tên chuyên đề trước khi lưu.");
+      setModalSubjectError(
+        isAdmin
+          ? "Chọn môn học hoặc nhập tên chuyên đề trước khi lưu."
+          : "Chọn bộ môn phụ trách trước khi lưu."
+      );
       const el = document.getElementById("modal-dest-subject");
       if (el) el.focus();
       return;
@@ -2089,7 +2288,10 @@ export function QuestionBankManager({ token }) {
   };
 
   const handleSeedSample = async () => {
-    const sub = newSub.trim() || selectedSub || "Toán";
+    const sub = isAdmin
+      ? newSub.trim() || selectedSub || "Toán"
+      : lockedSubject || selectedSub || assignedSubjects?.[0];
+    if (!sub) return;
     try {
       await createBankQuestionsBatch(sub, gradeLevel, SAMPLE_THPT_2018_QUESTIONS);
       toast.success(`Đã lưu ${SAMPLE_THPT_2018_QUESTIONS.length} câu hỏi mẫu đủ 3 phần vào ngân hàng môn ${sub}.`);
@@ -2142,7 +2344,7 @@ export function QuestionBankManager({ token }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    const sub = newSub.trim() || selectedSub;
+    const sub = isAdmin ? newSub.trim() || selectedSub : lockedSubject || selectedSub;
     if (!sub || !qText.trim()) {
       toast.warning("Chọn môn học và nhập nội dung câu hỏi trước khi lưu.");
       return;
@@ -2251,7 +2453,9 @@ export function QuestionBankManager({ token }) {
     }
   };
 
-  const allSubjectChoices = Array.from(new Set([...THPT_SUBJECTS, ...subjects]));
+  const allSubjectChoices = isAdmin
+    ? Array.from(new Set([...THPT_SUBJECTS, ...subjects]))
+    : assignedSubjects || [];
   const filteredQuestions = questions.filter((q) => {
     const qt = q.question_type || "multiple_choice";
     if (listTypeFilter !== "all" && qt !== listTypeFilter) return false;
@@ -2261,7 +2465,27 @@ export function QuestionBankManager({ token }) {
   });
 
   const saPreviewChars = String(shortAnswer || "").split("");
-  const targetSubjectLabel = newSub.trim() || selectedSub;
+  const targetSubjectLabel = isAdmin ? newSub.trim() || selectedSub : lockedSubject || selectedSub;
+
+  if (isUnassignedTeacher) {
+    return (
+      <div className="stack-lg">
+        <div className="page-head">
+          <div className="page-head-copy">
+            <h1>Ngân hàng câu hỏi GDPT 2018</h1>
+            <p className="page-sub">
+              Nhập từ tệp Word / PDF hoặc soạn từng câu theo 3 định dạng chuẩn Bộ GD&ĐT (Phần I, Phần II, Phần III).
+            </p>
+          </div>
+        </div>
+        <EmptyState
+          icon={<ShieldIcon size={24} />}
+          title="Tài khoản chưa được phân công bộ môn"
+          description="Liên hệ Quản trị viên nhà trường để được gán bộ môn phụ trách trước khi soạn câu hỏi hoặc phát hành đề thi."
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="stack-lg">
@@ -2319,24 +2543,30 @@ export function QuestionBankManager({ token }) {
           <div className="split-equal">
             <div className="field">
               <label className="field-label" htmlFor="bank-subject-select">
-                Môn học THPT
+                {isSingleSubjectTeacher ? "Bộ môn phụ trách" : "Môn học THPT"}
               </label>
-              <select
-                id="bank-subject-select"
-                className="field-select"
-                value={selectedSub}
-                onChange={(e) => {
-                  setSelectedSub(e.target.value);
-                  if (modalSubjectError) setModalSubjectError("");
-                }}
-              >
-                <option value="">Chọn môn học…</option>
-                {allSubjectChoices.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+              {isSingleSubjectTeacher ? (
+                <div id="bank-subject-select" className="well" style={{ padding: "8px 12px" }}>
+                  <strong>Bộ môn phụ trách: {lockedSubject}</strong>
+                </div>
+              ) : (
+                <select
+                  id="bank-subject-select"
+                  className="field-select"
+                  value={selectedSub}
+                  onChange={(e) => {
+                    setSelectedSub(e.target.value);
+                    if (modalSubjectError) setModalSubjectError("");
+                  }}
+                >
+                  {isAdmin ? <option value="">Chọn môn học…</option> : null}
+                  {allSubjectChoices.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div className="field">
@@ -2358,25 +2588,27 @@ export function QuestionBankManager({ token }) {
             </div>
           </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="bank-new-subject">
-              Hoặc tạo tên môn / chuyên đề riêng (tùy chọn)
-            </label>
-            <input
-              id="bank-new-subject"
-              type="text"
-              className="field-input"
-              placeholder="Ví dụ: Chuyên đề Hàm số 12"
-              value={newSub}
-              onChange={(e) => {
-                setNewSub(e.target.value);
-                if (modalSubjectError) setModalSubjectError("");
-              }}
-            />
-            <span className="field-help">
-              Để trống nếu lưu vào môn học đã chọn.
-            </span>
-          </div>
+          {isAdmin ? (
+            <div className="field">
+              <label className="field-label" htmlFor="bank-new-subject">
+                Hoặc tạo tên môn / chuyên đề riêng (tùy chọn)
+              </label>
+              <input
+                id="bank-new-subject"
+                type="text"
+                className="field-input"
+                placeholder="Ví dụ: Chuyên đề Hàm số 12"
+                value={newSub}
+                onChange={(e) => {
+                  setNewSub(e.target.value);
+                  if (modalSubjectError) setModalSubjectError("");
+                }}
+              />
+              <span className="field-help">
+                Để trống nếu lưu vào môn học đã chọn.
+              </span>
+            </div>
+          ) : null}
 
           {entryMode === "import" ? (
             <ExamUploadDropzone
@@ -2652,15 +2884,24 @@ export function QuestionBankManager({ token }) {
             saving={savingImport}
             subject={selectedSub}
             subjectOptions={allSubjectChoices}
-            onChangeSubject={(val) => {
-              setSelectedSub(val);
-              if (modalSubjectError) setModalSubjectError("");
-            }}
-            newSubject={newSub}
-            onChangeNewSubject={(val) => {
-              setNewSub(val);
-              if (modalSubjectError) setModalSubjectError("");
-            }}
+            lockedSubject={lockedSubject}
+            onChangeSubject={
+              isSingleSubjectTeacher
+                ? undefined
+                : (val) => {
+                    setSelectedSub(val);
+                    if (modalSubjectError) setModalSubjectError("");
+                  }
+            }
+            newSubject={isAdmin ? newSub : ""}
+            onChangeNewSubject={
+              isAdmin
+                ? (val) => {
+                    setNewSub(val);
+                    if (modalSubjectError) setModalSubjectError("");
+                  }
+                : undefined
+            }
             gradeLevel={gradeLevel}
             onChangeGradeLevel={setGradeLevel}
             onUploadImage={uploadBankImageToStorage}

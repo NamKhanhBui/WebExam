@@ -21,6 +21,7 @@ import {
   parseIsoTimestampMs,
   VALID_SHOW_ANSWERS_MODES
 } from "./_examLogic.js";
+import { getPrimaryRole, canUserManageSubject } from "./_bulkAndScoreboardLogic.js";
 
 // ===============================================================
 // Module-level Exam & Answer-Key Cache (60s TTL, max 50 exams)
@@ -165,8 +166,27 @@ async function handleGetSubmissionReview(req, res, submissionId) {
   }
 
   const sub = subDoc.data;
-  const isStaff = isTeacherOrAdminUser(authUser);
-  if (!isStaff && sub.user_id !== authUser.uid) {
+  const primaryRole = getPrimaryRole(authUser);
+  const isAdmin = primaryRole === "admin";
+  const isTeacher = primaryRole === "teacher";
+
+  let canStaffAccess = isAdmin;
+  if (isTeacher) {
+    const teacherDoc = await firestoreGetDoc(
+      projectId,
+      `users/${authUser.uid}`,
+      adminToken
+    ).catch(() => ({ exists: false, data: null }));
+    const assignedSubjects = Array.isArray(teacherDoc?.data?.assigned_subjects)
+      ? teacherDoc.data.assigned_subjects
+      : [];
+    canStaffAccess = canUserManageSubject(
+      { roles: authUser.roles, assigned_subjects: assignedSubjects },
+      sub.subject
+    );
+  }
+
+  if (!canStaffAccess && sub.user_id !== authUser.uid) {
     return res.status(403).json({
       error: "Tài khoản hiện tại không có quyền xem bài làm này."
     });
@@ -190,7 +210,7 @@ async function handleGetSubmissionReview(req, res, submissionId) {
     showMode === "immediately" ||
     (showMode === "after_close" && endMs !== null && Date.now() >= endMs);
 
-  if (isStaff || canUnlockForStudent) {
+  if (canStaffAccess || canUnlockForStudent) {
     const privDoc = await firestoreGetDoc(
       projectId,
       `submissions/${submissionId}/private_review/detail`,

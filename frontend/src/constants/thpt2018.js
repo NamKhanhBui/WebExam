@@ -10,18 +10,24 @@ export function getGradeLabel(val) {
   return found ? found.label : `Khối ${val || "12"}`;
 }
 
-export const THPT_SUBJECTS = [
-  "Toán",
-  "Vật lí",
-  "Hóa học",
-  "Sinh học",
-  "Lịch sử",
-  "Địa lí",
-  "Giáo dục kinh tế và pháp luật",
-  "Tin học",
-  "Tiếng Anh",
-  "Công nghệ"
-];
+import {
+  CANONICAL_THPT_SUBJECTS,
+  normalizeSubjectName,
+  normalizeSubjectList,
+  canUserManageSubject,
+  isTeacherOnlyUser,
+  getUserAssignedSubjects
+} from "../../api/_bulkAndScoreboardLogic.js";
+
+export {
+  normalizeSubjectName,
+  normalizeSubjectList,
+  canUserManageSubject,
+  isTeacherOnlyUser,
+  getUserAssignedSubjects
+};
+
+export const THPT_SUBJECTS = CANONICAL_THPT_SUBJECTS;
 
 export const QUESTION_TYPES = [
   {

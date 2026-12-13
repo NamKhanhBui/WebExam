@@ -2,6 +2,154 @@ import { normalizeClassCode } from "./_examLogic.js";
 
 const READABLE_PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+export const CANONICAL_THPT_SUBJECTS = [
+  "Toán",
+  "Vật lí",
+  "Hóa học",
+  "Sinh học",
+  "Lịch sử",
+  "Địa lí",
+  "Giáo dục kinh tế và pháp luật",
+  "Tin học",
+  "Tiếng Anh",
+  "Công nghệ"
+];
+
+export const MAX_ASSIGNED_SUBJECTS = 5;
+
+const SUBJECT_ALIAS_MAP = new Map([
+  // Toán
+  ["toan", "Toán"],
+  ["toan_hoc", "Toán"],
+  ["math", "Toán"],
+  // Vật lí
+  ["vat_li", "Vật lí"],
+  ["vat_ly", "Vật lí"],
+  ["li", "Vật lí"],
+  ["ly", "Vật lí"],
+  ["physics", "Vật lí"],
+  // Hóa học
+  ["hoa_hoc", "Hóa học"],
+  ["hoa", "Hóa học"],
+  ["chemistry", "Hóa học"],
+  // Sinh học
+  ["sinh_hoc", "Sinh học"],
+  ["sinh", "Sinh học"],
+  ["biology", "Sinh học"],
+  // Lịch sử
+  ["lich_su", "Lịch sử"],
+  ["su", "Lịch sử"],
+  ["history", "Lịch sử"],
+  // Địa lí
+  ["dia_li", "Địa lí"],
+  ["dia_ly", "Địa lí"],
+  ["dia", "Địa lí"],
+  ["geography", "Địa lí"],
+  // Giáo dục kinh tế và pháp luật
+  ["giao_duc_kinh_te_va_phap_luat", "Giáo dục kinh tế và pháp luật"],
+  ["kinh_te_va_phap_luat", "Giáo dục kinh tế và pháp luật"],
+  ["kinh_te_phap_luat", "Giáo dục kinh tế và pháp luật"],
+  ["gdktpl", "Giáo dục kinh tế và pháp luật"],
+  ["gdkt_pl", "Giáo dục kinh tế và pháp luật"],
+  ["ktpl", "Giáo dục kinh tế và pháp luật"],
+  ["kt_pl", "Giáo dục kinh tế và pháp luật"],
+  ["gdcd", "Giáo dục kinh tế và pháp luật"],
+  // Tin học
+  ["tin_hoc", "Tin học"],
+  ["tin", "Tin học"],
+  ["informatics", "Tin học"],
+  // Tiếng Anh
+  ["tieng_anh", "Tiếng Anh"],
+  ["anh", "Tiếng Anh"],
+  ["anh_van", "Tiếng Anh"],
+  ["ngoai_ngu", "Tiếng Anh"],
+  ["english", "Tiếng Anh"],
+  // Công nghệ
+  ["cong_nghe", "Công nghệ"],
+  ["cn", "Công nghệ"],
+  ["technology", "Công nghệ"]
+]);
+
+function slugifySubjectToken(raw) {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/^(to\s+chuyen\s+mon|to\s+bo\s+mon|bo\s+mon|to|mon)\s+/i, "")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+/**
+ * Maps a single subject string (with or without accents, abbreviations, or "Tổ ..." prefix)
+ * to its canonical value in `CANONICAL_THPT_SUBJECTS`, or returns `null` if unrecognized.
+ */
+export function normalizeSubjectName(raw) {
+  const key = slugifySubjectToken(raw);
+  if (!key) return null;
+  return SUBJECT_ALIAS_MAP.get(key) || null;
+}
+
+/**
+ * Normalizes a string (comma/semicolon/slash/hyphen separated) or array of subject names
+ * into a deduplicated list of canonical THPT subjects (max 5).
+ */
+export function normalizeSubjectList(input) {
+  let parts = [];
+  if (Array.isArray(input)) {
+    parts = input.flatMap((item) =>
+      typeof item === "string" ? item.split(/[,;/|+–-]+/) : []
+    );
+  } else if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (!trimmed) return [];
+    const wholeMatch = normalizeSubjectName(trimmed);
+    if (wholeMatch) return [wholeMatch];
+    parts = trimmed.split(/[,;/|+–-]+/);
+  } else {
+    return [];
+  }
+
+  const out = [];
+  const seen = new Set();
+  for (const part of parts) {
+    const canonical = normalizeSubjectName(part);
+    if (canonical && !seen.has(canonical)) {
+      seen.add(canonical);
+      out.push(canonical);
+      if (out.length >= MAX_ASSIGNED_SUBJECTS) break;
+    }
+  }
+  return out;
+}
+
+export function getUserAssignedSubjects(userObj) {
+  if (!userObj || !Array.isArray(userObj.assigned_subjects)) return [];
+  return normalizeSubjectList(userObj.assigned_subjects);
+}
+
+export function isTeacherOnlyUser(userObj) {
+  return getPrimaryRole(userObj) === "teacher";
+}
+
+/**
+ * Zero-Trust subject management authorization check:
+ * - admin: true for all subjects
+ * - teacher (non-admin): true ONLY if subject is in user.assigned_subjects (never falls back to all)
+ * - student / unknown: false
+ */
+export function canUserManageSubject(userObj, subject) {
+  const role = getPrimaryRole(userObj);
+  if (role === "admin") return true;
+  if (role !== "teacher") return false;
+  const cleanSub = String(subject || "").trim();
+  if (!cleanSub) return false;
+  const assigned = getUserAssignedSubjects(userObj);
+  return assigned.includes(cleanSub);
+}
+
 /**
  * Resolves the primary role of a user document from `roles` array (priority: admin > teacher > student),
  * falling back to legacy singular `role` field.
@@ -132,6 +280,17 @@ export function normalizeBulkImportRows(rawRows, existingUsernames = new Set()) 
     const rawEmail = pickField(normMap, ["email_tuy_chon", "email"]);
     const email = rawEmail ? rawEmail.slice(0, 254) : usernameLower ? `${usernameLower}@thpt.local` : "";
 
+    const rawSubjects = pickField(normMap, [
+      "bo_mon_giang_day",
+      "bo_mon",
+      "mon_giang_day",
+      "mon_phu_trach",
+      "mon_hoc",
+      "assigned_subjects",
+      "subjects",
+      "subject"
+    ]);
+
     // Skip completely blank lines in Excel
     if (!fullName && !username && !rawClass && !rawEmail) {
       return;
@@ -141,6 +300,14 @@ export function normalizeBulkImportRows(rawRows, existingUsernames = new Set()) 
       role === "student"
         ? normalizeClassCode(rawClass)
         : rawClass.replace(/\s+/g, " ").trim().slice(0, 60);
+
+    let assignedSubjects = [];
+    if (role === "teacher") {
+      assignedSubjects = normalizeSubjectList(rawSubjects);
+      if (assignedSubjects.length === 0 && rawClass) {
+        assignedSubjects = normalizeSubjectList(rawClass);
+      }
+    }
 
     let password = rawPassword;
     let passwordAutoGenerated = false;
@@ -178,6 +345,7 @@ export function normalizeBulkImportRows(rawRows, existingUsernames = new Set()) 
       password,
       password_auto_generated: passwordAutoGenerated,
       role,
+      assigned_subjects: assignedSubjects,
       email,
       valid: errors.length === 0,
       errors

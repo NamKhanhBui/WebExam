@@ -725,6 +725,7 @@ export function ExamFileImportModal({
   confirmLabel = "Lưu vào ngân hàng câu hỏi",
   subject = "",
   subjectOptions = [],
+  lockedSubject = "",
   onChangeSubject,
   newSubject = "",
   onChangeNewSubject,
@@ -739,7 +740,7 @@ export function ExamFileImportModal({
 
   if (!open) return null;
 
-  const destinationSubject = (newSubject || "").trim() || subject;
+  const destinationSubject = lockedSubject || (newSubject || "").trim() || subject;
 
   const handleRequestClose = async () => {
     if (saving) return;
@@ -787,10 +788,17 @@ export function ExamFileImportModal({
         </div>
 
         <div className="modal-scroll">
-          {onChangeSubject || onChangeGradeLevel ? (
+          {lockedSubject || onChangeSubject || onChangeGradeLevel ? (
             <div className="import-dest-bar stack-sm">
               <div className="split-2">
-                {onChangeSubject ? (
+                {lockedSubject ? (
+                  <div className="field">
+                    <span className="field-label">Bộ môn phụ trách</span>
+                    <div className="well" style={{ padding: "8px 12px" }}>
+                      <strong>{lockedSubject}</strong>
+                    </div>
+                  </div>
+                ) : onChangeSubject ? (
                   <div className="field">
                     <label className="field-label" htmlFor="modal-dest-subject">
                       Môn học lưu vào Ngân hàng câu hỏi

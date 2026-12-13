@@ -8,6 +8,7 @@ import {
   useParams
 } from "react-router-dom";
 import { listExams } from "./services/firebaseApi";
+import { getUserAssignedSubjects, isTeacherOnlyUser } from "./constants/thpt2018";
 import { FeedbackProvider } from "./components/Feedback";
 import { Login, Register } from "./components/Auth";
 import { AuthProvider, useAuth, getHomeRouteByRole } from "./context/AuthContext";
@@ -79,17 +80,19 @@ function StudentExamTakeRoute() {
 function PortalExamStatsRoute({ backTo }) {
   const { examId } = useParams();
   const navigate = useNavigate();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   if (!examId) return <Navigate to={backTo} replace />;
-  return <ExamStats token={token} examId={examId} onClose={() => navigate(backTo)} />;
+  return <ExamStats token={token} me={user} examId={examId} onClose={() => navigate(backTo)} />;
 }
 
 function PortalExamEditRoute({ backTo }) {
   const { examId } = useParams();
   const navigate = useNavigate();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   if (!examId) return <Navigate to={backTo} replace />;
-  return <ExamQuestionEditor token={token} examId={examId} onClose={() => navigate(backTo)} />;
+  return (
+    <ExamQuestionEditor token={token} me={user} examId={examId} onClose={() => navigate(backTo)} />
+  );
 }
 
 function PortalRoutes() {
@@ -100,24 +103,37 @@ function PortalRoutes() {
   const [examsLoading, setExamsLoading] = useState(true);
   const [examsError, setExamsError] = useState("");
 
+  const teacherAllowedSubjects = isTeacherOnlyUser(user)
+    ? getUserAssignedSubjects(user)
+    : null;
+  const teacherSubjectsKey = Array.isArray(teacherAllowedSubjects)
+    ? teacherAllowedSubjects.join("|")
+    : "ALL";
+
   const fetchExams = useCallback(async () => {
     setExamsLoading(true);
     setExamsError("");
     try {
-      const list = await listExams();
+      const allowed =
+        teacherSubjectsKey === "ALL"
+          ? null
+          : teacherSubjectsKey
+          ? teacherSubjectsKey.split("|")
+          : [];
+      const list = await listExams({ allowedSubjects: allowed });
       setExams(Array.isArray(list) ? list : []);
     } catch {
       setExamsError("Không thể tải danh sách đề thi. Kiểm tra kết nối mạng và thử lại.");
     } finally {
       setExamsLoading(false);
     }
-  }, []);
+  }, [teacherSubjectsKey]);
 
   useEffect(() => {
-    if (token) {
+    if (token && user) {
       fetchExams();
     }
-  }, [token, fetchExams]);
+  }, [token, user, fetchExams]);
 
   return (
     <Routes>
@@ -248,7 +264,7 @@ function PortalRoutes() {
           path="exams/:examId/edit"
           element={<PortalExamEditRoute backTo="/teacher/exams" />}
         />
-        <Route path="question-bank" element={<QuestionBankManager token={token} />} />
+        <Route path="question-bank" element={<QuestionBankManager token={token} me={user} />} />
         <Route
           path="profile"
           element={
@@ -295,7 +311,7 @@ function PortalRoutes() {
           path="exams/:examId/edit"
           element={<PortalExamEditRoute backTo="/admin/exams" />}
         />
-        <Route path="question-bank" element={<QuestionBankManager token={token} />} />
+        <Route path="question-bank" element={<QuestionBankManager token={token} me={user} />} />
         <Route path="violations" element={<AdminViolationsPage />} />
         <Route path="settings" element={<AdminSettingsPage />} />
         <Route

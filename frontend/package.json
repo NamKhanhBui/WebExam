@@ -7,7 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5173",
-    "test": "node tests/examImportParser.test.mjs && node tests/examSecurityAndGrading.test.mjs && node tests/examSessionAndConcurrency.test.mjs && node tests/bulkUsersAndScoreboard.test.mjs && node tests/realWordExams2026.test.mjs"
+    "test": "node tests/examImportParser.test.mjs && node tests/examSecurityAndGrading.test.mjs && node tests/examSessionAndConcurrency.test.mjs && node tests/bulkUsersAndScoreboard.test.mjs && node tests/realWordExams2026.test.mjs && node tests/teacherSubjectIsolation.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",

@@ -89,7 +89,8 @@ export function AuthProvider({ children }) {
             email: fbUser.email || "",
             full_name: fbUser.displayName || "",
             class_name: "",
-            roles: ["student"]
+            roles: ["student"],
+            assigned_subjects: []
           }
         );
       } catch {
