@@ -55,8 +55,10 @@ export function stripQuestionToPublic(rawQ, qId = "", orderIndex = null) {
     ? rawQ.question_type
     : "multiple_choice";
 
-  const svg = rawQ?.svgCode ?? rawQ?.svg_code ?? null;
-  const img = rawQ?.imageUrl ?? rawQ?.image_url ?? null;
+  const svg = rawQ?.svgCode || rawQ?.svg_code || null;
+  const imgRaw = rawQ?.imageUrl || rawQ?.image_url || "";
+  const img = /^https?:\/\//i.test(String(imgRaw).trim()) ? String(imgRaw).trim().slice(0, 2048) : null;
+  const passageText = rawQ?.passage ? String(rawQ.passage).trim().slice(0, 30000) : "";
 
   const publicOptions =
     qType === "short_answer"
@@ -70,11 +72,10 @@ export function stripQuestionToPublic(rawQ, qId = "", orderIndex = null) {
           };
         });
 
-  return {
+  const out = {
     order_index: orderIndex !== null ? Number(orderIndex) : Number(rawQ?.order_index) || 0,
     question_type: qType,
     points: Number(rawQ?.points) || defaultPointsForType(qType),
-    passage: rawQ?.passage ? String(rawQ.passage).trim() : null,
     text: String(rawQ?.text ?? "").trim(),
     options: publicOptions,
     svgCode: svg,
@@ -82,6 +83,10 @@ export function stripQuestionToPublic(rawQ, qId = "", orderIndex = null) {
     imageUrl: img,
     image_url: img
   };
+  if (passageText) {
+    out.passage = passageText;
+  }
+  return out;
 }
 
 /**

@@ -746,87 +746,75 @@ export async function listBankBySubject(subject) {
   }));
 }
 
-export async function createBankQuestion(payload) {
-  assertReady();
-  const qType = payload.question_type || "multiple_choice";
-  const svg = payload.svgCode ?? payload.svg_code ?? null;
-  const img = payload.imageUrl ?? payload.image_url ?? null;
-  const note = payload.imageNote ?? payload.image_note ?? null;
-  const docRef = await addDoc(collection(db, "question_banks"), {
-    subject: payload.subject,
-    grade_level: String(payload.grade_level || "12"),
+function buildBankQuestionDoc(subject, gradeLevel, rawQ, includeCreatedBy = true) {
+  const qType = ["multiple_choice", "true_false", "short_answer"].includes(rawQ?.question_type)
+    ? rawQ.question_type
+    : "multiple_choice";
+  const svgRaw = rawQ?.svgCode || rawQ?.svg_code || "";
+  const svg = svgRaw ? String(svgRaw).slice(0, 100000) : null;
+  const imgRaw = rawQ?.imageUrl || rawQ?.image_url || "";
+  const img = /^https?:\/\//i.test(String(imgRaw).trim())
+    ? String(imgRaw).trim().slice(0, 2048)
+    : null;
+  const noteRaw = rawQ?.imageNote || rawQ?.image_note || "";
+  const note = noteRaw ? String(noteRaw).trim().slice(0, 1000) : null;
+  const passageRaw = rawQ?.passage ? String(rawQ.passage).trim().slice(0, 30000) : "";
+  const explanationRaw = rawQ?.explanation ? String(rawQ.explanation).trim().slice(0, 15000) : null;
+
+  const docData = {
+    subject: String(subject || "Toán").trim().slice(0, 100),
+    grade_level: String(gradeLevel || "12").trim().slice(0, 20),
     question_type: qType,
-    passage: payload.passage ? String(payload.passage).trim() : null,
-    text: String(payload.text || "").trim(),
-    options: Array.isArray(payload.options) ? payload.options : [],
-    short_answer: qType === "short_answer" ? sanitizeShortAnswer(payload.short_answer || "") : null,
-    explanation: payload.explanation ?? null,
+    text: String(rawQ?.text || "").trim().slice(0, 15000),
+    options: Array.isArray(rawQ?.options) ? rawQ.options.slice(0, 10) : [],
+    short_answer: qType === "short_answer" ? sanitizeShortAnswer(rawQ?.short_answer || "") || null : null,
+    explanation: explanationRaw,
     svgCode: svg,
     svg_code: svg,
     imageUrl: img,
     image_url: img,
     imageNote: note,
-    image_note: note,
-    created_by: auth.currentUser?.uid || "",
-    created_at: serverTimestamp()
-  });
+    image_note: note
+  };
+
+  if (passageRaw) {
+    docData.passage = passageRaw;
+  }
+  if (includeCreatedBy) {
+    docData.created_by = auth.currentUser?.uid || "";
+    docData.created_at = serverTimestamp();
+  } else {
+    docData.updated_at = serverTimestamp();
+  }
+  return docData;
+}
+
+export async function createBankQuestion(payload) {
+  assertReady();
+  const docData = buildBankQuestionDoc(payload.subject, payload.grade_level, payload, true);
+  const docRef = await addDoc(collection(db, "question_banks"), docData);
   return docRef.id;
 }
 
 export async function createBankQuestionsBatch(subject, gradeLevel, questions) {
   assertReady();
-  const batch = writeBatch(db);
-  for (const rawQ of questions || []) {
-    const refDoc = doc(collection(db, "question_banks"));
-    const qType = rawQ.question_type || "multiple_choice";
-    const svg = rawQ.svgCode ?? rawQ.svg_code ?? null;
-    const img = rawQ.imageUrl ?? rawQ.image_url ?? null;
-    const note = rawQ.imageNote ?? rawQ.image_note ?? null;
-    batch.set(refDoc, {
-      subject,
-      grade_level: String(gradeLevel || "12"),
-      question_type: qType,
-      passage: rawQ.passage ? String(rawQ.passage).trim() : null,
-      text: String(rawQ.text || "").trim(),
-      options: Array.isArray(rawQ.options) ? rawQ.options : [],
-      short_answer: qType === "short_answer" ? sanitizeShortAnswer(rawQ.short_answer || "") : null,
-      explanation: rawQ.explanation ?? null,
-      svgCode: svg,
-      svg_code: svg,
-      imageUrl: img,
-      image_url: img,
-      imageNote: note,
-      image_note: note,
-      created_by: auth.currentUser?.uid || "",
-      created_at: serverTimestamp()
+  const list = (Array.isArray(questions) ? questions : []).filter(
+    (q) => String(q?.text || "").trim().length > 0
+  );
+  for (let i = 0; i < list.length; i += 400) {
+    const batch = writeBatch(db);
+    list.slice(i, i + 400).forEach((rawQ) => {
+      const refDoc = doc(collection(db, "question_banks"));
+      batch.set(refDoc, buildBankQuestionDoc(subject, gradeLevel, rawQ, true));
     });
+    await batch.commit();
   }
-  await batch.commit();
 }
 
 export async function updateBankQuestion(bankId, payload) {
   assertReady();
-  const qType = payload.question_type || "multiple_choice";
-  const svg = payload.svgCode ?? payload.svg_code ?? null;
-  const img = payload.imageUrl ?? payload.image_url ?? null;
-  const note = payload.imageNote ?? payload.image_note ?? null;
-  await updateDoc(doc(db, "question_banks", bankId), {
-    subject: payload.subject,
-    grade_level: String(payload.grade_level || "12"),
-    question_type: qType,
-    passage: payload.passage ? String(payload.passage).trim() : null,
-    text: String(payload.text || "").trim(),
-    options: Array.isArray(payload.options) ? payload.options : [],
-    short_answer: qType === "short_answer" ? sanitizeShortAnswer(payload.short_answer || "") : null,
-    explanation: payload.explanation ?? null,
-    svgCode: svg,
-    svg_code: svg,
-    imageUrl: img,
-    image_url: img,
-    imageNote: note,
-    image_note: note,
-    updated_at: serverTimestamp()
-  });
+  const docData = buildBankQuestionDoc(payload.subject, payload.grade_level, payload, false);
+  await updateDoc(doc(db, "question_banks", bankId), docData);
 }
 
 export async function deleteBankQuestion(bankId) {
