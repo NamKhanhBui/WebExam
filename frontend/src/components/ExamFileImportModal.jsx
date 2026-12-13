@@ -87,7 +87,7 @@ export function ExamUploadDropzone({
       const totalPages = await getPdfPageCount(file);
       if (totalPages > 0) {
         setPendingPdf({ file, totalPages });
-        setPageRangeInput(totalPages > 6 ? "1-4" : "");
+        setPageRangeInput(totalPages > 12 ? "1-4" : "");
       } else {
         setPendingPdf(null);
         if (onAiFileSelected) onAiFileSelected(file, { pageRange: "" });

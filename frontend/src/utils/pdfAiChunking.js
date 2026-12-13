@@ -114,3 +114,206 @@ export function computeImportStats(questions = []) {
     ).length
   };
 }
+
+/**
+ * Chuẩn hóa mã đáp án Phần I (VD: "Chọn C.", "B", "d)" -> "C", "B", "D").
+ */
+export function normalizeMcAnswerCode(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim().toUpperCase();
+  const direct = s.match(/^([A-D])(?:[.):\s]|$)/);
+  if (direct) return direct[1];
+  const pick = s.match(/(?:CHỌN|CHON|ĐÁP ÁN|DAP AN)\s*[:.]?\s*([A-D])\b/);
+  return pick ? pick[1] : null;
+}
+
+/**
+ * Chuẩn hóa giá trị Đúng/Sai của 1 ý Phần II (hỗ trợ boolean, "Đ", "S", "Đúng", "Sai", "T", "F", "True", "False").
+ */
+export function parseBoolAnswerToken(val) {
+  if (typeof val === "boolean") return val;
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim().toLowerCase();
+  if (/^(?:đ|đúng|dung|d|t|true|1|x|✓)$/.test(s)) return true;
+  if (/^(?:s|sai|f|false|0)$/.test(s)) return false;
+  return null;
+}
+
+/**
+ * Chuẩn hóa tập đáp án Phần II thành object { a?: boolean, b?: boolean, c?: boolean, d?: boolean }.
+ * Hỗ trợ dạng object ({ a: true, b: false... }), mảng 4 phần tử (["Đúng","Sai","Đúng","Sai"]),
+ * hoặc chuỗi gọn ("Đ-S-Đ-S", "a-Đ, b-S, c-Đ, d-S").
+ */
+export function normalizeTfAnswerMap(raw) {
+  const out = {};
+  if (!raw) return out;
+  const keys = ["a", "b", "c", "d"];
+
+  if (Array.isArray(raw)) {
+    raw.forEach((item, idx) => {
+      if (idx < 4) {
+        const parsed = parseBoolAnswerToken(item);
+        if (parsed !== null) out[keys[idx]] = parsed;
+      }
+    });
+    return out;
+  }
+
+  if (typeof raw === "string") {
+    const str = raw.trim();
+    const keyedMatches = [...str.matchAll(/\b([a-d])\s*[:.)-]\s*(đúng|dung|sai|true|false|đ|d|s|t|f)\b/gi)];
+    if (keyedMatches.length > 0) {
+      for (const m of keyedMatches) {
+        const parsed = parseBoolAnswerToken(m[2]);
+        if (parsed !== null) out[m[1].toLowerCase()] = parsed;
+      }
+      return out;
+    }
+    const tokens = str
+      .split(/[\s,;/|-]+/)
+      .map((t) => parseBoolAnswerToken(t))
+      .filter((v) => v !== null);
+    tokens.slice(0, 4).forEach((v, idx) => {
+      out[keys[idx]] = v;
+    });
+    return out;
+  }
+
+  if (typeof raw === "object") {
+    for (const k of keys) {
+      const val = raw[k] ?? raw[k.toUpperCase()];
+      const parsed = parseBoolAnswerToken(val);
+      if (parsed !== null) out[k] = parsed;
+    }
+  }
+  return out;
+}
+
+/**
+ * Chuẩn hóa đáp số Phần III (tối đa 4 ký tự, bỏ khoảng trắng thừa, giữ dấu phẩy thập phân VN).
+ */
+export function normalizeShortAnswerValue(raw) {
+  if (raw === null || raw === undefined) return "";
+  return String(raw)
+    .trim()
+    .replace(/\s+/g, "")
+    .replace(/\.$/, "")
+    .slice(0, 4);
+}
+
+/**
+ * Đối chiếu và gộp bảng đáp án / lời giải cuối đề (từ các lô trang sau) vào danh sách câu hỏi
+ * đã trích xuất ở các lô trang trước theo cặp (question_type, question_number), kèm fallback theo thứ tự.
+ */
+export function mergeAiAnswerKeyIntoQuestions(questions = [], answerKeys = []) {
+  if (!Array.isArray(questions) || questions.length === 0) return [];
+  if (!Array.isArray(answerKeys) || answerKeys.length === 0) return questions;
+
+  // 1. Gom & hợp nhất các bản ghi answer_key cùng (question_type, question_number)
+  // (hỗ trợ trường hợp 1 câu Phần II hoặc lời giải bị tách ngang 2 trang ở 2 lô khác nhau)
+  const keyMap = new Map();
+  for (const rawEntry of answerKeys) {
+    if (!rawEntry || typeof rawEntry !== "object") continue;
+    const qType = ["multiple_choice", "true_false", "short_answer"].includes(rawEntry.question_type)
+      ? rawEntry.question_type
+      : null;
+    const qNum = Math.floor(Number(rawEntry.question_number));
+    if (!qType || !Number.isFinite(qNum) || qNum < 1) continue;
+
+    const mapKey = `${qType}#${qNum}`;
+    const existing = keyMap.get(mapKey) || {
+      question_type: qType,
+      question_number: qNum,
+      mc_answer: null,
+      tf_answers: {},
+      short_answer: "",
+      explanation: ""
+    };
+
+    if (qType === "multiple_choice") {
+      const code = normalizeMcAnswerCode(rawEntry.mc_answer);
+      if (code) existing.mc_answer = code;
+    } else if (qType === "true_false") {
+      const tfMap = normalizeTfAnswerMap(rawEntry.tf_answers);
+      existing.tf_answers = { ...existing.tf_answers, ...tfMap };
+    } else if (qType === "short_answer") {
+      const shortVal = normalizeShortAnswerValue(rawEntry.short_answer);
+      if (shortVal) existing.short_answer = shortVal;
+    }
+
+    const exp = rawEntry.explanation ? String(rawEntry.explanation).trim() : "";
+    if (exp) {
+      existing.explanation = existing.explanation
+        ? `${existing.explanation}\n${exp}`
+        : exp;
+    }
+
+    keyMap.set(mapKey, existing);
+  }
+
+  if (keyMap.size === 0) return questions;
+
+  // 2. Ghép vào từng câu hỏi
+  const seqCounter = { multiple_choice: 0, true_false: 0, short_answer: 0 };
+
+  return questions.map((q) => {
+    const qType = ["multiple_choice", "true_false", "short_answer"].includes(q?.question_type)
+      ? q.question_type
+      : "multiple_choice";
+    seqCounter[qType] += 1;
+    const explicitNum = Math.floor(Number(q?.question_number));
+    const qNum = Number.isFinite(explicitNum) && explicitNum >= 1 ? explicitNum : seqCounter[qType];
+
+    const entry =
+      keyMap.get(`${qType}#${qNum}`) ||
+      (qNum !== seqCounter[qType] ? keyMap.get(`${qType}#${seqCounter[qType]}`) : null);
+
+    if (!entry) return q;
+
+    const next = { ...q };
+
+    // Bổ sung lời giải chi tiết nếu câu hỏi chưa có
+    if (!next.explanation && entry.explanation) {
+      next.explanation = entry.explanation;
+    }
+
+    // Nếu câu hỏi đã nhận diện đáp án trực tiếp trong đề thì giữ nguyên đáp án đó
+    if (next.answerDetected) {
+      return next;
+    }
+
+    if (qType === "multiple_choice" && entry.mc_answer && Array.isArray(next.options)) {
+      const hasMatch = next.options.some(
+        (o) => String(o?.code || "").trim().toUpperCase() === entry.mc_answer
+      );
+      if (hasMatch) {
+        next.options = next.options.map((o) => ({
+          ...o,
+          is_correct: String(o?.code || "").trim().toUpperCase() === entry.mc_answer
+        }));
+        next.answerDetected = true;
+        next.answerSource = entry.explanation ? "solution" : "answer_table";
+      }
+    } else if (qType === "true_false" && Array.isArray(next.options) && next.options.length === 4) {
+      const tf = entry.tf_answers || {};
+      const keys = ["a", "b", "c", "d"];
+      if (keys.every((k) => typeof tf[k] === "boolean")) {
+        next.options = next.options.map((o, idx) => {
+          const code = String(o?.code || keys[idx]).trim().toLowerCase();
+          return {
+            ...o,
+            is_correct: Boolean(tf[code] ?? tf[keys[idx]])
+          };
+        });
+        next.answerDetected = true;
+        next.answerSource = entry.explanation ? "solution" : "answer_table";
+      }
+    } else if (qType === "short_answer" && entry.short_answer) {
+      next.short_answer = entry.short_answer;
+      next.answerDetected = true;
+      next.answerSource = entry.explanation ? "solution" : "answer_table";
+    }
+
+    return next;
+  });
+}

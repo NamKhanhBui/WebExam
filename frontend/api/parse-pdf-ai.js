@@ -13,6 +13,7 @@ const EXAM_JSON_SCHEMA = {
             type: "string",
             enum: ["multiple_choice", "true_false", "short_answer"]
           },
+          question_number: { type: ["integer", "null"] },
           passage: { type: ["string", "null"] },
           text: { type: "string" },
           options: {
@@ -45,9 +46,46 @@ const EXAM_JSON_SCHEMA = {
         },
         required: ["question_type", "text", "options", "answer_detected"]
       }
+    },
+    answer_key: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          question_type: {
+            type: "string",
+            enum: ["multiple_choice", "true_false", "short_answer"]
+          },
+          question_number: { type: "integer" },
+          mc_answer: { type: ["string", "null"] },
+          tf_answers: {
+            type: ["object", "null"],
+            properties: {
+              a: { type: ["boolean", "null"] },
+              b: { type: ["boolean", "null"] },
+              c: { type: ["boolean", "null"] },
+              d: { type: ["boolean", "null"] }
+            }
+          },
+          short_answer: { type: ["string", "null"] },
+          explanation: { type: ["string", "null"] }
+        },
+        required: ["question_type", "question_number"]
+      }
+    },
+    last_context: {
+      type: ["object", "null"],
+      properties: {
+        mode: { type: "string", enum: ["questions", "answer_key"] },
+        question_type: {
+          type: "string",
+          enum: ["multiple_choice", "true_false", "short_answer"]
+        },
+        question_number: { type: ["integer", "null"] }
+      }
     }
   },
-  required: ["questions"]
+  required: ["questions", "answer_key"]
 };
 
 const EXTRACTION_PROMPT = `Bạn là chuyên gia số hóa đề thi THPT Việt Nam theo Chương trình GDPT 2018 (Toán, Vật lí, Hóa học, Sinh học, Tiếng Anh...).
@@ -58,7 +96,8 @@ Quy tắc BẮT BUỘC:
    - Phần I (4 lựa chọn A, B, C, D): question_type = "multiple_choice", options gồm 4 phần tử code "A", "B", "C", "D".
    - Phần II (Đúng/Sai 4 ý a, b, c, d): question_type = "true_false", options gồm 4 phần tử code "a", "b", "c", "d", is_correct = true nếu ý đó Đúng, false nếu Sai.
    - Phần III (Trả lời ngắn): question_type = "short_answer", options = [], short_answer là đáp số tối đa 4 ký tự (VD: "7,35", "-2,5", "1990", dùng dấu phẩy thập phân kiểu Việt Nam nếu có).
-   - Bỏ qua phần tiêu đề đề cương, mục lục "NỘI DUNG ÔN TẬP", số trang ở chân trang; chỉ trích xuất các câu hỏi thực sự.
+   - Bỏ qua hoàn toàn các trang/mục KHÔNG phải câu hỏi trắc nghiệm GDPT 2018: Công văn giới thiệu, Cấu trúc đề, Ma trận đề, Bản đặc tả, Mục lục "NỘI DUNG ÔN TẬP", số trang chân trang, và PHẦN IV TỰ LUẬN (không có đáp án trắc nghiệm/trả lời ngắn).
+   - BẮT BUỘC điền đúng question_number (số thứ tự câu trong từng phần, VD: Phần I Câu 1 -> 1, Phần II Câu 1 -> 1, Phần III Câu 1 -> 1) cho MỌI phần tử trong cả questions và answer_key để hệ thống ghép đáp án xuyên trang chính xác.
 2. Định dạng công thức Toán/Lí/Hóa chuẩn KaTeX (đặc biệt các ký hiệu MathType THPT Việt Nam):
    - Bọc MỌI công thức, ký hiệu, phân số, lũy thừa, chỉ số, căn thức, vectơ, tập hợp số, tích phân, công thức hóa học trong dấu $...$ (VD: $\\mathbb{R}$, $\\mathbb{N}$, $\\log_3(x-1)=1$, $\\overrightarrow{AB}$, $\\vec{a} = (4;-1;1)$, $\\frac{-x-3}{x-1}$, $\\sqrt[3]{x^3+3x^2-2}$, $\\text{Fe}_2\\text{O}_3$, $10^{-6}$).
    - Hệ phương trình / hàm nhiều công thức ngoặc nhọn: dùng $\\begin{cases} x+y=2 \\\\ x-y=0 \\end{cases}$.
@@ -77,10 +116,12 @@ Quy tắc BẮT BUỘC:
    - ĐẶC BIỆT: Nếu câu hỏi có 4 hình vẽ/đồ thị nằm ở 4 phương án A, B, C, D (VD: "Hình vẽ nào dưới đây là đồ thị của hàm số..."), hãy đặt figure_box bao trọn CẢ 4 HÌNH kèm nhãn A., B., C., D. của chúng, và điền text cho 4 options lần lượt là "Hình A", "Hình B", "Hình C", "Hình D".
    - Đồng thời ghi mô tả ngắn vào image_note (VD: "Bảng biến thiên hàm số y = f(x)", "Đồ thị hàm số bậc ba trên mặt phẳng Oxy"). Không vẽ ASCII art vào text.
    - Nếu câu hỏi không có hình vẽ/bảng biến thiên/biểu đồ, đặt figure_box = null và image_note = null.
-5. Nhận diện mọi kiểu đáp án:
-   - Tự động đối chiếu dấu *, highlight/tô màu, gạch chân, khoanh tròn, chữ màu đỏ/xanh, dòng "Đáp án:", BẢNG ĐÁP ÁN riêng ở cuối tài liệu và phần HƯỚNG DẪN GIẢI / LỜI GIẢI CHI TIẾT.
-   - Nếu tìm thấy đáp án, đặt answer_detected = true và điền đúng is_correct hoặc short_answer. Nếu tài liệu hoàn toàn không có đáp án cho câu đó, đặt answer_detected = false.
-   - Nếu có lời giải chi tiết trong tài liệu, tóm gọn ngắn gọn vào trường explanation (giữ công thức LaTeX $...$).
+5. Nhận diện MỌI DẠNG ĐÁP ÁN (cả trong đề lẫn bảng đáp án / lời giải ở các trang cuối):
+   - Dạng A (Đáp án đánh dấu trực tiếp trong câu hỏi): dấu * trước phương án (*A., A.*), highlight/tô màu nền, gạch chân chữ cái A/B/C/D, in đậm hoặc đổi màu chữ (đỏ/xanh) riêng cho 1 phương án, khoanh tròn đáp án, dòng "Đáp án: B" / "Chọn C" / "ĐS: 7,35" ngay dưới câu hỏi, hoặc ghi "(Đ)"/"(S)"/"Đúng"/"Sai" cuối mỗi ý a), b), c), d) ở Phần II. Khi thấy các dấu hiệu này, đặt answer_detected = true và điền đúng is_correct hoặc short_answer ngay trong questions.
+   - Dạng B (BẢNG ĐÁP ÁN riêng ở trang cuối — VD: bảng ngang "Câu 1..10 / Đáp án C A D...", bảng dọc, danh sách "1.A 2.B 3.C...", bảng Phần II "Câu 1 | Đúng | Sai | Đúng | Sai" hoặc "Đ-S-Đ-S", bảng Phần III "Câu 1: 1,08 | Câu 2: 119"): KHÔNG tạo câu hỏi mới vào questions (để questions = [] nếu trang chỉ có đáp án), mà trích xuất TẤT CẢ vào mảng answer_key với đúng { question_type, question_number, mc_answer / tf_answers / short_answer }.
+   - Dạng C (Mục ĐÁP ÁN VÀ LỜI GIẢI CHI TIẾT / HƯỚNG DẪN GIẢI riêng ở các trang cuối — VD: "Câu 1. Từ bảng biến thiên... Chọn A.", "Câu 1. a) Sai... b) Đúng...", "Câu 1. Đáp án: 750. Lời giải..."): KHÔNG tạo câu hỏi mới vào questions, mà trích xuất vào answer_key gồm đúng đáp án (mc_answer / tf_answers / short_answer) VÀ tóm tắt lời giải vào trường explanation (giữ công thức LaTeX $...$). Bỏ qua lời giải của Phần IV Tự luận.
+   - Với câu hỏi chưa có đáp án trên cùng trang (vì đáp án nằm ở trang cuối của tệp), đặt answer_detected = false trong questions (hệ thống sẽ tự ghép từ answer_key của các trang cuối).
+   - Điền last_context là trạng thái ở cuối trang cuối cùng của lượt này ({ mode: "questions" | "answer_key", question_type, question_number }) để lượt kế tiếp biết ngữ cảnh nối tiếp nếu 1 câu (hoặc lời giải 1 câu Phần II) bị tách ngang sang trang sau.
 6. Đoạn văn đọc hiểu / bài điền từ (Reading Passage, Advertisement, Leaflet... trong môn Tiếng Anh / Ngữ văn):
    - Nếu nhiều câu hỏi dùng chung 1 đoạn văn (VD: "Read the following passage... from 1 to 10"), BẮT BUỘC chép đầy đủ toàn bộ đoạn văn đó vào trường passage của TỪNG câu hỏi thuộc phạm vi đó để khi học sinh làm bài luôn nhìn thấy đoạn văn.`;
 
@@ -156,7 +197,8 @@ export default async function handler(req, res) {
       fileBase64,
       mimeType = "application/pdf",
       fileName = "de-thi.pdf",
-      pageImages = null
+      pageImages = null,
+      previousContext = null
     } = body;
 
     const allowedImageMimes = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -198,9 +240,19 @@ export default async function handler(req, res) {
         });
       }
       allowedPages = pageNumbers;
+      let continuationHint = "";
+      if (previousContext && typeof previousContext === "object") {
+        const prevMode =
+          previousContext.mode === "answer_key" ? "ĐÁP ÁN / LỜI GIẢI (answer_key)" : "ĐỀ CÂU HỎI (questions)";
+        const prevType = previousContext.question_type || "multiple_choice";
+        const prevNum = Number.isFinite(Number(previousContext.question_number))
+          ? ` Câu ${previousContext.question_number}`
+          : "";
+        continuationHint = `\nNgữ cảnh nối tiếp từ cuối trang trước: đang ở phần ${prevMode}, dạng ${prevType}${prevNum}. Nếu đầu trang đầu tiên của lượt này là các ý a), b), c), d) hoặc lời giải tiếp nối mà không lặp lại tiêu đề "Câu ...", hãy gán đúng về câu nối tiếp đó.`;
+      }
       inputBlocks.push({
         type: "text",
-        text: `${EXTRACTION_PROMPT}\n\nLưu ý bổ sung cho lượt này: Các ảnh trên tương ứng với các trang [${pageNumbers.join(", ")}] của tệp "${fileName}". Nếu có câu hỏi bắt đầu ở cuối trang trước và tiếp nối sang trang kế tiếp trong cùng lượt này, hãy ghép thành 1 câu hoàn chỉnh.`
+        text: `${EXTRACTION_PROMPT}\n\nLưu ý bổ sung cho lượt này: Các ảnh trên tương ứng với các trang [${pageNumbers.join(", ")}] của tệp "${fileName}". Nếu có câu hỏi hoặc lời giải bắt đầu ở cuối trang trước và tiếp nối sang trang kế tiếp trong cùng lượt này, hãy ghép thành 1 mục hoàn chỉnh.${continuationHint}`
       });
     } else {
       if (!fileBase64 || typeof fileBase64 !== "string") {
@@ -309,8 +361,10 @@ export default async function handler(req, res) {
               ? detected && options.length === 4
               : detected && options.some((o) => o.is_correct);
 
+        const qNumRaw = Math.floor(Number(q.question_number));
         return {
           question_type: qType,
+          question_number: Number.isFinite(qNumRaw) && qNumRaw >= 1 ? qNumRaw : null,
           points: qType === "true_false" ? 1.0 : qType === "short_answer" ? 0.5 : 0.25,
           passage: q.passage ? String(q.passage).trim() : null,
           text: String(q.text || "").trim(),
@@ -326,6 +380,43 @@ export default async function handler(req, res) {
       })
       .filter((q) => q.text.length > 0);
 
+    const rawAnswerKey = Array.isArray(parsed?.answer_key) ? parsed.answer_key : [];
+    const answerKey = rawAnswerKey
+      .map((entry) => {
+        const qType = ["multiple_choice", "true_false", "short_answer"].includes(
+          entry?.question_type
+        )
+          ? entry.question_type
+          : null;
+        const qNum = Math.floor(Number(entry?.question_number));
+        if (!qType || !Number.isFinite(qNum) || qNum < 1) return null;
+        return {
+          question_type: qType,
+          question_number: qNum,
+          mc_answer: entry?.mc_answer ? String(entry.mc_answer).trim() : null,
+          tf_answers:
+            entry?.tf_answers && typeof entry.tf_answers === "object" ? entry.tf_answers : null,
+          short_answer: entry?.short_answer ? sanitizeShort(entry.short_answer) : null,
+          explanation: entry?.explanation ? String(entry.explanation).trim() : null
+        };
+      })
+      .filter(Boolean);
+
+    const lastContext =
+      parsed?.last_context && typeof parsed.last_context === "object"
+        ? {
+            mode: parsed.last_context.mode === "answer_key" ? "answer_key" : "questions",
+            question_type: ["multiple_choice", "true_false", "short_answer"].includes(
+              parsed.last_context.question_type
+            )
+              ? parsed.last_context.question_type
+              : "multiple_choice",
+            question_number: Number.isFinite(Number(parsed.last_context.question_number))
+              ? Math.floor(Number(parsed.last_context.question_number))
+              : null
+          }
+        : null;
+
     const stats = {
       total: questions.length,
       mc: questions.filter((q) => q.question_type === "multiple_choice").length,
@@ -337,6 +428,8 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       questions,
+      answerKey,
+      lastContext,
       stats,
       fileName,
       fileType: "pdf",

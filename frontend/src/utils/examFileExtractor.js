@@ -16,7 +16,8 @@ import {
   parsePageRangeSpec,
   chunkPageNumbers,
   formatPageRangeLabel,
-  computeImportStats
+  computeImportStats,
+  mergeAiAnswerKeyIntoQuestions
 } from "./pdfAiChunking.js";
 
 const WEB_IMAGE_MIMES = {
@@ -1146,6 +1147,9 @@ export async function parseExamFileWithAI(file, options = {}) {
       fileBase64
     });
     if (Array.isArray(data?.questions) && data.questions.length > 0) {
+      if (Array.isArray(data?.answerKey) && data.answerKey.length > 0) {
+        data.questions = mergeAiAnswerKeyIntoQuestions(data.questions, data.answerKey);
+      }
       onProgress?.({
         stage: "cropping",
         currentBatch: 1,
@@ -1172,6 +1176,8 @@ export async function parseExamFileWithAI(file, options = {}) {
   const targetPages = parsePageRangeSpec(pageRange, totalPages);
   const batches = chunkPageNumbers(targetPages, batchSize);
   const allQuestions = [];
+  const allAnswerKeys = [];
+  let previousContext = null;
   let poweredBy = "gemini-4-hydrogen";
 
   for (let bIdx = 0; bIdx < batches.length; bIdx++) {
@@ -1203,20 +1209,31 @@ export async function parseExamFileWithAI(file, options = {}) {
       percent: Math.min(85, Math.round(((bIdx + 0.45) / batches.length) * 85)),
       message: `AI đang đọc ${batchLabel} (lô ${bIdx + 1}/${batches.length}${
         allQuestions.length > 0 ? ` · đã trích ${allQuestions.length} câu` : ""
-      })…`
+      }${allAnswerKeys.length > 0 ? ` · ${allAnswerKeys.length} đáp án` : ""})…`
     });
 
     const batchData = await callParsePdfAiEndpoint(idToken, {
       fileName: file.name,
-      pageImages
+      pageImages,
+      previousContext
     });
     if (batchData?.poweredBy) poweredBy = batchData.poweredBy;
     if (Array.isArray(batchData?.questions) && batchData.questions.length > 0) {
       allQuestions.push(...batchData.questions);
     }
+    if (Array.isArray(batchData?.answerKey) && batchData.answerKey.length > 0) {
+      allAnswerKeys.push(...batchData.answerKey);
+    }
+    if (batchData?.lastContext) {
+      previousContext = batchData.lastContext;
+    }
   }
 
-  let finalQuestions = allQuestions;
+  // Đối chiếu và ghép bảng đáp án / lời giải chi tiết ở các trang cuối vào câu hỏi
+  let finalQuestions =
+    allAnswerKeys.length > 0
+      ? mergeAiAnswerKeyIntoQuestions(allQuestions, allAnswerKeys)
+      : allQuestions;
   if (finalQuestions.length > 0) {
     onProgress?.({
       stage: "cropping",
