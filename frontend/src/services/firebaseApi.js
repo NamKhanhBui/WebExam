@@ -1274,10 +1274,16 @@ export async function listBankBySubject(subject, { allowedSubjects = null } = {}
   }
   const q = query(collection(db, "question_banks"), where("subject", "==", cleanSub));
   const snap = await getDocs(q);
+  const PART_RANK = { multiple_choice: 0, true_false: 1, short_answer: 2 };
   const docs = [...snap.docs].sort((a, b) => {
-    const tA = getTimestampMs(a.data()?.created_at);
-    const tB = getTimestampMs(b.data()?.created_at);
+    const dataA = a.data();
+    const dataB = b.data();
+    const tA = getTimestampMs(dataA?.created_at);
+    const tB = getTimestampMs(dataB?.created_at);
     if (tA !== tB) return tA - tB;
+    const pA = PART_RANK[dataA?.question_type] ?? 0;
+    const pB = PART_RANK[dataB?.question_type] ?? 0;
+    if (pA !== pB) return pA - pB;
     return a.id.localeCompare(b.id);
   });
   return docs.map((d) => ({

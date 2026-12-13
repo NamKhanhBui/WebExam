@@ -5,6 +5,8 @@ import {
   formatPageRangeLabel,
   computeImportStats,
   stripLeadingQuestionPrefix,
+  isPhantomAnswerKeyQuestion,
+  filterPhantomQuestionsAndSalvageAnswers,
   normalizeMcAnswerCode,
   normalizeTfAnswerMap,
   mergeAiAnswerKeyIntoQuestions
@@ -185,7 +187,36 @@ function runTests() {
     "Câu nói nào sau đây là đúng?"
   );
 
-  console.log("pdfAiChunking.test.mjs: 8 test suites passed.");
+  // Suite 9: isPhantomAnswerKeyQuestion & filterPhantomQuestionsAndSalvageAnswers
+  const phantomSa = {
+    question_type: "short_answer",
+    question_number: 1,
+    text: "Câu 1. Phần III – Trắc nghiệm trả lời ngắn (0,5 điểm/câu; tổng 1,0 điểm)",
+    options: [],
+    short_answer: "1,08",
+    answerDetected: true
+  };
+  const realSa = {
+    question_type: "short_answer",
+    question_number: 1,
+    text: "Một nhà máy A chuyên sản xuất một loại sản phẩm...",
+    options: [],
+    short_answer: null,
+    answerDetected: false
+  };
+  assert.equal(isPhantomAnswerKeyQuestion(phantomSa), true);
+  assert.equal(isPhantomAnswerKeyQuestion(realSa), false);
+
+  const cleaned = filterPhantomQuestionsAndSalvageAnswers([realSa, phantomSa], []);
+  assert.equal(cleaned.questions.length, 1);
+  assert.equal(cleaned.answerKeys.length, 1);
+  assert.equal(cleaned.answerKeys[0].short_answer, "1,08");
+
+  const mergedSalvaged = mergeAiAnswerKeyIntoQuestions(cleaned.questions, cleaned.answerKeys);
+  assert.equal(mergedSalvaged[0].answerDetected, true);
+  assert.equal(mergedSalvaged[0].short_answer, "1,08");
+
+  console.log("pdfAiChunking.test.mjs: 9 test suites passed.");
 }
 
 runTests();

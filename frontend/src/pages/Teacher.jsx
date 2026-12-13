@@ -2141,7 +2141,7 @@ export function TeacherPanel({ token, me, refresh }) {
                       </>
                     ) : null}
                     <strong className="num">Câu {idx + 1}:</strong>{" "}
-                    <MathText text={q.text} />
+                    <MathText text={stripLeadingQuestionPrefix(q.text)} />
                   </span>
                 </label>
               );
@@ -3090,10 +3090,10 @@ export function QuestionBankManager({ token, me }) {
                             <span className="tag tag-warning">Cần bổ sung hình</span>
                           ) : null}
                         </div>
-                        <p className="question-prompt">
+                        <div className="question-prompt">
                           <strong className="num">Câu {idx + 1}:</strong>{" "}
-                          <MathText text={q.text} />
-                        </p>
+                          <MathText text={stripLeadingQuestionPrefix(q.text)} />
+                        </div>
                       </div>
                       <div className="row-wrap">
                         <button
@@ -3114,6 +3114,8 @@ export function QuestionBankManager({ token, me }) {
                         </button>
                       </div>
                     </div>
+
+                    <QuestionMedia question={q} alt={`Hình minh họa Câu ${idx + 1}`} />
 
                     {q.question_type === "short_answer" ? (
                       <div className="row-wrap">

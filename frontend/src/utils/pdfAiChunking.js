@@ -116,6 +116,98 @@ export function computeImportStats(questions = []) {
 }
 
 /**
+ * Phát hiện "câu hỏi ma" mà AI trích nhầm từ tiêu đề/dòng bảng đáp án ở trang cuối
+ * (VD: "Phần III – Trắc nghiệm trả lời ngắn (0,5 điểm/câu; tổng 1,0 điểm)" với short_answer = "1,08").
+ */
+export function isPhantomAnswerKeyQuestion(q) {
+  if (!q || typeof q !== "object") return true;
+  const rawText = String(q.text || "").trim();
+  const cleanText = stripLeadingQuestionPrefix(rawText);
+  if (!cleanText) return true;
+
+  // Tiêu đề phần / bảng đáp án / hướng dẫn chấm (không phải đề bài thực sự)
+  if (
+    cleanText.length <= 160 &&
+    /^(?:(?:\d+\.\s*)?phần\s+[ivx0-9]+|bảng\s+đáp\s+án|đáp\s+án(?:\s+và\s+lời\s+giải)?|hướng\s+dẫn\s+(?:chấm|giải)|mỗi\s+ý\s+đúng|trắc\s+nghiệm\s+(?:nhiều|đúng|trả\s+lời))/i.test(
+      cleanText
+    )
+  ) {
+    return true;
+  }
+
+  // Câu trắc nghiệm 4 lựa chọn nhưng không có nội dung phương án thực (chỉ lặp A/B/C/D hoặc rỗng)
+  if (q.question_type === "multiple_choice") {
+    const opts = Array.isArray(q.options) ? q.options : [];
+    if (
+      opts.length === 0 ||
+      opts.every((o) => !String(o?.text || "").trim() || /^[A-D]\.?$/i.test(String(o.text).trim()))
+    ) {
+      if (cleanText.length <= 80 && /(?:đáp\s+án|câu\s+\d+|phần\s+i)/i.test(rawText)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Loại bỏ các "câu hỏi ma" khỏi mảng questions, đồng thời cứu dữ liệu đáp án (nếu có)
+ * đẩy sang answerKey để vẫn ghép được vào câu hỏi thật ở các trang trước.
+ */
+export function filterPhantomQuestionsAndSalvageAnswers(questions = [], answerKeys = []) {
+  const validQuestions = [];
+  const salvagedKeys = Array.isArray(answerKeys) ? [...answerKeys] : [];
+
+  for (const q of Array.isArray(questions) ? questions : []) {
+    if (!isPhantomAnswerKeyQuestion(q)) {
+      validQuestions.push(q);
+      continue;
+    }
+    const qNum =
+      Math.floor(Number(q?.question_number)) ||
+      (() => {
+        const m = String(q?.text || "").match(/^(?:Câu|Cau)\s+(\d+)/i);
+        return m ? Number(m[1]) : NaN;
+      })();
+    if (Number.isFinite(qNum) && qNum >= 1) {
+      if (q.question_type === "short_answer" && q.short_answer) {
+        salvagedKeys.push({
+          question_type: "short_answer",
+          question_number: qNum,
+          short_answer: q.short_answer,
+          explanation: q.explanation || null
+        });
+      } else if (q.question_type === "multiple_choice" && Array.isArray(q.options)) {
+        const correctOpt = q.options.find((o) => o?.is_correct);
+        if (correctOpt?.code) {
+          salvagedKeys.push({
+            question_type: "multiple_choice",
+            question_number: qNum,
+            mc_answer: correctOpt.code,
+            explanation: q.explanation || null
+          });
+        }
+      } else if (q.question_type === "true_false" && Array.isArray(q.options) && q.options.length === 4 && q.answerDetected) {
+        const tf = {};
+        q.options.forEach((o, idx) => {
+          const code = String(o?.code || ["a", "b", "c", "d"][idx]).toLowerCase();
+          tf[code] = Boolean(o?.is_correct);
+        });
+        salvagedKeys.push({
+          question_type: "true_false",
+          question_number: qNum,
+          tf_answers: tf,
+          explanation: q.explanation || null
+        });
+      }
+    }
+  }
+
+  return { questions: validQuestions, answerKeys: salvagedKeys };
+}
+
+/**
  * Loại bỏ tiền tố đánh số câu bị lặp ở đầu nội dung câu hỏi (VD: "Câu 15. Bảng dưới đây..." -> "Bảng dưới đây...").
  * Không cắt nhầm các câu mở đầu tự nhiên như "Câu nói nào sau đây..." vì bắt buộc có số ngay sau "Câu/Bài/Question".
  */

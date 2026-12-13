@@ -48,6 +48,7 @@ import {
   TableSkeleton
 } from "../components/Feedback";
 import { MathText } from "../components/MathText";
+import { stripLeadingQuestionPrefix } from "../utils/pdfAiChunking";
 import { QuestionMedia } from "../components/QuestionMedia";
 import {
   useExamProctor,
@@ -802,9 +803,9 @@ function ReviewQuestion({ q, index, answersLocked = false }) {
               {fmtPts(q.earnedPoints)}/{fmtPts(q.maxPoints)} điểm
             </span>
           </div>
-          <p className="question-prompt">
-            <MathText text={q.text} />
-          </p>
+          <div className="question-prompt">
+            <MathText text={stripLeadingQuestionPrefix(q.text)} />
+          </div>
           <QuestionMedia question={q} alt={`Hình minh họa Câu ${index + 1}`} />
         </div>
         {statusTag}
@@ -1767,9 +1768,9 @@ export function ExamTake({ token, examId, me, onClose }) {
                       {st === "answered" ? <span className="tag tag-accent">Đã trả lời</span> : null}
                       {st === "partial" ? <span className="tag">Chưa đủ</span> : null}
                     </div>
-                    <p className="question-prompt">
-                      <MathText text={q.text} />
-                    </p>
+                    <div className="question-prompt">
+                      <MathText text={stripLeadingQuestionPrefix(q.text)} />
+                    </div>
                     <QuestionMedia question={q} alt={`Hình minh họa Câu ${i + 1}`} />
                   </div>
                   <button

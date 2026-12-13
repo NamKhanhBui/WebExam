@@ -17,7 +17,8 @@ import {
   chunkPageNumbers,
   formatPageRangeLabel,
   computeImportStats,
-  mergeAiAnswerKeyIntoQuestions
+  mergeAiAnswerKeyIntoQuestions,
+  filterPhantomQuestionsAndSalvageAnswers
 } from "./pdfAiChunking.js";
 
 const WEB_IMAGE_MIMES = {
@@ -1229,11 +1230,12 @@ export async function parseExamFileWithAI(file, options = {}) {
     }
   }
 
-  // Đối chiếu và ghép bảng đáp án / lời giải chi tiết ở các trang cuối vào câu hỏi
+  // Lọc bỏ "câu hỏi ma" sinh nhầm từ tiêu đề bảng đáp án (cứu đáp án sang answerKey) rồi ghép đáp án xuyên trang
+  const cleaned = filterPhantomQuestionsAndSalvageAnswers(allQuestions, allAnswerKeys);
   let finalQuestions =
-    allAnswerKeys.length > 0
-      ? mergeAiAnswerKeyIntoQuestions(allQuestions, allAnswerKeys)
-      : allQuestions;
+    cleaned.answerKeys.length > 0
+      ? mergeAiAnswerKeyIntoQuestions(cleaned.questions, cleaned.answerKeys)
+      : cleaned.questions;
   if (finalQuestions.length > 0) {
     onProgress?.({
       stage: "cropping",

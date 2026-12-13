@@ -383,7 +383,19 @@ export default async function handler(req, res) {
           answerSource: finalDetected ? "ai" : "missing"
         };
       })
-      .filter((q) => q.text.length > 0);
+      .filter((q) => {
+        if (!q.text) return false;
+        // Chặn câu hỏi ma sinh từ tiêu đề phần / bảng đáp án ở trang cuối
+        if (
+          q.text.length <= 160 &&
+          /^(?:(?:\d+\.\s*)?phần\s+[ivx0-9]+|bảng\s+đáp\s+án|đáp\s+án(?:\s+và\s+lời\s+giải)?|hướng\s+dẫn\s+(?:chấm|giải)|mỗi\s+ý\s+đúng|trắc\s+nghiệm\s+(?:nhiều|đúng|trả\s+lời))/i.test(
+            q.text
+          )
+        ) {
+          return false;
+        }
+        return true;
+      });
 
     const rawAnswerKey = Array.isArray(parsed?.answer_key) ? parsed.answer_key : [];
     const answerKey = rawAnswerKey
