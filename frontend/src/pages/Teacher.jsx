@@ -29,6 +29,7 @@ import {
   deleteBankQuestion
 } from "../services/firebaseApi";
 import { parseExamFile, parseExamFileWithAI } from "../utils/examFileExtractor";
+import { stripLeadingQuestionPrefix } from "../utils/pdfAiChunking";
 import { revokeQuestionsPreviewUrls } from "../utils/examFigureCropper";
 import {
   ExamUploadDropzone,
@@ -1604,7 +1605,7 @@ export function TeacherPanel({ token, me, refresh }) {
     list.map((q) => ({
       question_type: q.question_type || "multiple_choice",
       passage: q.passage ? String(q.passage).trim() : null,
-      text: (q.text || "").trim(),
+      text: stripLeadingQuestionPrefix(q.text || ""),
       options: Array.isArray(q.options) ? q.options : [],
       short_answer: q.question_type === "short_answer" ? sanitizeShortAnswer(q.short_answer || "") : null,
       explanation: q.explanation || null,
@@ -2338,7 +2339,7 @@ export function QuestionBankManager({ token, me }) {
       const payload = uploadResult.questions.map((q) => ({
         question_type: q.question_type || "multiple_choice",
         passage: q.passage ? String(q.passage).trim() : null,
-        text: (q.text || "").trim(),
+        text: stripLeadingQuestionPrefix(q.text || ""),
         options: Array.isArray(q.options) ? q.options : [],
         short_answer:
           q.question_type === "short_answer" ? sanitizeShortAnswer(q.short_answer || "") : null,

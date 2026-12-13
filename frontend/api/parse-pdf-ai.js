@@ -98,6 +98,7 @@ Quy tắc BẮT BUỘC:
    - Phần III (Trả lời ngắn): question_type = "short_answer", options = [], short_answer là đáp số tối đa 4 ký tự (VD: "7,35", "-2,5", "1990", dùng dấu phẩy thập phân kiểu Việt Nam nếu có).
    - Bỏ qua hoàn toàn các trang/mục KHÔNG phải câu hỏi trắc nghiệm GDPT 2018: Công văn giới thiệu, Cấu trúc đề, Ma trận đề, Bản đặc tả, Mục lục "NỘI DUNG ÔN TẬP", số trang chân trang, và PHẦN IV TỰ LUẬN (không có đáp án trắc nghiệm/trả lời ngắn).
    - BẮT BUỘC điền đúng question_number (số thứ tự câu trong từng phần, VD: Phần I Câu 1 -> 1, Phần II Câu 1 -> 1, Phần III Câu 1 -> 1) cho MỌI phần tử trong cả questions và answer_key để hệ thống ghép đáp án xuyên trang chính xác.
+   - KHÔNG lặp lại tiền tố đánh số "Câu 1.", "Câu 15.", "Câu 2:" ở đầu trường text (chỉ ghi nội dung đề bài; số thứ tự câu ghi vào trường question_number).
 2. Định dạng công thức Toán/Lí/Hóa chuẩn KaTeX (đặc biệt các ký hiệu MathType THPT Việt Nam):
    - Bọc MỌI công thức, ký hiệu, phân số, lũy thừa, chỉ số, căn thức, vectơ, tập hợp số, tích phân, công thức hóa học trong dấu $...$ (VD: $\\mathbb{R}$, $\\mathbb{N}$, $\\log_3(x-1)=1$, $\\overrightarrow{AB}$, $\\vec{a} = (4;-1;1)$, $\\frac{-x-3}{x-1}$, $\\sqrt[3]{x^3+3x^2-2}$, $\\text{Fe}_2\\text{O}_3$, $10^{-6}$).
    - Hệ phương trình / hàm nhiều công thức ngoặc nhọn: dùng $\\begin{cases} x+y=2 \\\\ x-y=0 \\end{cases}$.
@@ -362,12 +363,16 @@ export default async function handler(req, res) {
               : detected && options.some((o) => o.is_correct);
 
         const qNumRaw = Math.floor(Number(q.question_number));
+        const cleanText = String(q.text || "")
+          .trim()
+          .replace(/^(?:(?:Câu|Cau|Question|Bài|Bai)\s+\d+\s*(?:[:.)\-–—]+|\s+(?=[A-ZÀ-Ỹ])))\s*/i, "")
+          .trim();
         return {
           question_type: qType,
           question_number: Number.isFinite(qNumRaw) && qNumRaw >= 1 ? qNumRaw : null,
           points: qType === "true_false" ? 1.0 : qType === "short_answer" ? 0.5 : 0.25,
           passage: q.passage ? String(q.passage).trim() : null,
-          text: String(q.text || "").trim(),
+          text: cleanText,
           options,
           short_answer: shortAns,
           explanation: q.explanation ? String(q.explanation).trim() : null,

@@ -116,6 +116,18 @@ export function computeImportStats(questions = []) {
 }
 
 /**
+ * Loại bỏ tiền tố đánh số câu bị lặp ở đầu nội dung câu hỏi (VD: "Câu 15. Bảng dưới đây..." -> "Bảng dưới đây...").
+ * Không cắt nhầm các câu mở đầu tự nhiên như "Câu nói nào sau đây..." vì bắt buộc có số ngay sau "Câu/Bài/Question".
+ */
+export function stripLeadingQuestionPrefix(rawText) {
+  const s = String(rawText ?? "").trim();
+  if (!s) return "";
+  return s
+    .replace(/^(?:(?:Câu|Cau|Question|Bài|Bai)\s+\d+\s*(?:[:.)\-–—]+|\s+(?=[A-ZÀ-Ỹ])))\s*/i, "")
+    .trim();
+}
+
+/**
  * Chuẩn hóa mã đáp án Phần I (VD: "Chọn C.", "B", "d)" -> "C", "B", "D").
  */
 export function normalizeMcAnswerCode(raw) {

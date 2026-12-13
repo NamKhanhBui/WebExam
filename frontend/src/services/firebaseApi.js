@@ -21,7 +21,8 @@ import {
   orderBy,
   documentId,
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  Timestamp
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { auth, db, storage, getSecondaryAuth, isFirebaseConfigured } from "../firebase";
@@ -1254,6 +1255,16 @@ export async function listBankSubjects({ allowedSubjects = null } = {}) {
   return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
 }
 
+function getTimestampMs(val) {
+  if (!val) return 0;
+  if (typeof val?.toMillis === "function") return val.toMillis();
+  if (typeof val?.toDate === "function") return val.toDate().getTime();
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  const parsed = Date.parse(String(val));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export async function listBankBySubject(subject, { allowedSubjects = null } = {}) {
   assertReady();
   const cleanSub = String(subject || "").trim();
@@ -1263,7 +1274,13 @@ export async function listBankBySubject(subject, { allowedSubjects = null } = {}
   }
   const q = query(collection(db, "question_banks"), where("subject", "==", cleanSub));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({
+  const docs = [...snap.docs].sort((a, b) => {
+    const tA = getTimestampMs(a.data()?.created_at);
+    const tB = getTimestampMs(b.data()?.created_at);
+    if (tA !== tB) return tA - tB;
+    return a.id.localeCompare(b.id);
+  });
+  return docs.map((d) => ({
     id: d.id,
     ...normalizeQuestionDoc(d.id, d.data()),
     subject: d.data().subject,
@@ -1326,11 +1343,18 @@ export async function createBankQuestionsBatch(subject, gradeLevel, questions) {
   const list = (Array.isArray(questions) ? questions : []).filter(
     (q) => String(q?.text || "").trim().length > 0
   );
+  const baseMs = Date.now();
+  const batchSuffix = Math.random().toString(36).slice(2, 6);
   for (let i = 0; i < list.length; i += 400) {
     const batch = writeBatch(db);
-    list.slice(i, i + 400).forEach((rawQ) => {
-      const refDoc = doc(collection(db, "question_banks"));
-      batch.set(refDoc, buildBankQuestionDoc(subject, gradeLevel, rawQ, true));
+    list.slice(i, i + 400).forEach((rawQ, idx) => {
+      const globalIdx = i + idx;
+      const docId = `q_${baseMs}_${String(globalIdx).padStart(4, "0")}_${batchSuffix}`;
+      const refDoc = doc(db, "question_banks", docId);
+      const docData = buildBankQuestionDoc(subject, gradeLevel, rawQ, true);
+      // Gán mốc created_at tăng dần 1ms/câu và ID có thứ tự để bảo toàn chính xác thứ tự Câu 1 -> N khi tải lại
+      docData.created_at = Timestamp.fromMillis(baseMs + globalIdx);
+      batch.set(refDoc, docData);
     });
     await batch.commit();
   }

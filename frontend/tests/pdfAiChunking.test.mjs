@@ -4,6 +4,7 @@ import {
   chunkPageNumbers,
   formatPageRangeLabel,
   computeImportStats,
+  stripLeadingQuestionPrefix,
   normalizeMcAnswerCode,
   normalizeTfAnswerMap,
   mergeAiAnswerKeyIntoQuestions
@@ -166,7 +167,25 @@ function runTests() {
   assert.ok(mergedHaTinh[1].explanation.includes("a) Đúng") && mergedHaTinh[1].explanation.includes("c) Sai"));
   assert.equal(mergedHaTinh[2].short_answer, "750");
 
-  console.log("pdfAiChunking.test.mjs: 7 test suites passed.");
+  // Suite 8: stripLeadingQuestionPrefix
+  assert.equal(
+    stripLeadingQuestionPrefix("Câu 15. Bảng dưới đây thống kê tuổi thọ"),
+    "Bảng dưới đây thống kê tuổi thọ"
+  );
+  assert.equal(
+    stripLeadingQuestionPrefix("Câu 2: Một căn phòng dạng hình hộp chữ nhật"),
+    "Một căn phòng dạng hình hộp chữ nhật"
+  );
+  assert.equal(
+    stripLeadingQuestionPrefix("Question 3) Choose the correct answer"),
+    "Choose the correct answer"
+  );
+  assert.equal(
+    stripLeadingQuestionPrefix("Câu nói nào sau đây là đúng?"),
+    "Câu nói nào sau đây là đúng?"
+  );
+
+  console.log("pdfAiChunking.test.mjs: 8 test suites passed.");
 }
 
 runTests();
