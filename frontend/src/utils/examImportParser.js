@@ -14,9 +14,10 @@ export const STYLE_MARKERS = {
   B_END: "⟦/B⟧"
 };
 
-const ANY_MARKER_RE = /⟦\/?(?:HL|UL|CLR|B)⟧|⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧/g;
+const ANY_MARKER_RE = /⟦\/?(?:HL|UL|CLR|B)⟧|⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧|⟦MATH_WARN⟧/g;
 const IMG_TOKEN_RE = /⟦IMG:([^⟧]+)⟧/g;
 const IMG_UNSUPPORTED_TOKEN_RE = /⟦IMG_UNSUPPORTED:([^⟧]+)⟧/g;
+const MATH_WARN_MARKER = "⟦MATH_WARN⟧";
 
 export function stripStyleMarkers(input) {
   if (!input) return "";
@@ -813,14 +814,18 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
   };
 
   for (const rawLine of questionLines) {
-    // Tách marker hình minh họa trước khi xóa style marker để không bỏ sót dòng chỉ chứa ảnh
+    // Tách marker hình minh họa và cảnh báo công thức trước khi xóa style marker
     const lineImgIds = Array.from(String(rawLine || "").matchAll(IMG_TOKEN_RE)).map((m) => m[1]);
     const lineUnsupportedImgs = Array.from(
       String(rawLine || "").matchAll(IMG_UNSUPPORTED_TOKEN_RE)
     ).map((m) => m[1]);
+    const hasMathWarn = String(rawLine || "").includes(MATH_WARN_MARKER);
 
     const attachLineMedia = (targetQ) => {
       if (!targetQ) return;
+      if (hasMathWarn) {
+        targetQ.needsMathCheck = true;
+      }
       for (const imgId of lineImgIds) {
         const entry = mediaMap?.[imgId];
         if (entry?.blob && !targetQ.localImageBlob) {
@@ -836,7 +841,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
 
     const clean = stripStyleMarkers(rawLine);
     if (!clean) {
-      if (current && (lineImgIds.length > 0 || lineUnsupportedImgs.length > 0)) {
+      if (current && (lineImgIds.length > 0 || lineUnsupportedImgs.length > 0 || hasMathWarn)) {
         attachLineMedia(current);
       }
       continue;
@@ -927,7 +932,8 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
           explanationLines: [],
           localImageBlob: null,
           localPreviewUrl: null,
-          imageNote: null
+          imageNote: null,
+          needsMathCheck: false
         };
         attachLineMedia(current);
         continue;
@@ -1074,6 +1080,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
         localPreviewUrl: rq.localPreviewUrl || null,
         image_note: rq.imageNote || null,
         imageNote: rq.imageNote || null,
+        needsMathCheck: Boolean(rq.needsMathCheck),
         answerDetected: Boolean(shortAns),
         answerSource
       });
@@ -1144,6 +1151,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
         localPreviewUrl: rq.localPreviewUrl || null,
         image_note: rq.imageNote || null,
         imageNote: rq.imageNote || null,
+        needsMathCheck: Boolean(rq.needsMathCheck),
         answerDetected: answerSource !== "missing",
         answerSource
       });
@@ -1222,9 +1230,23 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
       localPreviewUrl: rq.localPreviewUrl || null,
       image_note: rq.imageNote || null,
       imageNote: rq.imageNote || null,
+      needsMathCheck: Boolean(rq.needsMathCheck),
       answerDetected: Boolean(chosenCode),
       answerSource
     });
+  }
+
+  const countInlineMath = (str) => {
+    const matches = String(str || "").match(/\$[^$]+\$/g);
+    return matches ? matches.length : 0;
+  };
+  let mathCount = 0;
+  for (const q of finalized) {
+    mathCount += countInlineMath(q.text);
+    mathCount += countInlineMath(q.explanation);
+    for (const opt of q.options || []) {
+      mathCount += countInlineMath(opt.text);
+    }
   }
 
   const stats = {
@@ -1234,7 +1256,9 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
     sa: finalized.filter((q) => q.question_type === "short_answer").length,
     detectedAnswers: finalized.filter((q) => q.answerDetected).length,
     missingAnswers: finalized.filter((q) => !q.answerDetected).length,
-    extractedFigures: finalized.filter((q) => Boolean(q.localImageBlob || q.localPreviewUrl)).length
+    extractedFigures: finalized.filter((q) => Boolean(q.localImageBlob || q.localPreviewUrl)).length,
+    mathCount,
+    mathWarnings: finalized.filter((q) => Boolean(q.needsMathCheck)).length
   };
 
   return { questions: finalized, stats };

@@ -58,8 +58,12 @@ Quy tắc BẮT BUỘC:
    - Phần I (4 lựa chọn A, B, C, D): question_type = "multiple_choice", options gồm 4 phần tử code "A", "B", "C", "D".
    - Phần II (Đúng/Sai 4 ý a, b, c, d): question_type = "true_false", options gồm 4 phần tử code "a", "b", "c", "d", is_correct = true nếu ý đó Đúng, false nếu Sai.
    - Phần III (Trả lời ngắn): question_type = "short_answer", options = [], short_answer là đáp số tối đa 4 ký tự (VD: "7,35", "-2,5", "1990", dùng dấu phẩy thập phân kiểu Việt Nam nếu có).
-2. Định dạng công thức Toán/Lí/Hóa chuẩn KaTeX:
+2. Định dạng công thức Toán/Lí/Hóa chuẩn KaTeX (đặc biệt các ký hiệu MathType THPT Việt Nam):
    - Bọc MỌI công thức, ký hiệu, phân số, lũy thừa, chỉ số, vectơ, tích phân, công thức hóa học trong dấu $...$ (VD: $\\log_3(x-1)=1$, $\\overrightarrow{AB}$, $\\frac{x^2+1}{x-1}$, $\\text{Fe}_2\\text{O}_3$, $10^{-6}$).
+   - Hệ phương trình / hàm nhiều công thức ngoặc nhọn: dùng $\\begin{cases} x+y=2 \\\\ x-y=0 \\end{cases}$.
+   - Phương trình "hoặc" ngoặc vuông đầu dòng: dùng $\\left[ \\begin{aligned} x=1 \\\\ x=2 \\end{aligned} \\right.$.
+   - Hình học & Giải tích: vectơ $\\overrightarrow{AB}$, góc $\\widehat{ABC}$, cung lượng giác $\\overset{\\frown}{AB}$, giới hạn một bên $\\lim_{x \\to 1^+}$, tích phân xác định $\\int_{a}^{b} f(x)\\,dx$.
+   - Vật lí & Hóa học: đồng vị hạt nhân $^{235}_{92}\\text{U}$, phương trình phản ứng có điều kiện $\\xrightarrow{t^\\circ,\\,\\text{xt}}$.
    - Không bỏ sót công thức nào ở cả đề bài lẫn phương án A, B, C, D, a), b), c), d).
 3. Nhận diện mọi kiểu đáp án:
    - Tự động đối chiếu dấu *, highlight/tô màu, gạch chân, khoanh tròn, chữ màu đỏ/xanh, dòng "Đáp án:", BẢNG ĐÁP ÁN riêng ở cuối tài liệu và phần HƯỚNG DẪN GIẢI / LỜI GIẢI CHI TIẾT.

@@ -188,15 +188,38 @@ function renderNode(node) {
     const chr = chrNode ? getAttr(chrNode.attrs, "m:val") : "";
     const expr = renderChildren(findChild(node, "m:e")).trim();
     if (chr === "\u20D7" || chr === "→" || chr === "\u2192") {
-      return `\\overrightarrow{${expr}}`;
+      return expr.length === 1 ? `\\vec{${expr}}` : `\\overrightarrow{${expr}}`;
     }
     if (chr === "\u0304" || chr === "\u0305" || chr === "¯") {
       return `\\overline{${expr}}`;
     }
     if (chr === "\u0302" || chr === "^") {
-      return `\\widehat{${expr}}`;
+      return expr.length === 1 ? `\\hat{${expr}}` : `\\widehat{${expr}}`;
     }
-    return `\\overrightarrow{${expr}}`;
+    if (chr === "\u0303" || chr === "~") {
+      return `\\tilde{${expr}}`;
+    }
+    return expr.length === 1 ? `\\vec{${expr}}` : `\\overrightarrow{${expr}}`;
+  }
+
+  // Ký tự gom nhóm trên/dưới <m:groupChr> (VD: \overbrace, \underbrace, \overrightarrow)
+  if (tag === "m:groupChr") {
+    const pr = findChild(node, "m:groupChrPr");
+    const chrNode = pr ? findChild(pr, "m:chr") : null;
+    const posNode = pr ? findChild(pr, "m:pos") : null;
+    const chr = chrNode ? getAttr(chrNode.attrs, "m:val") : "";
+    const pos = posNode ? getAttr(posNode.attrs, "m:val") : "bot";
+    const expr = renderChildren(findChild(node, "m:e")).trim();
+    if (chr === "→" || chr === "\u2192") return `\\overrightarrow{${expr}}`;
+    if (chr === "←" || chr === "\u2190") return `\\overleftarrow{${expr}}`;
+    if (chr === "⏞" || (chr === "{" && pos === "top")) return `\\overbrace{${expr}}`;
+    if (chr === "⏟" || (chr === "}" && pos === "bot")) return `\\underbrace{${expr}}`;
+    return expr;
+  }
+
+  // Khung bao <m:box> và <m:borderBox>
+  if (tag === "m:box" || tag === "m:borderBox") {
+    return renderChildren(findChild(node, "m:e") || node);
   }
 
   // Gạch ngang trên/dưới <m:bar>
@@ -255,10 +278,13 @@ function renderNode(node) {
     const sep = sepNode ? getAttr(sepNode.attrs, "m:val") : "|";
 
     const elems = findChildren(node, "m:e");
-    // Hệ phương trình dạng ngoặc nhọn mở { không có ngoặc đóng chứa <m:m> hoặc <m:eqArr>
+    // Hệ phương trình dạng ngoặc nhọn mở { hoặc ngoặc vuông mở [ không có ngoặc đóng
     const inner = elems.map((el) => renderChildren(el).trim()).join(` ${sep} `);
     if (beg === "{" && (!end || end === "")) {
       return `\\begin{cases} ${inner} \\end{cases}`;
+    }
+    if (beg === "[" && (!end || end === "") && inner.includes("\\\\")) {
+      return `\\left[ \\begin{aligned} ${inner} \\end{aligned} \\right.`;
     }
     const leftTex = beg === "{" ? "\\{" : beg === "" ? "." : beg;
     const rightTex = end === "}" ? "\\}" : end === "" ? "." : end;
@@ -287,11 +313,105 @@ function renderNode(node) {
 export function convertOmmlToLatex(ommlXml) {
   if (!ommlXml) return "";
   const nodes = parseXmlNodes(ommlXml);
-  const latex = nodes
+  let latex = nodes
     .map(renderNode)
     .join("")
+    .replace(
+      /(^|[^\\a-zA-Z])(sin|cos|tan|cot|arcsin|arccos|arctan|ln|log|lim|max|min)(?![a-zA-Z])/g,
+      "$1\\$2"
+    )
+    .replace(/\^\{\s*\}/g, "")
+    .replace(/_\{\s*\}/g, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!latex) return "";
   return `$${latex}$`;
+}
+
+// Tách tham số bên trong ngoặc tròn cân bằng cho Word EQ Field: VD "(a, b)" -> ["a", "b"]
+function splitBalancedArgs(argStr) {
+  const args = [];
+  let depth = 0;
+  let cur = "";
+  for (let i = 0; i < argStr.length; i++) {
+    const ch = argStr[i];
+    if (ch === "(") {
+      depth++;
+      cur += ch;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      cur += ch;
+    } else if ((ch === "," || ch === ";") && depth === 0) {
+      args.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim() || args.length > 0) args.push(cur.trim());
+  return args;
+}
+
+function parseEqExpression(expr) {
+  let out = "";
+  let i = 0;
+  const s = String(expr || "");
+
+  while (i < s.length) {
+    if (s[i] === "\\" && i + 1 < s.length) {
+      const sw = s[i + 1].toLowerCase();
+      let j = i + 2;
+      // Bỏ qua các switch phụ như \up3, \do2, \su, \in, \pr, \lc\{...
+      while (j < s.length && s[j] !== "(" && s[j] !== " " && s[j] !== "\\") j++;
+      while (j < s.length && s[j] === " ") j++;
+
+      if (j < s.length && s[j] === "(") {
+        let depth = 0;
+        let k = j;
+        for (; k < s.length; k++) {
+          if (s[k] === "(") depth++;
+          else if (s[k] === ")") {
+            depth--;
+            if (depth === 0) break;
+          }
+        }
+        const inner = s.slice(j + 1, k);
+        const args = splitBalancedArgs(inner).map((a) => parseEqExpression(a));
+
+        if (sw === "f" && args.length >= 2) {
+          out += `\\frac{${args[0]}}{${args[1]}}`;
+        } else if (sw === "r") {
+          out += args.length >= 2 && args[0] ? `\\sqrt[${args[0]}]{${args[1]}}` : `\\sqrt{${args[0] || ""}}`;
+        } else if (sw === "i" && args.length >= 3) {
+          out += `\\int_{${args[0]}}^{${args[1]}} ${args[2]}`;
+        } else if (sw === "s") {
+          const subSwitch = s.slice(i + 2, j).toLowerCase();
+          if (subSwitch.includes("up")) out += `^{${args[0] || ""}}`;
+          else if (subSwitch.includes("do")) out += `_{${args[0] || ""}}`;
+          else if (args.length >= 2) out += `_{${args[1]}}^{${args[0]}}`;
+          else out += args[0] || "";
+        } else if (sw === "b") {
+          out += `\\left(${args.join(", ")}\\right)`;
+        } else {
+          out += args.join(" ");
+        }
+        i = k + 1;
+        continue;
+      }
+    }
+    out += mapMathText(s[i]);
+    i++;
+  }
+  return out.trim();
+}
+
+/**
+ * Chuyển đổi Word Field Code `EQ` (VD: `EQ \f(x+1,x-1)`, `EQ \r(3,x)`) sang LaTeX `$...$`.
+ */
+export function convertEqFieldToLatex(instrText) {
+  const raw = String(instrText || "").trim();
+  const match = raw.match(/^EQ\s+([\s\S]+)$/i);
+  if (!match) return "";
+  const body = parseEqExpression(match[1]).replace(/\s+/g, " ").trim();
+  return body ? `$${body}$` : "";
 }

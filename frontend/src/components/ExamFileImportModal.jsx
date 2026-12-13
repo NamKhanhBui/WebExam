@@ -179,6 +179,9 @@ export function ImportedQuestionsEditor({
   onChange,
   fileName,
   sourceFile = null,
+  hasComplexMathType = false,
+  onSwitchToAi = null,
+  switchingToAi = false,
   onClear,
   onUploadImage,
   focusMissingSignal = 0,
@@ -201,17 +204,29 @@ export function ImportedQuestionsEditor({
   const extractedFigureCount = questions.filter((q) =>
     Boolean(q.localPreviewUrl || q.localImageBlob || q.image_url || q.imageUrl || q.svg_code || q.svgCode)
   ).length;
+  const mathCount = questions.reduce((acc, q) => {
+    const countIn = (s) => (String(s || "").match(/\$[^$]+\$/g) || []).length;
+    let total = countIn(q.text) + countIn(q.explanation);
+    for (const o of q.options || []) total += countIn(o.text);
+    return acc + total;
+  }, 0);
   const missingCount = questions.filter(
     (q) =>
       !q.answerDetected ||
       (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer))
   ).length;
+  const checkCount = questions.filter(
+    (q) =>
+      !q.answerDetected ||
+      (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer)) ||
+      Boolean(q.needsMathCheck)
+  ).length;
 
   useEffect(() => {
-    if (missingCount === 0 && filterMode === "missing") {
+    if (checkCount === 0 && filterMode === "missing") {
       setFilterMode("all");
     }
-  }, [missingCount, filterMode]);
+  }, [checkCount, filterMode]);
 
   useEffect(() => {
     if (focusMissingSignal > 0 && missingCount > 0) {
@@ -316,6 +331,11 @@ export function ImportedQuestionsEditor({
               Đã tách {extractedFigureCount} hình minh họa
             </span>
           ) : null}
+          {mathCount > 0 ? (
+            <span className="tag num">
+              Đã chuyển đổi {mathCount} công thức toán
+            </span>
+          ) : null}
           {missingCount > 0 ? (
             <span className="tag tag-warning num">Cần kiểm tra đáp án: {missingCount} câu</span>
           ) : (
@@ -327,8 +347,8 @@ export function ImportedQuestionsEditor({
         </div>
 
         <div className="row-wrap">
-          {missingCount > 0 ? (
-            <div className="segmented" role="group" aria-label="Lọc câu hỏi theo trạng thái đáp án">
+          {checkCount > 0 ? (
+            <div className="segmented" role="group" aria-label="Lọc câu hỏi cần kiểm tra">
               <button
                 type="button"
                 className={`seg-btn ${filterMode === "all" ? "is-active" : ""}`}
@@ -341,7 +361,7 @@ export function ImportedQuestionsEditor({
                 className={`seg-btn ${filterMode === "missing" ? "is-active" : ""}`}
                 onClick={() => setFilterMode("missing")}
               >
-                Chưa rõ đáp án ({missingCount})
+                Cần kiểm tra ({checkCount})
               </button>
             </div>
           ) : null}
@@ -354,6 +374,25 @@ export function ImportedQuestionsEditor({
         </div>
       </div>
 
+      {hasComplexMathType && sourceFile && onSwitchToAi ? (
+        <div className="upload-zone-alert" role="status">
+          <div className="row-wrap">
+            <AlertTriangleIcon size={16} />
+            <span>
+              Tệp PDF này có công thức phân số hoặc tích phân nhiều tầng xuất từ MathType. Đọc lại bằng AI nếu thấy một số ký hiệu bị rời dòng.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={switchingToAi}
+            onClick={() => onSwitchToAi(sourceFile)}
+          >
+            {switchingToAi ? "AI đang phân tích đề…" : "Đọc lại tệp này bằng AI"}
+          </button>
+        </div>
+      ) : null}
+
       {validationNotice && missingCount > 0 ? (
         <div className="field-error" role="alert">
           {validationNotice}
@@ -365,7 +404,8 @@ export function ImportedQuestionsEditor({
           const isInvalidSa =
             q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer);
           const needsAttention = !q.answerDetected || isInvalidSa;
-          if (filterMode === "missing" && !needsAttention) return null;
+          const needsCheck = needsAttention || Boolean(q.needsMathCheck);
+          if (filterMode === "missing" && !needsCheck) return null;
 
           const meta = getQuestionTypeMeta(q.question_type);
           const sourceLabel = SOURCE_LABELS[q.answerSource] || SOURCE_LABELS.missing;
@@ -397,6 +437,9 @@ export function ImportedQuestionsEditor({
                   ) : null}
                   {noteText && !hasMedia ? (
                     <span className="tag tag-warning">Cần bổ sung hình</span>
+                  ) : null}
+                  {q.needsMathCheck ? (
+                    <span className="tag tag-warning">Cần kiểm tra lại công thức</span>
                   ) : null}
                   <span className={`tag ${needsAttention ? "tag-warning" : "tag-success"}`}>
                     {isInvalidSa ? "Nhập đáp số Phần III (tối đa 4 ký tự)" : sourceLabel}
@@ -657,13 +700,97 @@ export function ImportedQuestionsEditor({
               ) : q.question_type === "true_false" ? (
                 <div className="tf-list">
                   {(q.options || []).map((opt, oIdx) => (
-                    <div key={opt.code || oIdx} className="tf-row">
-                      <div className="tf-statement">
+                    <div key={opt.code || oIdx} className="stack-sm">
+                      <div className="tf-row">
+                        <div className="tf-statement">
+                          <span className="option-keycap">{opt.code}</span>
+                          <input
+                            type="text"
+                            className="field-input"
+                            aria-label={`Nội dung ý ${opt.code}`}
+                            value={opt.text}
+                            onChange={(e) =>
+                              updateAt(idx, (cur) => ({
+                                ...cur,
+                                options: cur.options.map((o, k) =>
+                                  k === oIdx ? { ...o, text: e.target.value } : o
+                                )
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="tf-controls">
+                          <button
+                            type="button"
+                            className={`tf-choice ${opt.is_correct ? "is-true-selected" : ""}`}
+                            onClick={() =>
+                              updateAt(idx, (cur) => ({
+                                ...cur,
+                                answerDetected: true,
+                                answerSource: "manual",
+                                options: cur.options.map((o, k) =>
+                                  k === oIdx ? { ...o, is_correct: true } : o
+                                )
+                              }))
+                            }
+                          >
+                            Đúng
+                          </button>
+                          <button
+                            type="button"
+                            className={`tf-choice ${!opt.is_correct ? "is-false-selected" : ""}`}
+                            onClick={() =>
+                              updateAt(idx, (cur) => ({
+                                ...cur,
+                                answerDetected: true,
+                                answerSource: "manual",
+                                options: cur.options.map((o, k) =>
+                                  k === oIdx ? { ...o, is_correct: false } : o
+                                )
+                              }))
+                            }
+                          >
+                            Sai
+                          </button>
+                        </div>
+                      </div>
+                      {/[$\\]/.test(opt.text || "") ? (
+                        <div className="math-preview-box">
+                          <MathText text={opt.text} />
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="split-equal">
+                  {(q.options || []).map((opt, oIdx) => (
+                    <div key={opt.code || oIdx} className="stack-sm">
+                      <div
+                        className={`option-row option-review ${opt.is_correct ? "is-correct" : ""}`}
+                      >
+                        <input
+                          type="radio"
+                          name={`imp-mc-correct-${idx}`}
+                          checked={Boolean(opt.is_correct)}
+                          onChange={() =>
+                            updateAt(idx, (cur) => ({
+                              ...cur,
+                              answerDetected: true,
+                              answerSource: "manual",
+                              options: cur.options.map((o, k) => ({
+                                ...o,
+                                is_correct: k === oIdx
+                              }))
+                            }))
+                          }
+                          aria-label={`Chọn ${opt.code} làm đáp án đúng`}
+                        />
                         <span className="option-keycap">{opt.code}</span>
                         <input
                           type="text"
                           className="field-input"
-                          aria-label={`Nội dung ý ${opt.code}`}
+                          aria-label={`Phương án ${opt.code}`}
                           value={opt.text}
                           onChange={(e) =>
                             updateAt(idx, (cur) => ({
@@ -675,82 +802,11 @@ export function ImportedQuestionsEditor({
                           }
                         />
                       </div>
-                      <div className="tf-controls">
-                        <button
-                          type="button"
-                          className={`tf-choice ${opt.is_correct ? "is-true-selected" : ""}`}
-                          onClick={() =>
-                            updateAt(idx, (cur) => ({
-                              ...cur,
-                              answerDetected: true,
-                              answerSource: "manual",
-                              options: cur.options.map((o, k) =>
-                                k === oIdx ? { ...o, is_correct: true } : o
-                              )
-                            }))
-                          }
-                        >
-                          Đúng
-                        </button>
-                        <button
-                          type="button"
-                          className={`tf-choice ${!opt.is_correct ? "is-false-selected" : ""}`}
-                          onClick={() =>
-                            updateAt(idx, (cur) => ({
-                              ...cur,
-                              answerDetected: true,
-                              answerSource: "manual",
-                              options: cur.options.map((o, k) =>
-                                k === oIdx ? { ...o, is_correct: false } : o
-                              )
-                            }))
-                          }
-                        >
-                          Sai
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="split-equal">
-                  {(q.options || []).map((opt, oIdx) => (
-                    <div
-                      key={opt.code || oIdx}
-                      className={`option-row option-review ${opt.is_correct ? "is-correct" : ""}`}
-                    >
-                      <input
-                        type="radio"
-                        name={`imp-mc-correct-${idx}`}
-                        checked={Boolean(opt.is_correct)}
-                        onChange={() =>
-                          updateAt(idx, (cur) => ({
-                            ...cur,
-                            answerDetected: true,
-                            answerSource: "manual",
-                            options: cur.options.map((o, k) => ({
-                              ...o,
-                              is_correct: k === oIdx
-                            }))
-                          }))
-                        }
-                        aria-label={`Chọn ${opt.code} làm đáp án đúng`}
-                      />
-                      <span className="option-keycap">{opt.code}</span>
-                      <input
-                        type="text"
-                        className="field-input"
-                        aria-label={`Phương án ${opt.code}`}
-                        value={opt.text}
-                        onChange={(e) =>
-                          updateAt(idx, (cur) => ({
-                            ...cur,
-                            options: cur.options.map((o, k) =>
-                              k === oIdx ? { ...o, text: e.target.value } : o
-                            )
-                          }))
-                        }
-                      />
+                      {/[$\\]/.test(opt.text || "") ? (
+                        <div className="math-preview-box">
+                          <MathText text={opt.text} />
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -801,6 +857,9 @@ export function ExamFileImportModal({
   open,
   fileName,
   sourceFile = null,
+  hasComplexMathType = false,
+  onSwitchToAi = null,
+  switchingToAi = false,
   questions,
   onChangeQuestions,
   onConfirm,
@@ -958,6 +1017,9 @@ export function ExamFileImportModal({
             onChange={onChangeQuestions}
             fileName={fileName}
             sourceFile={sourceFile}
+            hasComplexMathType={hasComplexMathType}
+            onSwitchToAi={onSwitchToAi}
+            switchingToAi={switchingToAi}
             onUploadImage={onUploadImage}
             focusMissingSignal={focusMissingSignal}
             validationNotice={validationNotice}

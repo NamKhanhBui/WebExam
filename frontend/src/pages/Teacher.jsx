@@ -1449,6 +1449,7 @@ export function TeacherPanel({ token, me, refresh }) {
   const [importedQuestions, setImportedQuestions] = useState([]);
   const [importedFileName, setImportedFileName] = useState("");
   const [importedSourceFile, setImportedSourceFile] = useState(null);
+  const [importedComplexMathPdf, setImportedComplexMathPdf] = useState(false);
   const [savingStatusText, setSavingStatusText] = useState("");
   const [parsingMode, setParsingMode] = useState(null);
   const [scannedPdfFile, setScannedPdfFile] = useState(null);
@@ -1552,6 +1553,7 @@ export function TeacherPanel({ token, me, refresh }) {
       setImportedQuestions(result.questions);
       setImportedFileName(result.fileName);
       setImportedSourceFile(file);
+      setImportedComplexMathPdf(!useAi && Boolean(result.pdfMeta?.hasComplexMathType));
       if (!form.title.trim()) {
         const baseTitle = file.name
           .replace(/\.(docx|pdf|png|jpe?g|webp)$/i, "")
@@ -1983,6 +1985,9 @@ export function TeacherPanel({ token, me, refresh }) {
               onChange={setImportedQuestions}
               fileName={importedFileName}
               sourceFile={importedSourceFile}
+              hasComplexMathType={importedComplexMathPdf}
+              onSwitchToAi={(f) => handleExamFileSelected(f, true)}
+              switchingToAi={parsingMode === "ai"}
               onUploadImage={uploadBankImageToStorage}
               focusMissingSignal={focusMissingSignal}
               validationNotice={importValidationNotice}
@@ -1991,6 +1996,7 @@ export function TeacherPanel({ token, me, refresh }) {
                 setImportedQuestions([]);
                 setImportedFileName("");
                 setImportedSourceFile(null);
+                setImportedComplexMathPdf(false);
                 setImportValidationNotice("");
               }}
             />
@@ -2163,6 +2169,7 @@ export function QuestionBankManager({ token, me }) {
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewFileName, setPreviewFileName] = useState("");
   const [previewSourceFile, setPreviewSourceFile] = useState(null);
+  const [previewComplexMathPdf, setPreviewComplexMathPdf] = useState(false);
   const [previewQuestions, setPreviewQuestions] = useState([]);
   const [savingImport, setSavingImport] = useState(false);
   const [savingImportLabel, setSavingImportLabel] = useState("");
@@ -2253,6 +2260,7 @@ export function QuestionBankManager({ token, me }) {
       revokeQuestionsPreviewUrls(previewQuestions);
       setPreviewFileName(result.fileName);
       setPreviewSourceFile(file);
+      setPreviewComplexMathPdf(!useAi && Boolean(result.pdfMeta?.hasComplexMathType));
       setPreviewQuestions(result.questions);
       setPreviewModalOpen(true);
     } catch (err) {
@@ -2928,6 +2936,9 @@ export function QuestionBankManager({ token, me }) {
             open={previewModalOpen}
             fileName={previewFileName}
             sourceFile={previewSourceFile}
+            hasComplexMathType={previewComplexMathPdf}
+            onSwitchToAi={(f) => handleBankFileSelected(f, true)}
+            switchingToAi={parsingImportMode === "ai"}
             questions={previewQuestions}
             onChangeQuestions={setPreviewQuestions}
             onConfirm={handleConfirmBankImport}
@@ -2938,6 +2949,7 @@ export function QuestionBankManager({ token, me }) {
                 setPreviewQuestions([]);
                 setPreviewFileName("");
                 setPreviewSourceFile(null);
+                setPreviewComplexMathPdf(false);
                 setModalValidationNotice("");
                 setModalSubjectError("");
               }

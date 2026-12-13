@@ -1,7 +1,12 @@
 import JSZip from "jszip";
 import * as mammoth from "mammoth";
 import { parseExamDocument, STYLE_MARKERS } from "./examImportParser.js";
-import { convertOmmlToLatex } from "./ommlToLatex.js";
+import { convertOmmlToLatex, convertEqFieldToLatex } from "./ommlToLatex.js";
+import { convertMtefOleToLatex } from "./mtefToLatex.js";
+import {
+  mergePdfSuperscriptsAndSubscripts,
+  detectComplexMathTypePdf
+} from "./pdfMathNormalizer.js";
 import { autoCropFiguresFromFile } from "./examFigureCropper.js";
 
 const WEB_IMAGE_MIMES = {
@@ -202,10 +207,10 @@ function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null)
   }
 
   let result = "";
-  // Quét tuần tự theo đúng thứ tự xuất hiện của <m:oMath>, <w:hyperlink> và <w:r> trong đoạn văn
+  // Quét tuần tự theo đúng thứ tự xuất hiện của <m:oMath>, <w:fldSimple>, <w:hyperlink> và <w:r> trong đoạn văn
   // (bỏ qua <w:r> nằm bên trong <m:oMath> hoặc <w:hyperlink> vì chúng đã được xử lý trong nhánh tương ứng)
   const tokenRe =
-    /<m:oMath\b[^>]*>[\s\S]*?<\/m:oMath>|<w:hyperlink\b[^>]*>([\s\S]*?)<\/w:hyperlink>|<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
+    /<m:oMath\b[^>]*>[\s\S]*?<\/m:oMath>|<w:fldSimple\b[^>]*w:instr="([^"]+)"[^>]*>[\s\S]*?<\/w:fldSimple>|<w:hyperlink\b[^>]*>([\s\S]*?)<\/w:hyperlink>|<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
   let rm;
 
   const processSingleRun = (rBody) => {
@@ -228,11 +233,42 @@ function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null)
     const hasBold = !bDisable && /<w:b(?:\s+[^>]*)?\/?>/.test(rPr);
 
     let runText = "";
-    const innerTokenRe = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>/g;
+    const strippedObjects = [];
+
+    // Quét tuần tự theo đúng thứ tự trái-sang-phải bên trong <w:r>:
+    // <w:object> (MathType OLE), <w:instrText> (EQ field), <w:t>, <w:tab/>, <w:br/>
+    const innerTokenRe =
+      /<w:object\b[^>]*>([\s\S]*?)<\/w:object>|<w:instrText(?:\s+[^>]*)?>([\s\S]*?)<\/w:instrText>|<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>/g;
     let tm;
     while ((tm = innerTokenRe.exec(rBody)) !== null) {
       if (tm[1] !== undefined) {
-        runText += decodeXmlEntities(tm[1]);
+        const oleMatch = tm[1].match(/<o:OLEObject\b([^>]+)\/?>/i);
+        if (oleMatch) {
+          const attrs = oleMatch[1];
+          const rIdMatch = attrs.match(/\br:id="([^"]+)"/i);
+          const progIdMatch = attrs.match(/\bProgID="([^"]+)"/i);
+          const rId = rIdMatch ? rIdMatch[1] : "";
+          const isEqProg = progIdMatch ? /Equation|MathType/i.test(progIdMatch[1]) : false;
+          const oleEntry = rId ? mediaCtx?.oleMathMap?.get(rId) : null;
+          if (oleEntry || isEqProg) {
+            if (oleEntry?.latex) {
+              runText += ` ${oleEntry.latex} `;
+              if (mediaCtx) mediaCtx.mathCount = (mediaCtx.mathCount || 0) + 1;
+            }
+            if (!oleEntry || oleEntry.partial) {
+              runText += " ⟦MATH_WARN⟧ ";
+            }
+            strippedObjects.push(tm[0]);
+          }
+        }
+      } else if (tm[2] !== undefined) {
+        const eqTex = convertEqFieldToLatex(decodeXmlEntities(tm[2]));
+        if (eqTex) {
+          runText += ` ${eqTex} `;
+          if (mediaCtx) mediaCtx.mathCount = (mediaCtx.mathCount || 0) + 1;
+        }
+      } else if (tm[3] !== undefined) {
+        runText += decodeXmlEntities(tm[3]);
       } else if (tm[0].startsWith("<w:tab")) {
         runText += "   ";
       } else {
@@ -240,7 +276,12 @@ function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null)
       }
     }
 
-    const imageMarkers = extractImageMarkersFromRun(rBody, mediaCtx);
+    let bodyForImages = rBody;
+    for (const objXml of strippedObjects) {
+      bodyForImages = bodyForImages.replace(objXml, "");
+    }
+
+    const imageMarkers = extractImageMarkersFromRun(bodyForImages, mediaCtx);
     if (!runText && !imageMarkers) return "";
     if (!runText.trim()) return `${runText}${imageMarkers}`;
 
@@ -257,6 +298,7 @@ function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null)
     if (rm[0].startsWith("<m:oMath")) {
       const latex = convertOmmlToLatex(rm[0]);
       if (latex) {
+        if (mediaCtx) mediaCtx.mathCount = (mediaCtx.mathCount || 0) + 1;
         const hasMathHl =
           paraHighlight ||
           /<w:highlight\b[^>]*w:val="(?!none|white)[^"]+"/i.test(rm[0]) ||
@@ -266,25 +308,33 @@ function extractParagraphRuns(pXml, inheritedHighlight = false, mediaCtx = null)
           : latex;
       }
     } else if (rm[1] !== undefined) {
-      const innerRe = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
-      let im;
-      while ((im = innerRe.exec(rm[1])) !== null) {
-        result += processSingleRun(im[1]);
+      const eqTex = convertEqFieldToLatex(decodeXmlEntities(rm[1]));
+      if (eqTex) {
+        if (mediaCtx) mediaCtx.mathCount = (mediaCtx.mathCount || 0) + 1;
+        result += ` ${eqTex} `;
       }
     } else if (rm[2] !== undefined) {
-      result += processSingleRun(rm[2]);
+      const innerRe = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
+      let im;
+      while ((im = innerRe.exec(rm[2])) !== null) {
+        result += processSingleRun(im[1]);
+      }
+    } else if (rm[3] !== undefined) {
+      result += processSingleRun(rm[3]);
     }
   }
 
   return result;
 }
 
-export function extractDocxXmlContent(documentXml, { relsMap = null } = {}) {
+export function extractDocxXmlContent(documentXml, { relsMap = null, oleMathMap = null } = {}) {
   const lines = [];
   const tables = [];
   const mediaCtx = {
     relsMap: relsMap instanceof Map ? relsMap : new Map(),
-    mediaRefs: []
+    oleMathMap: oleMathMap instanceof Map ? oleMathMap : new Map(),
+    mediaRefs: [],
+    mathCount: 0
   };
 
   const bodyMatch = documentXml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/);
@@ -414,7 +464,7 @@ export function extractDocxXmlContent(documentXml, { relsMap = null } = {}) {
     }
   }
 
-  return { lines, tables, mediaRefs: mediaCtx.mediaRefs };
+  return { lines, tables, mediaRefs: mediaCtx.mediaRefs, mathCount: mediaCtx.mathCount };
 }
 
 export async function extractFromDocxBuffer(arrayBuffer) {
@@ -428,7 +478,25 @@ export async function extractFromDocxBuffer(arrayBuffer) {
           Promise.resolve("")
       ]);
       const relsMap = parseDocxRelsMap(relsXml);
-      const extracted = extractDocxXmlContent(xml, { relsMap });
+
+      // Giải mã trước toàn bộ công thức MathType OLE (word/embeddings/*.bin) được tham chiếu trong document
+      const oleMathMap = new Map();
+      for (const [rId, targetPath] of relsMap.entries()) {
+        if (!/word\/embeddings\/.+\.bin$/i.test(targetPath)) continue;
+        const oleEntry = zip.file(targetPath);
+        if (!oleEntry) continue;
+        try {
+          const oleBytes = await oleEntry.async("uint8array");
+          const decoded = convertMtefOleToLatex(oleBytes);
+          if (decoded.latex || decoded.partial) {
+            oleMathMap.set(rId, decoded);
+          }
+        } catch {
+          oleMathMap.set(rId, { latex: "", partial: true });
+        }
+      }
+
+      const extracted = extractDocxXmlContent(xml, { relsMap, oleMathMap });
       if (extracted.lines.length > 0) {
         const mediaMap = {};
         const canCreateObjectUrl =
@@ -456,7 +524,8 @@ export async function extractFromDocxBuffer(arrayBuffer) {
         return {
           lines: extracted.lines,
           tables: extracted.tables,
-          mediaMap
+          mediaMap,
+          mathCount: extracted.mathCount || 0
         };
       }
     }
@@ -469,7 +538,7 @@ export async function extractFromDocxBuffer(arrayBuffer) {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  return { lines: rawLines, tables: [], mediaMap: {} };
+  return { lines: rawLines, tables: [], mediaMap: {}, mathCount: 0 };
 }
 
 function multiplyMatrix(m1, m2) {
@@ -694,6 +763,7 @@ export async function extractFromPdfBuffer(arrayBuffer) {
   const lines = [];
   let scannedPages = 0;
   let textPages = 0;
+  let totalPuaSymbols = 0;
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
@@ -763,14 +833,22 @@ export async function extractFromPdfBuffer(arrayBuffer) {
     }
     textPages++;
 
+    for (const it of items) {
+      const puaHits = String(it.str || "").match(/[\uF020-\uF0FF]/g);
+      if (puaHits) totalPuaSymbols += puaHits.length;
+    }
+
+    // Chuẩn hóa ký tự Symbol/MT Extra (PUA) và ghép số mũ/chỉ số dưới theo tọa độ trước khi gom dòng
+    const mergedItems = mergePdfSuperscriptsAndSubscripts(items);
+
     // Gom các text item nằm trên cùng một dòng theo tọa độ Y (sai số ~3.8pt cho chỉ số trên/dưới nhỏ)
-    items.sort((a, b) => {
+    mergedItems.sort((a, b) => {
       if (Math.abs(b.y - a.y) > 3.8) return b.y - a.y;
       return a.x - b.x;
     });
 
     const rowClusters = [];
-    for (const it of items) {
+    for (const it of mergedItems) {
       const lastCluster = rowClusters[rowClusters.length - 1];
       if (!lastCluster || Math.abs(lastCluster.y - it.y) > 3.8) {
         rowClusters.push({ y: it.y, items: [it] });
@@ -818,13 +896,16 @@ export async function extractFromPdfBuffer(arrayBuffer) {
     }
   }
 
+  const hasComplexMathType = detectComplexMathTypePdf(lines, { puaCount: totalPuaSymbols });
+
   return {
     lines,
     tables: [],
     pdfMeta: {
       totalPages: pdf.numPages,
       textPages,
-      scannedPages
+      scannedPages,
+      hasComplexMathType
     }
   };
 }
