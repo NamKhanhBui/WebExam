@@ -211,7 +211,33 @@ async function runTests() {
     assert.equal(res.latex, "$\\int_{0}^{1} x dx$");
   }
 
-  // 1f. Word EQ Field Code
+  // 1f. Real MathType 6/7 preamble: EQN_PREFS (18) + FONT_DEF (17) + ENCODING_DEF (19) + FUTURE (100) + LINE
+  {
+    const eqnPrefs = [
+      18, 0x00, // EQN_PREFS, options=0
+      1, 0x2f, // sizes: count=1, 1 dimension terminated by 0xF
+      1, 0x1f, // spaces: count=1, 1 dimension terminated by 0xF
+      2, 1, 0x00, 0 // styles: count=2 (style0: fontIdx=1, charStyle=0; style1: fontIdx=0)
+    ];
+    const fontDef = [17, 1, ...Array.from("Times New Roman").map((c) => c.charCodeAt(0)), 0];
+    const encDef = [19, ...Array.from("MTCode").map((c) => c.charCodeAt(0)), 0];
+    const futureRec = [100, 4, 0x01, 0x02, 0x03, 0x04]; // FUTURE record tag=100, len=4
+    const mtef = Uint8Array.from([
+      ...mtefHeaderV5(),
+      ...eqnPrefs,
+      ...fontDef,
+      ...encDef,
+      ...futureRec,
+      ...mtefLine(mtefText("x=4")),
+      0
+    ]);
+    const ole = buildOle2WithEquationNative(wrapInEqnOleHeader(mtef));
+    const res = convertMtefOleToLatex(ole);
+    assert.equal(res.partial, false);
+    assert.equal(res.latex, "$x=4$");
+  }
+
+  // 1g. Word EQ Field Code
   assert.equal(convertEqFieldToLatex("EQ \\f(x+1,x-1)"), "$\\frac{x+1}{x-1}$");
   assert.equal(convertEqFieldToLatex("EQ \\r(3,2x-1)"), "$\\sqrt[3]{2x-1}$");
 

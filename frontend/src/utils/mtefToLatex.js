@@ -696,8 +696,13 @@ class MtefReader {
 
     while (!this.eof() && guard++ < 4000) {
       const tag = this.readU8();
-      const isFuture = this.mtefVer >= 5 && Boolean(tag & 0x80);
-      const recType = this.mtefVer >= 5 ? tag & 0x7f : tag & 0x0f;
+      // MTEF 5 FUTURE records (tag >= 100): followed by unsigned int byte length to skip cleanly
+      if (this.mtefVer >= 5 && tag >= 100) {
+        const skipLen = this.readUnsignedInt();
+        this.pos = Math.min(this.bytes.length, this.pos + skipLen);
+        continue;
+      }
+      const recType = this.mtefVer >= 5 ? tag : tag & 0x0f;
 
       if (recType === 0) break; // END
 
@@ -836,9 +841,6 @@ class MtefReader {
       } else if (recType === 19) {
         // ENCODING_DEF
         this.readNullTerminatedString();
-      } else if (isFuture) {
-        this.partial = true;
-        break;
       } else {
         this.partial = true;
         break;
