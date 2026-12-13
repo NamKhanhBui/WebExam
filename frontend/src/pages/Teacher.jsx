@@ -1665,15 +1665,18 @@ export function TeacherPanel({ token, me, refresh }) {
       });
 
       let qs;
+      let failedImages = 0;
       if (sourceMode === "file") {
-        const withUploadedImages = await uploadImportedQuestionImages(importedQuestions, {
+        const uploadResult = await uploadImportedQuestionImages(importedQuestions, {
           target: "exam",
           examId: res.id,
+          continueOnError: true,
           onProgress: ({ uploaded, total }) =>
             setSavingStatusText(`Đang tải ảnh minh họa (${uploaded}/${total})…`)
         });
+        failedImages = uploadResult.failedCount || 0;
         setSavingStatusText("Đang lưu câu hỏi đề thi…");
-        qs = sanitizeImportedPayload(withUploadedImages);
+        qs = sanitizeImportedPayload(uploadResult.questions);
       } else {
         qs = bank.filter((q) => selected.includes(q.id));
       }
@@ -1686,7 +1689,13 @@ export function TeacherPanel({ token, me, refresh }) {
       }
 
       revokeQuestionsPreviewUrls(importedQuestions);
-      toast.success("Đã phát hành đề thi.");
+      if (failedImages > 0) {
+        toast.warning(
+          `Đã phát hành đề thi nhưng chưa tải được ${failedImages} hình minh họa do kho lưu trữ ảnh chưa được kích hoạt. Liên hệ Quản trị viên để bật Firebase Storage.`
+        );
+      } else {
+        toast.success("Đã phát hành đề thi.");
+      }
       refresh();
     } catch (err) {
       toast.error(err?.message || "Không thể phát hành đề thi. Kiểm tra kết nối và thử lại.");
@@ -2290,13 +2299,14 @@ export function QuestionBankManager({ token, me }) {
     setSavingImport(true);
     setSavingImportLabel("Đang chuẩn bị dữ liệu…");
     try {
-      const withUploadedImages = await uploadImportedQuestionImages(previewQuestions, {
+      const uploadResult = await uploadImportedQuestionImages(previewQuestions, {
         target: "bank",
+        continueOnError: true,
         onProgress: ({ uploaded, total }) =>
           setSavingImportLabel(`Đang tải ảnh minh họa (${uploaded}/${total})…`)
       });
       setSavingImportLabel("Đang lưu vào Ngân hàng câu hỏi…");
-      const payload = withUploadedImages.map((q) => ({
+      const payload = uploadResult.questions.map((q) => ({
         question_type: q.question_type || "multiple_choice",
         passage: q.passage ? String(q.passage).trim() : null,
         text: (q.text || "").trim(),
@@ -2311,7 +2321,13 @@ export function QuestionBankManager({ token, me }) {
 
       await createBankQuestionsBatch(sub, gradeLevel, payload);
       revokeQuestionsPreviewUrls(previewQuestions);
-      toast.success(`Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
+      if (uploadResult.failedCount > 0) {
+        toast.warning(
+          `Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}, nhưng chưa tải được ${uploadResult.failedCount} hình minh họa do kho lưu trữ ảnh chưa được kích hoạt.`
+        );
+      } else {
+        toast.success(`Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
+      }
       setPreviewModalOpen(false);
       setPreviewQuestions([]);
       setPreviewFileName("");

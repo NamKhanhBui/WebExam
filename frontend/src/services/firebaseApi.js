@@ -943,6 +943,20 @@ export async function deleteExam(examId) {
 
 // --- 3. FIREBASE STORAGE: UPLOAD HÌNH ẢNH (CTRL + V HOẶC CHỌN FILE) ---
 
+function formatStorageError(err) {
+  const code = String(err?.code || "");
+  if (code === "storage/unauthorized" || code === "storage/unauthenticated") {
+    return "Chưa có quyền tải ảnh lên kho lưu trữ. Kiểm tra quy tắc Firebase Storage (storage.rules) và thử lại.";
+  }
+  if (code === "storage/quota-exceeded") {
+    return "Kho lưu trữ ảnh đã hết dung lượng. Liên hệ Quản trị viên để kiểm tra gói Firebase.";
+  }
+  if (code === "storage/bucket-not-found" || code === "storage/project-not-found" || code === "storage/unknown") {
+    return "Kho lưu trữ ảnh (Firebase Storage) chưa được bật hoặc chưa xuất bản storage.rules trên dự án Firebase.";
+  }
+  return "Chưa thể tải ảnh minh họa lên máy chủ lưu trữ. Kiểm tra kết nối và cấu hình Firebase Storage.";
+}
+
 export async function uploadQuestionImageToStorage(examId, qId, file) {
   assertReady();
   if (!file || !String(file.type || "").startsWith("image/")) {
@@ -953,15 +967,19 @@ export async function uploadQuestionImageToStorage(examId, qId, file) {
   }
   const ext = (file.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
   const storageRef = ref(storage, `exam-images/${examId}/${qId}_${Date.now()}.${ext}`);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  const downloadUrl = await getDownloadURL(storageRef);
+  try {
+    await uploadBytes(storageRef, file, { contentType: file.type });
+    const downloadUrl = await getDownloadURL(storageRef);
 
-  await updateDoc(doc(db, "exams", examId, "questions", qId), {
-    imageUrl: downloadUrl,
-    image_url: downloadUrl,
-    updated_at: serverTimestamp()
-  });
-  return downloadUrl;
+    await updateDoc(doc(db, "exams", examId, "questions", qId), {
+      imageUrl: downloadUrl,
+      image_url: downloadUrl,
+      updated_at: serverTimestamp()
+    });
+    return downloadUrl;
+  } catch (err) {
+    throw new Error(formatStorageError(err));
+  }
 }
 
 export async function uploadBankImageToStorage(file) {
@@ -975,8 +993,12 @@ export async function uploadBankImageToStorage(file) {
   const ext = (file.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
   const uid = auth.currentUser?.uid || "anonymous";
   const storageRef = ref(storage, `bank-images/${uid}_${Date.now()}.${ext}`);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  return getDownloadURL(storageRef);
+  try {
+    await uploadBytes(storageRef, file, { contentType: file.type });
+    return await getDownloadURL(storageRef);
+  } catch (err) {
+    throw new Error(formatStorageError(err));
+  }
 }
 
 const MAX_AUTO_IMAGE_BYTES = 1.5 * 1024 * 1024;
@@ -1027,7 +1049,7 @@ async function compressImageBlobIfNeeded(blob) {
  */
 export async function uploadImportedQuestionImages(
   questions = [],
-  { target = "bank", examId = "", onProgress } = {}
+  { target = "bank", examId = "", onProgress, continueOnError = true } = {}
 ) {
   assertReady();
   const list = Array.isArray(questions) ? questions.map((q) => ({ ...q })) : [];
@@ -1039,51 +1061,93 @@ export async function uploadImportedQuestionImages(
     }
   });
 
-  if (pendingIndices.length === 0) return list;
+  if (pendingIndices.length === 0) {
+    return { questions: list, uploadedCount: 0, failedCount: 0, errorMessage: "" };
+  }
 
   const uid = auth.currentUser?.uid || "anonymous";
   const total = pendingIndices.length;
   let uploaded = 0;
+  let failed = 0;
+  let firstErrorMsg = "";
+  let fatalStorageAbort = false;
   let cursor = 0;
   const CONCURRENCY = 4;
+
+  const FATAL_STORAGE_CODES = new Set([
+    "storage/unknown",
+    "storage/unauthorized",
+    "storage/unauthenticated",
+    "storage/bucket-not-found",
+    "storage/project-not-found"
+  ]);
 
   const worker = async () => {
     while (cursor < pendingIndices.length) {
       const idx = pendingIndices[cursor++];
       const q = list[idx];
-      const finalBlob = await compressImageBlobIfNeeded(q.localImageBlob);
-      const mime = String(finalBlob.type || "image/png");
-      let ext = "png";
-      if (mime.includes("webp")) ext = "webp";
-      else if (mime.includes("jpeg") || mime.includes("jpg")) ext = "jpg";
-      else if (mime.includes("gif")) ext = "gif";
-      else if (mime.includes("svg")) ext = "svg";
+      if (fatalStorageAbort) {
+        failed += 1;
+        list[idx] = { ...q, localImageBlob: null };
+        continue;
+      }
 
-      const path =
-        target === "exam" && examId
-          ? `exam-images/${examId}/q_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
-          : `bank-images/${uid}_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+      try {
+        const finalBlob = await compressImageBlobIfNeeded(q.localImageBlob);
+        const mime = String(finalBlob.type || "image/png");
+        let ext = "png";
+        if (mime.includes("webp")) ext = "webp";
+        else if (mime.includes("jpeg") || mime.includes("jpg")) ext = "jpg";
+        else if (mime.includes("gif")) ext = "gif";
+        else if (mime.includes("svg")) ext = "svg";
 
-      const storageRef = ref(storage, path);
-      await uploadBytes(storageRef, finalBlob, { contentType: mime });
-      const downloadUrl = await getDownloadURL(storageRef);
+        const path =
+          target === "exam" && examId
+            ? `exam-images/${examId}/q_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
+            : `bank-images/${uid}_${idx + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
 
-      list[idx] = {
-        ...q,
-        imageUrl: downloadUrl,
-        image_url: downloadUrl,
-        localImageBlob: null
-      };
-      uploaded += 1;
-      if (typeof onProgress === "function") {
-        onProgress({ uploaded, total });
+        const storageRef = ref(storage, path);
+        await uploadBytes(storageRef, finalBlob, { contentType: mime });
+        const downloadUrl = await getDownloadURL(storageRef);
+
+        list[idx] = {
+          ...q,
+          imageUrl: downloadUrl,
+          image_url: downloadUrl,
+          localImageBlob: null
+        };
+        uploaded += 1;
+        if (typeof onProgress === "function") {
+          onProgress({ uploaded, total });
+        }
+      } catch (err) {
+        const msg = formatStorageError(err);
+        if (!continueOnError) {
+          throw new Error(msg);
+        }
+        if (!firstErrorMsg) firstErrorMsg = msg;
+        if (FATAL_STORAGE_CODES.has(String(err?.code || ""))) {
+          fatalStorageAbort = true;
+        }
+        failed += 1;
+        list[idx] = {
+          ...q,
+          localImageBlob: null,
+          imageNote: q.imageNote || q.image_note || "Chưa tải được hình minh họa lên kho lưu trữ.",
+          image_note: q.image_note || q.imageNote || "Chưa tải được hình minh họa lên kho lưu trữ."
+        };
       }
     }
   };
 
   const pool = Array.from({ length: Math.min(CONCURRENCY, pendingIndices.length) }, () => worker());
   await Promise.all(pool);
-  return list;
+  return {
+    questions: list,
+    uploadedCount: uploaded,
+    failedCount: failed,
+    errorMessage: firstErrorMsg
+  };
 }
 
 export async function removeQuestionMediaFromFirestore(examId, qId) {
