@@ -11,6 +11,72 @@ import {
   validateInviteCodeRecord,
   validateTeacherRegistrationPayload
 } from "./_teacherInviteLogic.js";
+import {
+  TEACHER_REG_RATE_LIMIT,
+  extractClientIp,
+  hashClientIp,
+  buildRateLimitDocId,
+  evaluateRateLimitWindow,
+  computeNextRateLimitRecord,
+  createInMemoryRateLimitCache
+} from "./_rateLimitLogic.js";
+
+const teacherRegRateLimitCache = createInMemoryRateLimitCache({
+  ttlMs: TEACHER_REG_RATE_LIMIT.memCacheTtlMs,
+  maxEntries: 500
+});
+
+async function checkTeacherRegRateLimit(projectId, adminToken, docId, nowMs) {
+  const cachedRecord = teacherRegRateLimitCache.get(docId, nowMs);
+  if (cachedRecord) {
+    const cachedEval = evaluateRateLimitWindow(cachedRecord, nowMs, TEACHER_REG_RATE_LIMIT);
+    if (!cachedEval.allowed) {
+      return { evalResult: cachedEval, record: cachedRecord };
+    }
+  }
+
+  try {
+    const snap = await firestoreGetDoc(projectId, `rate_limits/${docId}`, adminToken);
+    const record = snap.exists ? snap.data : null;
+    teacherRegRateLimitCache.set(docId, record, nowMs);
+    return {
+      evalResult: evaluateRateLimitWindow(record, nowMs, TEACHER_REG_RATE_LIMIT),
+      record
+    };
+  } catch (err) {
+    console.error("[register-teacher] rate-limit read failed:", err?.message || err);
+    return {
+      evalResult: evaluateRateLimitWindow(cachedRecord, nowMs, TEACHER_REG_RATE_LIMIT),
+      record: cachedRecord
+    };
+  }
+}
+
+async function persistTeacherRegRateLimit(projectId, adminToken, docId, currentRecord, outcome, nowMs) {
+  const nextRecord = computeNextRateLimitRecord(currentRecord, {
+    outcome,
+    nowMs,
+    config: TEACHER_REG_RATE_LIMIT
+  });
+  teacherRegRateLimitCache.set(docId, nextRecord, nowMs);
+
+  try {
+    await firestoreCommitWrites(
+      projectId,
+      [
+        {
+          update: {
+            name: firestoreDocName(projectId, `rate_limits/${docId}`),
+            fields: toFirestoreFields(nextRecord)
+          }
+        }
+      ],
+      adminToken
+    );
+  } catch (err) {
+    console.error("[register-teacher] rate-limit write failed:", err?.message || err);
+  }
+}
 
 async function createIdentityToolkitAccount(projectId, adminToken, { email, password, displayName }) {
   const url = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts`;
@@ -83,6 +149,30 @@ export default async function handler(req, res) {
       });
     }
 
+    const projectId = getFirebaseProjectId();
+    const adminToken = await getAdminAccessToken();
+    const nowMs = Date.now();
+    const clientIp = extractClientIp(req.headers);
+    const ipHash = hashClientIp(clientIp, projectId);
+    const rateLimitDocId = buildRateLimitDocId("reg_teacher", ipHash);
+
+    const { evalResult: rateCheck, record: rateRecord } = await checkTeacherRegRateLimit(
+      projectId,
+      adminToken,
+      rateLimitDocId,
+      nowMs
+    );
+    if (!rateCheck.allowed) {
+      if (typeof res.setHeader === "function") {
+        res.setHeader("Retry-After", String(rateCheck.retryAfterSeconds));
+      }
+      return res.status(429).json({
+        code: "RATE_LIMITED",
+        retry_after: rateCheck.retryAfterSeconds,
+        error: "Bạn đã thử đăng ký quá nhiều lần. Vui lòng đợi ít phút rồi thử lại."
+      });
+    }
+
     const body =
       req.body && typeof req.body === "string"
         ? JSON.parse(req.body || "{}")
@@ -90,14 +180,19 @@ export default async function handler(req, res) {
 
     const validation = validateTeacherRegistrationPayload(body);
     if (!validation.ok) {
+      await persistTeacherRegRateLimit(
+        projectId,
+        adminToken,
+        rateLimitDocId,
+        rateRecord,
+        "other_attempt",
+        nowMs
+      );
       return res.status(400).json({ error: validation.message });
     }
 
     const { full_name, subject, username, usernameLower, email, password, invite_code } =
       validation.data;
-
-    const projectId = getFirebaseProjectId();
-    const adminToken = await getAdminAccessToken();
 
     // 1. Validate invite code in Firestore `teacher_invites/{code}`
     const inviteSnap = await firestoreGetDoc(
@@ -107,6 +202,14 @@ export default async function handler(req, res) {
     );
     const inviteCheck = validateInviteCodeRecord(inviteSnap.exists ? inviteSnap.data : null);
     if (!inviteCheck.ok) {
+      await persistTeacherRegRateLimit(
+        projectId,
+        adminToken,
+        rateLimitDocId,
+        rateRecord,
+        "invite_failure",
+        nowMs
+      );
       return res.status(403).json({
         code: inviteCheck.code,
         error: inviteCheck.message
@@ -120,6 +223,14 @@ export default async function handler(req, res) {
       adminToken
     );
     if (usernameSnap.exists) {
+      await persistTeacherRegRateLimit(
+        projectId,
+        adminToken,
+        rateLimitDocId,
+        rateRecord,
+        "other_attempt",
+        nowMs
+      );
       return res.status(409).json({
         error: "Tên đăng nhập đã tồn tại. Chọn tên đăng nhập khác."
       });
@@ -134,6 +245,14 @@ export default async function handler(req, res) {
         displayName: full_name
       });
     } catch (authErr) {
+      await persistTeacherRegRateLimit(
+        projectId,
+        adminToken,
+        rateLimitDocId,
+        rateRecord,
+        "other_attempt",
+        nowMs
+      );
       return res.status(400).json({
         error: mapIdentityErrorMessage(authErr?.code || authErr?.message)
       });
@@ -206,6 +325,15 @@ export default async function handler(req, res) {
         error: "Không thể hoàn tất lưu hồ sơ giáo viên. Thử lại sau ít giây."
       });
     }
+
+    await persistTeacherRegRateLimit(
+      projectId,
+      adminToken,
+      rateLimitDocId,
+      rateRecord,
+      "success",
+      nowMs
+    );
 
     return res.status(201).json({
       uid,

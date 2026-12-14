@@ -16,7 +16,7 @@ import {
   assert.equal(generateSchoolSlug("Chuyên Hà Nội Amsterdam"), "CHNA");
 
   const auto = generateInviteCode("THPT Khương Đình");
-  assert.match(auto, /^GV-THPTKD-[A-Z2-9]{4}$/);
+  assert.match(auto, /^GV-THPTKD-[A-Z2-9]{6}$/);
 }
 
 // Suite 2: Invite code record validation

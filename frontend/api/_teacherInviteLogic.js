@@ -2,6 +2,9 @@ import crypto from "node:crypto";
 import { normalizeSubjectName } from "./_bulkAndScoreboardLogic.js";
 
 const READABLE_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const AUTO_INVITE_SUFFIX_LENGTH = 6;
+export const MIN_CUSTOM_INVITE_CODE_LENGTH = 6;
+export const MAX_INVITE_CODE_LENGTH = 32;
 
 export function normalizeInviteCode(raw) {
   return String(raw || "")
@@ -49,10 +52,22 @@ export function generateSchoolSlug(schoolName) {
 export function generateInviteCode(schoolName = "") {
   const slug = generateSchoolSlug(schoolName);
   let suffix = "";
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < AUTO_INVITE_SUFFIX_LENGTH; i++) {
     suffix += READABLE_CODE_CHARS[crypto.randomInt(0, READABLE_CODE_CHARS.length)];
   }
   return normalizeInviteCode(`GV-${slug}-${suffix}`);
+}
+
+export function validateCustomInviteCode(rawCode) {
+  const code = normalizeInviteCode(rawCode);
+  if (code.length < MIN_CUSTOM_INVITE_CODE_LENGTH || code.length > MAX_INVITE_CODE_LENGTH) {
+    return {
+      ok: false,
+      code,
+      message: `Mã mời phải dài từ ${MIN_CUSTOM_INVITE_CODE_LENGTH} đến ${MAX_INVITE_CODE_LENGTH} ký tự (chỉ gồm chữ cái không dấu, số và dấu gạch ngang).`
+    };
+  }
+  return { ok: true, code };
 }
 
 export function validateInviteCodeRecord(record, nowMs = Date.now()) {

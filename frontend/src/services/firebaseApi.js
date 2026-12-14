@@ -498,16 +498,21 @@ export async function adminUpdateUserRole(uid, newRole) {
 }
 
 export async function adminDeleteUser(uid) {
-  assertReady();
-  const userRef = doc(db, "users", uid);
-  const snap = await getDoc(userRef);
-  const username = snap.exists() ? String(snap.data()?.username || "").trim() : "";
-  const batch = writeBatch(db);
-  batch.delete(userRef);
-  if (username) {
-    batch.delete(doc(db, "usernames", username.toLowerCase()));
+  const idToken = await getCurrentIdTokenOrThrow();
+  let resp;
+  try {
+    resp = await fetch(`/api/admin-users?uid=${encodeURIComponent(uid)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${idToken}` }
+    });
+  } catch {
+    throw new Error("Không kết nối được tới máy chủ để xóa tài khoản. Kiểm tra mạng và thử lại.");
   }
-  await batch.commit();
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || "Không thể xóa tài khoản này.");
+  }
+  return data;
 }
 
 // --- 2. EXAMS & QUESTIONS (FIRESTORE) ---

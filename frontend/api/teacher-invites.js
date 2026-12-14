@@ -10,7 +10,11 @@ import {
   firestoreDocName,
   toFirestoreFields
 } from "./_firebaseAdmin.js";
-import { normalizeInviteCode, generateInviteCode } from "./_teacherInviteLogic.js";
+import {
+  normalizeInviteCode,
+  generateInviteCode,
+  validateCustomInviteCode
+} from "./_teacherInviteLogic.js";
 
 function serializeInviteDoc(docItem) {
   const d = docItem?.data || {};
@@ -79,11 +83,13 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Nhập tên trường áp dụng cho mã mời." });
       }
 
-      const requestedCode = body.code ? normalizeInviteCode(body.code) : "";
-      if (body.code && requestedCode.length < 4) {
-        return res.status(400).json({
-          error: "Mã mời phải dài từ 4 đến 32 ký tự (chỉ gồm chữ cái không dấu, số và dấu gạch ngang)."
-        });
+      let requestedCode = "";
+      if (body.code) {
+        const customCheck = validateCustomInviteCode(body.code);
+        if (!customCheck.ok) {
+          return res.status(400).json({ error: customCheck.message });
+        }
+        requestedCode = customCheck.code;
       }
 
       let code = requestedCode || generateInviteCode(schoolName);
