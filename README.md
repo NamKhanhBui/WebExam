@@ -17,6 +17,7 @@ Hệ thống tự động định tuyến người dùng về đúng không gian
   - Biên soạn đề từ tệp Word/PDF/Ảnh hoặc bốc theo ma trận 3 phần từ Ngân hàng câu hỏi, cấu hình ca thi, xuất bảng điểm Excel theo lớp và chấm lại bài nộp.
 - **Cổng Quản trị (`/admin`)**:
   - Quản lý toàn bộ 10 bộ môn THPT, cấp tài khoản đơn lẻ hoặc **nhập hàng loạt từ Excel** (hỗ trợ 500–2.000 tài khoản, cột `Bo_mon_giang_day` cho Giáo viên, tự đồng bộ danh sách lớp và xuất phiếu tài khoản theo từng lớp).
+  - **Tạo & quản lý Mã mời Giáo viên theo từng trường** tại `/admin/settings` (giới hạn lượt, hạn dùng, khóa/mở, xóa mã) để Giáo viên tự đăng ký và tự động kích hoạt đúng môn học giảng dạy.
   - Phân công / điều chỉnh **Bộ môn giảng dạy** cho Giáo viên, theo dõi nhật ký vi phạm chống gian lận toàn trường, cấu hình **nhận diện nhà trường (White-Label)** tại `/admin/settings` (tên trường, logo, màu chủ đạo, năm học, danh sách lớp, bật/tắt tự đăng ký).
 
 ### 2. Chuẩn cấu trúc đề 3 phần GDPT 2018 & Chấm bài bảo mật phía máy chủ
@@ -32,7 +33,7 @@ Hệ thống tự động định tuyến người dùng về đúng không gian
   - **Tự động tách ảnh minh họa** từ `word/media/*`, lọc bỏ mảnh icon/ký tự công thức nhỏ (`< 45×35 px`), hỗ trợ bố cục bảng 2 cột phổ biến (cột trái là câu hỏi & A/B/C/D, cột phải là hình vẽ) và ghi chú rõ khi gặp định dạng Windows cũ (`.wmf`/`.emf`).
 - **Tệp PDF (`.pdf`) & Ảnh chụp đề (`.png`, `.jpg`, `.webp`)**:
   - **Chế độ đọc nhanh**: Quét tọa độ dòng, Annotation và đồ họa vector bằng `pdfjs-dist`.
-  - **Chế độ AI (`/api/parse-pdf-ai`)**: Dùng Gemini phân tích PDF scan, ảnh chụp đề, công thức MathType và trả tọa độ khung bao `figure_box` (`0..1000`) -> trình duyệt tự động cắt hình sắc nét trên Canvas (`scale = 2.2`, cộng lề an toàn).
+  - **Chế độ AI (`/api/parse-pdf-ai`)**: Dùng Gemini phân tích PDF nhiều trang theo cụm 2 trang (chọn được phạm vi trang), hỗ trợ công thức MathType, bảng số liệu Markdown, tự động nhận diện tọa độ `figure_box` (`0..1000`), cắt hình sắc nét trên Canvas kèm bộ lọc chữ thừa ở viền, và ghép bảng đáp án / lời giải cuối đề xuyên trang.
   - **Khoanh vùng cắt trực tiếp trên trình duyệt**: Cho phép giáo viên chọn trang đề gốc và kéo khung cắt lại / chọn vùng hình trong 2 giây, kèm tính năng dán ảnh `Ctrl + V` và tự động tải ảnh hàng loạt (4 luồng song song, tự nén nhẹ dưới `1,5 MB`) lên Firebase Storage khi phát hành đề hoặc lưu vào Ngân hàng câu hỏi.
 - **Nhận diện đa dạng kiểu đánh dấu đáp án**: Dấu `*` / `[x]` / `✓`, tô nền Highlight / màu ô bảng, gạch chân, màu chữ nổi bật, in đậm chọn lọc, dòng `Đáp án:` / `Đáp số:`, **Bảng đáp án riêng cuối đề** và **Lời giải chi tiết**.
 
@@ -48,8 +49,10 @@ Hệ thống tự động định tuyến người dùng về đúng không gian
 - **Cloud Backend & Serverless APIs (Vercel + Firebase):**
   - **Vercel Serverless Functions (`frontend/api/`):**
     - `POST/GET /api/submit-exam`: Xác thực ca thi, chấm điểm GDPT 2018 phía máy chủ, khóa/mở xem đáp án theo thời gian đóng đề và kiểm tra quyền bộ môn.
-    - `POST /api/parse-pdf-ai`: Đọc PDF scan / Ảnh đề thi và nhận diện tọa độ hình vẽ `figure_box` bằng `@google/genai`.
+    - `POST /api/parse-pdf-ai`: Đọc PDF nhiều trang / Ảnh đề thi, trích xuất công thức KaTeX, bảng số liệu, tọa độ hình vẽ `figure_box` và đáp án/lời giải bằng `@google/genai` (có fallback model tự động).
     - `POST /api/bulk-import-users`: Cấp tài khoản hàng loạt qua Firebase Identity Toolkit + Firestore commit nguyên tử.
+    - `POST /api/upload-image`: Lưu trữ hình minh họa đề thi, ngân hàng câu hỏi và logo trường lên **Vercel Blob** (có dự phòng Firebase Storage).
+    - `GET/POST/PATCH/DELETE /api/teacher-invites` & `POST /api/register-teacher`: Quản lý mã mời Giáo viên theo từng trường (chỉ Admin) và đăng ký tài khoản Giáo viên tự động gán bộ môn phía máy chủ.
   - **Firebase Authentication** (Email/Password + ánh xạ tên đăng nhập `usernames/{uname}`).
   - **Cloud Firestore** (`users`, `usernames`, `exams` + subcollections `questions`/`answer_keys`/`session_secret`, `question_banks`, `drafts`, `submissions` + `private_review`, `settings/school_profile`) bảo vệ bằng [firestore.rules](./firestore.rules).
   - **Firebase Storage** (`exam-images/`, `bank-images/`, `brand-logos/`) bảo vệ bằng [storage.rules](./storage.rules).
@@ -82,8 +85,9 @@ cp frontend/.env.example frontend/.env
 #### Biến môi trường phía Máy chủ (CHỈ cấu hình trên Vercel Environment Variables, KHÔNG dùng tiền tố `VITE_`)
 | Biến môi trường | Mô tả |
 | :--- | :--- |
-| `FIREBASE_SERVICE_ACCOUNT_JSON` | Service Account JSON của Firebase (dạng 1 dòng hoặc Base64) để bật `/api/submit-exam` và `/api/bulk-import-users` |
-| `GEMINI_API_KEY` | Khóa Gemini API để bật trình đọc PDF scan / Ảnh bằng AI (`/api/parse-pdf-ai`) |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Service Account JSON của Firebase (dạng 1 dòng hoặc Base64) để bật `/api/submit-exam`, `/api/bulk-import-users`, `/api/teacher-invites` và `/api/register-teacher` |
+| `GEMINI_API_KEY` | Khóa Gemini API để bật trình đọc PDF / Ảnh bằng AI (`/api/parse-pdf-ai`) |
+| `BLOB_READ_WRITE_TOKEN` | Token Vercel Blob để lưu trữ hình minh họa đề thi và logo trường (`/api/upload-image`) |
 
 ### 2. Thiết lập Firebase Console & Rules
 1. Bật **Authentication > Email/Password** và thêm tên miền Vercel vào **Authorized domains**.
@@ -99,7 +103,7 @@ cp frontend/.env.example frontend/.env
 ```bash
 cd frontend
 npm install
-npm test        # Chạy toàn bộ 7 bộ kiểm thử (26 suites: parser, bảo mật & chấm điểm, ca thi, bulk users, đề Word thật, phân quyền bộ môn, cắt hình)
+npm test        # Chạy toàn bộ 10 bộ kiểm thử (42 suites: parser, bảo mật & chấm điểm, ca thi, bulk users, đề Word thật, phân quyền bộ môn, cắt hình, MathType, PDF AI, mã mời giáo viên)
 npm run dev     # Chạy giao diện tại http://localhost:5173
 npm run build   # Build bản Production vào frontend/dist
 ```

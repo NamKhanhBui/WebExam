@@ -1,5 +1,5 @@
 import "./App.css";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, Suspense, lazy } from "react";
 import {
   Routes,
   Route,
@@ -19,23 +19,40 @@ import { StudentLayout } from "./layouts/StudentLayout";
 import { TeacherLayout } from "./layouts/TeacherLayout";
 import { AdminLayout } from "./layouts/AdminLayout";
 
-import { StudentOverview } from "./portals/student/StudentOverview";
-import { TeacherOverview } from "./portals/teacher/TeacherOverview";
-import { AdminOverview } from "./portals/admin/AdminOverview";
-import { AdminUsersPage } from "./portals/admin/AdminUsersPage";
-import { AdminViolationsPage } from "./portals/admin/AdminViolationsPage";
-import { AdminSettingsPage } from "./portals/admin/AdminSettingsPage";
+function lazyNamed(loader, exportName) {
+  return lazy(() => loader().then((mod) => ({ default: mod[exportName] })));
+}
 
-import { StudentDashboard, StudentHistory, ExamTake } from "./pages/Student";
-import {
-  TeacherPanel,
-  QuestionBankManager,
-  ExamManager,
-  ExamStats,
-  ExamQuestionEditor
-} from "./pages/Teacher";
-import { ProfileSettings } from "./pages/Profile";
+const StudentOverview = lazyNamed(() => import("./portals/student/StudentOverview"), "StudentOverview");
+const TeacherOverview = lazyNamed(() => import("./portals/teacher/TeacherOverview"), "TeacherOverview");
+const AdminOverview = lazyNamed(() => import("./portals/admin/AdminOverview"), "AdminOverview");
+const AdminUsersPage = lazyNamed(() => import("./portals/admin/AdminUsersPage"), "AdminUsersPage");
+const AdminViolationsPage = lazyNamed(() => import("./portals/admin/AdminViolationsPage"), "AdminViolationsPage");
+const AdminSettingsPage = lazyNamed(() => import("./portals/admin/AdminSettingsPage"), "AdminSettingsPage");
+
+const StudentDashboard = lazyNamed(() => import("./pages/Student"), "StudentDashboard");
+const StudentHistory = lazyNamed(() => import("./pages/Student"), "StudentHistory");
+const ExamTake = lazyNamed(() => import("./pages/Student"), "ExamTake");
+
+const TeacherPanel = lazyNamed(() => import("./pages/Teacher"), "TeacherPanel");
+const QuestionBankManager = lazyNamed(() => import("./pages/Teacher"), "QuestionBankManager");
+const ExamManager = lazyNamed(() => import("./pages/Teacher"), "ExamManager");
+const ExamStats = lazyNamed(() => import("./pages/Teacher"), "ExamStats");
+const ExamQuestionEditor = lazyNamed(() => import("./pages/Teacher"), "ExamQuestionEditor");
+
+const ProfileSettings = lazyNamed(() => import("./pages/Profile"), "ProfileSettings");
 import { Landing } from "./pages/Landing";
+
+function RouteLoadingFallback() {
+  return (
+    <div className="surface-card stack-sm" role="status" aria-busy="true">
+      <div className="skeleton-line w-40 h-20" />
+      <div className="skeleton-line w-85 h-16" />
+      <div className="skeleton-line w-70 h-16" />
+      <p className="page-sub">Đang tải phân hệ…</p>
+    </div>
+  );
+}
 
 function RootLanding() {
   const { token, user, roles, loading } = useAuth();
@@ -136,7 +153,8 @@ function PortalRoutes() {
   }, [token, user, fetchExams]);
 
   return (
-    <Routes>
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <Routes>
       {/* 1. CÁC ROUTE XÁC THỰC CÔNG KHAI */}
       <Route
         path="/login"
@@ -330,6 +348,7 @@ function PortalRoutes() {
       <Route path="/" element={<RootLanding />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }
 

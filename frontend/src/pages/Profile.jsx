@@ -35,7 +35,11 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
         email: user.email || "",
         class_name: className
       });
-      toast.success("Đã lưu thông tin họ tên và lớp học.");
+      toast.success(
+        isTeacherOnlyUser(user)
+          ? "Đã lưu thông tin hồ sơ giáo viên."
+          : "Đã lưu thông tin họ tên và lớp học."
+      );
       if (onProfileUpdated) onProfileUpdated();
     } catch {
       toast.error("Không thể cập nhật thông tin hồ sơ.");
@@ -154,18 +158,18 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
 
             <div className="field">
               <label className="field-label" htmlFor="profile-class">
-                Lớp học / Tổ bộ môn
+                {teacherOnly ? "Đơn vị công tác / Chức vụ" : "Lớp học"}
               </label>
               <input
                 id="profile-class"
                 type="text"
-                list={brand.classList?.length > 0 ? "profile-class-options" : undefined}
+                list={!teacherOnly && brand.classList?.length > 0 ? "profile-class-options" : undefined}
                 className="field-input"
-                placeholder="Ví dụ: 12A1 hoặc Tổ Vật lí"
+                placeholder={teacherOnly ? "Ví dụ: THPT NKB · GVCN 12A1" : "Ví dụ: 12A1"}
                 value={className}
                 onChange={(e) => setClassName(e.target.value)}
               />
-              {brand.classList?.length > 0 ? (
+              {!teacherOnly && brand.classList?.length > 0 ? (
                 <datalist id="profile-class-options">
                   {brand.classList.map((cls) => (
                     <option key={cls} value={cls} />
@@ -180,7 +184,13 @@ export function ProfileSettings({ token, user, onProfileUpdated }) {
               disabled={savingProfile}
             >
               <SaveIcon size={16} />
-              <span>{savingProfile ? "Đang lưu…" : "Lưu thông tin lớp"}</span>
+              <span>
+                {savingProfile
+                  ? "Đang lưu…"
+                  : teacherOnly
+                    ? "Lưu thông tin hồ sơ"
+                    : "Lưu thông tin lớp"}
+              </span>
             </button>
           </form>
         </section>
