@@ -22,12 +22,18 @@ import {
 } from "../../components/Icons";
 import { EmptyState, ErrorState, TableSkeleton } from "../../components/Feedback";
 
+function getExamQuestionCount(ex) {
+  const direct = Number(ex?.question_count ?? ex?.total_questions);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  return (Number(ex?.mc_count) || 0) + (Number(ex?.tf_count) || 0) + (Number(ex?.sa_count) || 0);
+}
+
 function formatStructure(ex) {
   const parts = [];
   if (Number(ex.mc_count) > 0) parts.push(`P.I: ${ex.mc_count}`);
   if (Number(ex.tf_count) > 0) parts.push(`P.II: ${ex.tf_count}`);
   if (Number(ex.sa_count) > 0) parts.push(`P.III: ${ex.sa_count}`);
-  return parts.length > 0 ? parts.join(", ") : `${ex.total_questions || 0} câu`;
+  return parts.length > 0 ? parts.join(", ") : `${getExamQuestionCount(ex)} câu`;
 }
 
 export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams }) {
@@ -59,7 +65,7 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
   const displayName = user?.full_name || user?.username || "Giáo viên";
   const proctoredCount = exams.filter((e) => e.anti_cheat_enabled).length;
   const totalQuestionsInExams = exams.reduce(
-    (sum, e) => sum + (Number(e.total_questions) || 0),
+    (sum, e) => sum + getExamQuestionCount(e),
     0
   );
   const recentExams = exams.slice(0, 6);
