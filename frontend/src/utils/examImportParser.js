@@ -43,9 +43,16 @@ export function coalesceAdjacentStyleMarkers(line) {
 }
 
 function normalizeShortNumeric(val) {
-  const s = stripStyleMarkers(val).replace(/\s+/g, "").replace(/\.$/, "");
-  if (/^-?[0-9]+([.,][0-9]+)?$/.test(s) && s.length <= 4) {
-    return s;
+  const cleaned = stripStyleMarkers(val).replace(/\$/g, "").trim();
+  if (!cleaned) return "";
+  // Ghép các chữ số bị ngắt dòng trong ô bảng Word (VD: "199\n0" -> "1990")
+  const digitsJoined = cleaned.replace(/(?<=\d)\s+(?=\d)/g, "");
+  // Cho phép kèm đơn vị đo phía sau trong bảng Đáp số Vật lí/Hóa/Toán (VD: "0,04 s", "0,8 m", "144 cm/s", "0,48 μm", "79,2 km")
+  const m = digitsJoined.match(
+    /^(-?[0-9]+(?:[.,][0-9]+)?)(?:\s*(?:[a-zA-ZµμΩ°%À-ỹ]+(?:\/[a-zA-ZµμΩ°%À-ỹ0-9^]+)*))?\.?$/
+  );
+  if (m && m[1].length <= 4) {
+    return m[1];
   }
   return "";
 }
@@ -73,10 +80,34 @@ function detectSectionHeader(cleanLine) {
   return null;
 }
 
+function detectDetailedSolutionSection(cleanLine) {
+  const line = cleanLine.trim();
+  if (line.length > 85) return null;
+  if (
+    /^(?:[IVX\d]+[\.\)]\s*)?(?:LỜI\s+GIẢI(?:\s+CHI\s+TIẾT|\s+THAM\s+KHẢO)?|HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?|GIẢI\s+CHI\s+TIẾT)(?:\s*[:.\-–—]|\s+PH(?:Ầ|A)N\b|$)/i.test(
+      line
+    )
+  ) {
+    if (/PH(?:Ầ|A)N\s*(?:III|3)\b|TR(?:Ả|A)\s+L(?:Ờ|O)I\s+NG(?:Ắ|A)N/i.test(line)) {
+      return { isSolutionHeading: true, part: "short_answer" };
+    }
+    if (/PH(?:Ầ|A)N\s*(?:II|2)\b(?![I0-9])|(?:Đ|D)(?:Ú|U)NG\s*[,\/\-]?\s*SAI/i.test(line)) {
+      return { isSolutionHeading: true, part: "true_false" };
+    }
+    if (/PH(?:Ầ|A)N\s*(?:I|1)\b(?![IV0-9])|NHI(?:Ề|E)U\s+(?:PH(?:Ư|U)(?:Ơ|O)NG\s+(?:Á|A)N|L(?:Ự|U)A\s+CH(?:Ọ|O)N)/i.test(line)) {
+      return { isSolutionHeading: true, part: "multiple_choice" };
+    }
+    if (/^(?:[IVX\d]+[\.\)]\s*)?(?:LỜI\s+GIẢI(?:\s+CHI\s+TIẾT|\s+THAM\s+KHẢO)?|HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?|GIẢI\s+CHI\s+TIẾT)\s*[:.]?$/i.test(line)) {
+      return { isSolutionHeading: true, part: null };
+    }
+  }
+  return null;
+}
+
 function isAnswerKeySectionHeading(cleanLine) {
   const t = cleanLine.trim();
-  if (t.length > 90) return false;
-  return /^(?:B(?:Ả|A)NG\s+(?:Đ|D)(?:Á|A)P\s+(?:Á|A)N|(?:Đ|D)(?:Á|A)P\s+(?:Á|A)N(?:\s+V(?:À|A)\s+(?:HƯỚNG\s+DẪN\s+GIẢI|LỜI\s+GIẢI)|\s+CHI\s+TIẾT|\s+CHÍNH\s+THỨC|\s+THAM\s+KHẢO)?|HƯỚNG\s+DẪN\s+(?:CHẤM|GIẢI(?:\s+CHI\s+TIẾT)?)|LỜI\s+GIẢI\s+CHI\s+TIẾT)\s*[:.]?$/i.test(
+  if (t.length > 100) return false;
+  return /^(?:(?:[IVX\d]+[\.\)]\s*)?B(?:Ả|A)NG\s+(?:Đ|D)(?:Á|A)P\s+(?:Á|A)N(?:\s+NHANH|\s+CHÍNH\s+THỨC|\s+THAM\s+KHẢO)?|(?:Đ|D)(?:Á|A)P\s+(?:Á|A)N(?:\s+V(?:À|A)\s+(?:HƯỚNG\s+DẪN\s+GIẢI|LỜI\s+GIẢI)(?:\s+CHI\s+TIẾT|\s+THAM\s+KHẢO)?|\s+CHI\s+TIẾT|\s+CHÍNH\s+THỨC|\s+THAM\s+KHẢO|\s+NHANH)?|HƯỚNG\s+DẪN\s+(?:CHẤM|GIẢI(?:\s+CHI\s+TIẾT)?)|(?:[IVX\d]+[\.\)]\s*)?(?:LỜI\s+GIẢI(?:\s+CHI\s+TIẾT|\s+THAM\s+KHẢO)?|GIẢI\s+CHI\s+TIẾT(?:\s+PH(?:Ầ|A)N\s+[IVX0-9]+.*)?))\s*[:.]?$/i.test(
     t
   );
 }
@@ -262,9 +293,10 @@ function parseOptionLine(rawLine, activePart) {
     /^(?:\[\s*(x|X|✓|✔|\*)\s*\]|\(\s*(x|X|✓|✔|\*)\s*\)|([*✓✔]))?\s*([a-d])\s*(\*)?[\.\)]\s+(.*)$/
   );
 
-  // Phân biệt chữ hoa A-D và chữ thường a-d (chữ thường a) b) c) d) luôn là Đúng/Sai)
+  // Phân biệt chữ hoa A-D và chữ thường a-d (trong Phần III Trả lời ngắn, các ý a) b) c) d) là mệnh đề nằm trong đề bài, không phải câu Đúng/Sai)
   if (
     tfMatch &&
+    activePart !== "short_answer" &&
     tfMatch[4] === tfMatch[4].toLowerCase() &&
     (activePart === "true_false" || /^[a-d]\)/.test(clean.replace(/^[*✓✔\[\]xX()\s]+/, "")))
   ) {
@@ -491,7 +523,7 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
       if (currentHeaderNums && currentHeaderNums.length >= 1) {
         const valueCells =
           cells.length === currentHeaderNums.length + 1 &&
-          /^(?:Đáp\s*án|ĐA|Mã\s*đề|\d{3,4})/i.test(cells[0])
+          /^(?:Đáp\s*(?:án|số)|ĐA|ĐS|Kết\s*quả|KQ|Mã\s*đề|\d{3,4})/i.test(cells[0])
             ? cells.slice(1)
             : cells;
 
@@ -585,9 +617,16 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
         tfAnswers.set(currentSolKey, obj);
       }
 
-      const saRes = text.match(/(?:Kết\s*quả|Đáp\s*số|Đáp\s*án)\s*[:=]\s*\$?(-?[0-9]+(?:[.,][0-9]+)?)\$?/i);
+      const saRes = text.match(
+        /(?:Kết\s*quả|Đáp\s*số|Đáp\s*án|Làm\s*tròn[^:]{0,40})\s*[:=]\s*\$?(-?[0-9]+(?:[.,][0-9]+)?)\$?/i
+      );
       if (saRes && normalizeShortNumeric(saRes[1]) && !saAnswers.has(currentSolKey)) {
         saAnswers.set(currentSolKey, normalizeShortNumeric(saRes[1]));
+      } else if (!saAnswers.has(currentSolKey)) {
+        const countRes = text.match(/Có\s+(\d{1,2})\s+(?:phát\s*biểu|mệnh\s*đề|ý|nhận\s*định)\s+đúng/i);
+        if (countRes && normalizeShortNumeric(countRes[1])) {
+          saAnswers.set(currentSolKey, normalizeShortNumeric(countRes[1]));
+        }
       }
     }
     currentSolKey = null;
@@ -598,13 +637,11 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
     const line = stripStyleMarkers(rawLine);
     if (!line || isNoiseFooterLine(line)) continue;
 
-    if (
-      /^(?:LỜI\s+GIẢI(?:\s+CHI\s+TIẾT|\s+THAM\s+KHẢO)?|HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?)\s*[:.]?$/i.test(
-        line
-      )
-    ) {
+    const solSec = detectDetailedSolutionSection(line);
+    if (solSec) {
       flushSolution();
       inDetailedSolutions = true;
+      if (solSec.part) activePart = solSec.part;
       headerCols = null;
       continue;
     }
@@ -617,9 +654,9 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
       continue;
     }
 
-    // Tự động nhận diện bắt đầu phần Lời giải chi tiết khi gặp "Câu 1" / "Câu 1. Chọn A" (không có tiêu đề "LỜI GIẢI CHI TIẾT")
+    // Tự động nhận diện bắt đầu phần Lời giải chi tiết khi gặp "Câu 1" / "Câu 1. Chọn A" / "Câu 1 – Đáp án C"
     if (!inDetailedSolutions && !headerCols) {
-      const autoSolStart = line.match(/^C(?:â|a)u\s+(\d{1,3})(?:\s*[:.]\s*(.*))?$/i);
+      const autoSolStart = line.match(/^C(?:â|a)u\s+(\d{1,3})(?:\s*[:.\-–—]\s*(.*))?$/i);
       if (autoSolStart) {
         const rem = (autoSolStart[2] || "").trim();
         const isCompactAnswerKey =
@@ -627,7 +664,10 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
           (Boolean(parseTrueFalseAnswerString(rem)) ||
             /^[A-D]$/i.test(rem) ||
             Boolean(normalizeShortNumeric(rem)));
-        if (!isCompactAnswerKey && (rem === "" || /^Chọn\s+[A-D]\b/i.test(rem))) {
+        if (
+          !isCompactAnswerKey &&
+          (rem === "" || /^(?:Chọn|Đáp\s*án)\s+[A-D]\b/i.test(rem))
+        ) {
           inDetailedSolutions = true;
         }
       }
@@ -635,7 +675,7 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
 
     // Nếu đang ở phần Lời giải chi tiết
     if (inDetailedSolutions) {
-      const qStart = line.match(/^Câu\s+(\d{1,3})\s*[:.]?\s*(.*)$/i);
+      const qStart = line.match(/^C(?:â|a)u\s+(\d{1,3})\s*[:.\-–—]?\s*(.*)$/i);
       if (qStart) {
         flushSolution();
         const qNum = Number(qStart[1]);
@@ -659,9 +699,9 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
       }
     }
 
-    // Đối chiếu hàng giá trị dưới headerCols trong PDF (Phần I, Phần II 4 dòng a/b/c/d, Phần III đáp số)
+    // Đối chiếu hàng giá trị dưới headerCols trong PDF (Phần I, Phần II 4 dòng a/b/c/d, Phần III đáp số có hoặc không có đơn vị)
     if (headerCols && headerCols.length >= 2) {
-      const strippedLabel = line.replace(/^(?:Đáp\s*án|ĐA)\s+/i, "").trim();
+      const strippedLabel = line.replace(/^(?:Đáp\s*(?:án|số)|ĐA|ĐS|Kết\s*quả|KQ)\s+/i, "").trim();
 
       // Phần II dạng cột: "a) Đ   a) Đ   a) Đ   a) Đ"
       const tfColItems = Array.from(
@@ -695,15 +735,36 @@ function parseAnswerKeyAndSolutions(answerLines, tables) {
         continue;
       }
 
-      // Phần III dạng cột: "7,35   1152   5,91   1856   1275   1990"
+      // Phần III dạng cột (hỗ trợ cả đáp số kèm đơn vị: "1   0,04 s   0,8 m   3   144 cm/s   0,48 μm")
+      const saColTokens = Array.from(
+        strippedLabel.matchAll(
+          /(-?[0-9]+(?:[.,][0-9]+)?)(?:\s+(?:[a-zA-ZµμΩ°%À-ỹ]+(?:\/[a-zA-ZµμΩ°%À-ỹ0-9^]+)*))?(?=$|\s)/g
+        )
+      ).map((m) => normalizeShortNumeric(m[1]));
       if (
-        mcColTokens.length === headerCols.length &&
-        mcColTokens.every((tok) => Boolean(normalizeShortNumeric(tok)))
+        saColTokens.length === headerCols.length &&
+        saColTokens.every(Boolean)
       ) {
-        mcColTokens.forEach((tok, idx) => {
-          setMap(saAnswers, activePart || "short_answer", headerCols[idx], normalizeShortNumeric(tok));
+        saColTokens.forEach((val, idx) => {
+          setMap(saAnswers, activePart || "short_answer", headerCols[idx], val);
         });
         headerCols = null;
+        continue;
+      }
+    }
+
+    // Dạng hàng bảng Đúng/Sai trích xuất từ PDF: "1   Đúng   Đúng   Sai   Đúng" (không có dấu chấm/hai chấm sau số câu)
+    if (!activePart || activePart === "true_false") {
+      const tfTableLine = line.match(
+        /^(?:C(?:â|a)u\s*)?(\d{1,3})\s+(Đúng|Sai|Đ|S|True|False)\s+(Đúng|Sai|Đ|S|True|False)\s+(Đúng|Sai|Đ|S|True|False)\s+(Đúng|Sai|Đ|S|True|False)$/i
+      );
+      if (tfTableLine) {
+        setMap(tfAnswers, activePart || "true_false", Number(tfTableLine[1]), {
+          a: /^(?:Đúng|Đ|True)$/i.test(tfTableLine[2]),
+          b: /^(?:Đúng|Đ|True)$/i.test(tfTableLine[3]),
+          c: /^(?:Đúng|Đ|True)$/i.test(tfTableLine[4]),
+          d: /^(?:Đúng|Đ|True)$/i.test(tfTableLine[5])
+        });
         continue;
       }
     }
@@ -1073,10 +1134,18 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
         shortAns = tableVal;
         answerSource = "answer_table";
       } else if (explanation) {
-        const m = explanation.match(/(?:Kết\s*quả|Đáp\s*số)\s*[:=]\s*\$?(-?[0-9]+(?:[.,][0-9]+)?)\$?/i);
+        const m = explanation.match(
+          /(?:Kết\s*quả|Đáp\s*số|Đáp\s*án|Làm\s*tròn[^:]{0,40})\s*[:=]\s*\$?(-?[0-9]+(?:[.,][0-9]+)?)\$?/i
+        );
         if (m && normalizeShortNumeric(m[1])) {
           shortAns = normalizeShortNumeric(m[1]);
           answerSource = "solution";
+        } else {
+          const countRes = explanation.match(/Có\s+(\d{1,2})\s+(?:phát\s*biểu|mệnh\s*đề|ý|nhận\s*định)\s+đúng/i);
+          if (countRes && normalizeShortNumeric(countRes[1])) {
+            shortAns = normalizeShortNumeric(countRes[1]);
+            answerSource = "solution";
+          }
         }
       }
 

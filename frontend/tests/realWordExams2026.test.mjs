@@ -291,7 +291,182 @@ async function runTests() {
     passed++;
   }
 
-  console.log(`realWordExams2026.test.mjs: ${passed} full-exam Word suites passed (62/62 questions, 100% answers & explanations).`);
+  // =========================================================================
+  // SUITE 3: Đề 08 Vật lí 11 (18 P.I + 4 P.II + 6 P.III = 28 câu)
+  // Kiểm tra: không có dòng HẾT, "ĐÁP ÁN VÀ LỜI GIẢI THAM KHẢO", "I. BẢNG ĐÁP ÁN NHANH",
+  // bảng P.I 4 cặp cột có ô trống cuối, bảng P.II chữ "Đúng"/"Sai", bảng P.III nhãn "Đáp số" kèm đơn vị ("0,04 s", "144 cm/s", "0,48 μm"),
+  // P.III Câu 4 có mệnh đề a)..d) trong thân câu, và lời giải "II. GIẢI CHI TIẾT PHẦN I – 18 CÂU" / "Câu 1 – Đáp án C."
+  // =========================================================================
+  {
+    const phyP1 = ["C", "A", "B", "C", "C", "D", "A", "B", "C", "B", "B", "B", "D", "A", "B", "A", "B", "B"];
+    const phyP2 = [
+      [true, true, false, true],
+      [true, false, true, true],
+      [true, true, true, false],
+      [true, false, true, false]
+    ];
+    const phyP3Expected = ["1", "0,04", "0,8", "3", "144", "0,48"];
+
+    const parts = [
+      wP("thuvienhoclieu.com"),
+      wP("PHẦN I. CÂU TRẮC NGHIỆM NHIỀU PHƯƠNG ÁN LỰA CHỌN"),
+      wP("Thí sinh trả lời từ câu 1 đến câu 18. Mỗi câu hỏi thí sinh chỉ chọn một phương án.")
+    ];
+    for (let i = 1; i <= 18; i++) {
+      parts.push(wP(`Câu ${i}. Nội dung câu hỏi Vật lí Phần I số ${i}.`));
+      parts.push(wP(`A. PA ${i}   B. PB ${i}   C. PC ${i}   D. PD ${i}`));
+    }
+    parts.push(wP("PHẦN II. CÂU HỎI TRẮC NGHIỆM ĐÚNG, SAI"));
+    parts.push(wP("Thí sinh trả lời từ câu 1 đến câu 4. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai."));
+    for (let i = 1; i <= 4; i++) {
+      parts.push(wP(`Câu ${i}. Bài toán Vật lí Đúng/Sai số ${i}.`));
+      parts.push(wP(`a) Ý a của câu ${i}.`));
+      parts.push(wP(`b) Ý b của câu ${i}.`));
+      parts.push(wP(`c) Ý c của câu ${i}.`));
+      parts.push(wP(`d) Ý d của câu ${i}.`));
+    }
+    parts.push(wP("PHẦN III. CÂU TRẮC NGHIỆM YÊU CẦU TRẢ LỜI NGẮN"));
+    parts.push(wP("Thí sinh trả lời từ câu 1 đến câu 6."));
+    for (let i = 1; i <= 6; i++) {
+      if (i === 4) {
+        parts.push(wP("Câu 4. Sóng điện từ:"));
+        parts.push(wP("a) có tốc độ truyền sóng trong mọi môi trường vật chất đều nhỏ hơn 3.10^8 m/s."));
+        parts.push(wP("b) không truyền được trong chân không."));
+        parts.push(wP("c) là sự lan truyền trong không gian của điện từ trường biến thiên."));
+        parts.push(wP("d) là sóng ngang."));
+        parts.push(wP("Trong các phát biểu trên, số phát biểu đúng là bao nhiêu?"));
+      } else {
+        parts.push(wP(`Câu ${i}. Bài toán Vật lí Trả lời ngắn số ${i}?`));
+      }
+    }
+
+    // KHÔNG có dòng HẾT — vào thẳng tiêu đề đáp án
+    parts.push(wP("ĐÁP ÁN VÀ LỜI GIẢI THAM KHẢO"));
+    parts.push(wP("I. BẢNG ĐÁP ÁN NHANH"));
+    parts.push(wP("Phần I – Trắc nghiệm nhiều lựa chọn"));
+    parts.push(
+      wTbl([
+        ["Câu", "Đáp án", "Câu", "Đáp án", "Câu", "Đáp án", "Câu", "Đáp án"],
+        ["1", "C", "6", "D", "11", "B", "16", "A"],
+        ["2", "A", "7", "A", "12", "B", "17", "B"],
+        ["3", "B", "8", "B", "13", "D", "18", "B"],
+        ["4", "C", "9", "C", "14", "A", "", ""],
+        ["5", "C", "10", "B", "15", "B", "", ""]
+      ])
+    );
+    parts.push(wP("Phần II – Trắc nghiệm đúng, sai"));
+    parts.push(
+      wTbl([
+        ["Câu", "a", "b", "c", "d"],
+        ["1", "Đúng", "Đúng", "Sai", "Đúng"],
+        ["2", "Đúng", "Sai", "Đúng", "Đúng"],
+        ["3", "Đúng", "Đúng", "Đúng", "Sai"],
+        ["4", "Đúng", "Sai", "Đúng", "Sai"]
+      ])
+    );
+    parts.push(wP("Phần III – Trả lời ngắn"));
+    parts.push(
+      wTbl([
+        ["Câu", "1", "2", "3", "4", "5", "6"],
+        ["Đáp số", "1", "0,04 s", "0,8 m", "3", "144 cm/s", "0,48 μm"]
+      ])
+    );
+
+    parts.push(wP("II. GIẢI CHI TIẾT PHẦN I – 18 CÂU"));
+    for (let i = 1; i <= 18; i++) {
+      parts.push(wP(`Câu ${i} – Đáp án ${phyP1[i - 1]}. Giải thích Vật lí P.I câu ${i}.`));
+    }
+    parts.push(wP("III. GIẢI CHI TIẾT PHẦN II – ĐÚNG, SAI"));
+    for (let i = 1; i <= 4; i++) {
+      parts.push(wP(`Câu ${i}. Phân tích P.II câu ${i}.`));
+      parts.push(wP(`a) ${phyP2[i - 1][0] ? "Đúng" : "Sai"}. Chi tiết ý a.`));
+      parts.push(wP(`b) ${phyP2[i - 1][1] ? "Đúng" : "Sai"}. Chi tiết ý b.`));
+      parts.push(wP(`c) ${phyP2[i - 1][2] ? "Đúng" : "Sai"}. Chi tiết ý c.`));
+      parts.push(wP(`d) ${phyP2[i - 1][3] ? "Đúng" : "Sai"}. Chi tiết ý d.`));
+    }
+    parts.push(wP("IV. GIẢI CHI TIẾT PHẦN III – TRẢ LỜI NGẮN"));
+    for (let i = 1; i <= 6; i++) {
+      parts.push(wP(`Câu ${i}. Giải thích P.III câu ${i}. Đáp số: ${phyP3Expected[i - 1]}.`));
+    }
+
+    // 3a. Word (.docx)
+    const buf = await buildDocxBuffer(parts.join(""));
+    const extracted = await extractFromDocxBuffer(buf);
+    const parsed = parseExamDocument(extracted);
+
+    assert.equal(parsed.stats.total, 28, `Expected 28 Physics questions, got ${parsed.stats.total}`);
+    assert.equal(parsed.stats.mc, 18);
+    assert.equal(parsed.stats.tf, 4);
+    assert.equal(parsed.stats.sa, 6, `Expected 6 SA questions (including Q4 with a..d statements), got ${parsed.stats.sa}`);
+    assert.equal(parsed.stats.detectedAnswers, 28, `Expected 28/28 answers, got ${parsed.stats.detectedAnswers}`);
+    assert.equal(parsed.stats.missingAnswers, 0);
+
+    for (let i = 0; i < 18; i++) {
+      const q = parsed.questions[i];
+      assert.equal(q.options.find((o) => o.is_correct)?.code, phyP1[i], `Physics P.I Q${i + 1}`);
+      assert.ok(q.explanation?.includes(`Giải thích Vật lí P.I câu ${i + 1}`), `Physics P.I Q${i + 1} explanation`);
+    }
+    for (let i = 0; i < 4; i++) {
+      const q = parsed.questions[18 + i];
+      assert.deepEqual(q.options.map((o) => o.is_correct), phyP2[i], `Physics P.II Q${i + 1}`);
+    }
+    for (let i = 0; i < 6; i++) {
+      const q = parsed.questions[22 + i];
+      assert.equal(q.short_answer, phyP3Expected[i], `Physics P.III Q${i + 1} expected ${phyP3Expected[i]}, got ${q.short_answer}`);
+    }
+    assert.ok(parsed.questions[25].text.includes("a) có tốc độ truyền sóng"), "P.III Q4 must keep a)..d) in stem");
+
+    // 3b. PDF plain text lines (không có <w:tbl>)
+    const pdfLines = [
+      "PHẦN I. CÂU TRẮC NGHIỆM NHIỀU PHƯƠNG ÁN LỰA CHỌN",
+      "Câu 1. Chu kì dao động?",
+      "A. a   B. b   C. c   D. d",
+      "Câu 2. Đồ thị gia tốc?",
+      "A. a   B. b   C. c   D. d",
+      "PHẦN II. CÂU HỎI TRẮC NGHIỆM ĐÚNG, SAI",
+      "Câu 1. Đồ thị động năng:",
+      "a) Biên độ 2 cm.",
+      "b) Năng lượng 200 mJ.",
+      "c) Tần số góc 10 rad/s.",
+      "d) Thế năng 50 mJ.",
+      "PHẦN III. CÂU TRẮC NGHIỆM YÊU CẦU TRẢ LỜI NGẮN",
+      "Câu 1. Tỉ số động năng?",
+      "Câu 2. Chu kì riêng?",
+      "Câu 3. Khoảng cách tối thiểu?",
+      "Câu 4. Sóng điện từ:",
+      "a) Ý a.",
+      "b) Ý b.",
+      "c) Ý c.",
+      "d) Ý d.",
+      "Số phát biểu đúng là bao nhiêu?",
+      "Câu 5. Tốc độ truyền sóng?",
+      "Câu 6. Bước sóng ánh sáng?",
+      "ĐÁP ÁN VÀ LỜI GIẢI THAM KHẢO",
+      "I. BẢNG ĐÁP ÁN NHANH",
+      "Phần I – Trắc nghiệm nhiều lựa chọn",
+      "1 C 2 A",
+      "Phần II – Trắc nghiệm đúng, sai",
+      "Câu a b c d",
+      "1 Đúng Đúng Sai Đúng",
+      "Phần III – Trả lời ngắn",
+      "Câu 1 2 3 4 5 6",
+      "Đáp số 1 0,04 s 0,8 m 3 144 cm/s 0,48 μm"
+    ];
+    const parsedPdf = parseExamDocument({ lines: pdfLines, tables: [] });
+    assert.equal(parsedPdf.stats.total, 9);
+    assert.equal(parsedPdf.stats.detectedAnswers, 9, `PDF Physics expected 9/9 answers, got ${parsedPdf.stats.detectedAnswers}`);
+    assert.equal(parsedPdf.questions[0].options.find((o) => o.is_correct)?.code, "C");
+    assert.equal(parsedPdf.questions[1].options.find((o) => o.is_correct)?.code, "A");
+    assert.deepEqual(parsedPdf.questions[2].options.map((o) => o.is_correct), [true, true, false, true]);
+    assert.deepEqual(
+      parsedPdf.questions.slice(3).map((q) => q.short_answer),
+      ["1", "0,04", "0,8", "3", "144", "0,48"]
+    );
+
+    passed++;
+  }
+
+  console.log(`realWordExams2026.test.mjs: ${passed} full-exam Word & PDF suites passed.`);
 }
 
 runTests().catch((err) => {

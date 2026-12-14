@@ -128,7 +128,7 @@ export function isPhantomAnswerKeyQuestion(q) {
   // Tiêu đề phần / bảng đáp án / hướng dẫn chấm (không phải đề bài thực sự)
   if (
     cleanText.length <= 160 &&
-    /^(?:(?:\d+\.\s*)?phần\s+[ivx0-9]+|bảng\s+đáp\s+án|đáp\s+án(?:\s+và\s+lời\s+giải)?|hướng\s+dẫn\s+(?:chấm|giải)|mỗi\s+ý\s+đúng|trắc\s+nghiệm\s+(?:nhiều|đúng|trả\s+lời))/i.test(
+    /^(?:(?:[IVX\d]+[\.\)]\s*)?(?:phần\s+[ivx0-9]+|bảng\s+đáp\s+án|đáp\s+án(?:\s+và\s+lời\s+giải)?|hướng\s+dẫn\s+(?:chấm|giải)|giải\s+chi\s+tiết|lời\s+giải(?:\s+chi\s+tiết|\s+tham\s+khảo)?)|mỗi\s+ý\s+đúng|trắc\s+nghiệm\s+(?:nhiều|đúng|trả\s+lời))/i.test(
       cleanText
     )
   ) {
@@ -294,15 +294,17 @@ export function normalizeTfAnswerMap(raw) {
 }
 
 /**
- * Chuẩn hóa đáp số Phần III (tối đa 4 ký tự, bỏ khoảng trắng thừa, giữ dấu phẩy thập phân VN).
+ * Chuẩn hóa đáp số Phần III (tối đa 4 ký tự, tự tách bỏ đơn vị đo như "0,04 s", "144 cm/s", "0,48 μm", giữ dấu phẩy thập phân VN).
  */
 export function normalizeShortAnswerValue(raw) {
   if (raw === null || raw === undefined) return "";
-  return String(raw)
-    .trim()
-    .replace(/\s+/g, "")
-    .replace(/\.$/, "")
-    .slice(0, 4);
+  const cleaned = String(raw).replace(/\$/g, "").trim();
+  if (!cleaned) return "";
+  const numMatch = cleaned.match(/^-?[0-9]+(?:[.,][0-9]+)?/);
+  if (numMatch) {
+    return numMatch[0].slice(0, 4);
+  }
+  return cleaned.replace(/\s+/g, "").replace(/\.$/, "").slice(0, 4);
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   filterPhantomQuestionsAndSalvageAnswers,
   normalizeMcAnswerCode,
   normalizeTfAnswerMap,
+  normalizeShortAnswerValue,
   mergeAiAnswerKeyIntoQuestions
 } from "../src/utils/pdfAiChunking.js";
 
@@ -216,7 +217,30 @@ function runTests() {
   assert.equal(mergedSalvaged[0].answerDetected, true);
   assert.equal(mergedSalvaged[0].short_answer, "1,08");
 
-  console.log("pdfAiChunking.test.mjs: 9 test suites passed.");
+  // Suite 10: normalizeShortAnswerValue with physical units & Roman numeral phantom headings
+  assert.equal(normalizeShortAnswerValue("0,04 s"), "0,04");
+  assert.equal(normalizeShortAnswerValue("0,8 m"), "0,8");
+  assert.equal(normalizeShortAnswerValue("144 cm/s"), "144");
+  assert.equal(normalizeShortAnswerValue("0,48 μm"), "0,48");
+  assert.equal(normalizeShortAnswerValue("-2,5°C"), "-2,5");
+  assert.equal(
+    isPhantomAnswerKeyQuestion({
+      question_type: "short_answer",
+      text: "I. BẢNG ĐÁP ÁN NHANH",
+      options: []
+    }),
+    true
+  );
+  assert.equal(
+    isPhantomAnswerKeyQuestion({
+      question_type: "multiple_choice",
+      text: "II. GIẢI CHI TIẾT PHẦN I – 18 CÂU",
+      options: []
+    }),
+    true
+  );
+
+  console.log("pdfAiChunking.test.mjs: 10 test suites passed.");
 }
 
 runTests();
