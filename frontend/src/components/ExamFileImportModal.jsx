@@ -371,6 +371,7 @@ export function ImportedQuestionsEditor({
   validationNotice = ""
 }) {
   const [filterMode, setFilterMode] = useState("all");
+  const [pinnedMissingIndices, setPinnedMissingIndices] = useState([]);
   const [activePasteIdx, setActivePasteIdx] = useState(null);
   const [uploadingIdx, setUploadingIdx] = useState(null);
   const [cropTargetIdx, setCropTargetIdx] = useState(null);
@@ -378,6 +379,7 @@ export function ImportedQuestionsEditor({
   const [openImageMap, setOpenImageMap] = useState({});
   const [openExpMap, setOpenExpMap] = useState({});
   const listRef = useRef(null);
+  const lastFocusSignalRef = useRef(focusMissingSignal);
   const { toast, confirm } = useFeedback();
 
   const canCropSource = canCropFromSourceFile(sourceFile);
@@ -393,32 +395,56 @@ export function ImportedQuestionsEditor({
     for (const o of q.options || []) total += countIn(o.text);
     return acc + total;
   }, 0);
+  const isQuestionNeedsCheck = (q) =>
+    !q.answerDetected ||
+    (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer)) ||
+    Boolean(q.needsMathCheck);
+
   const missingCount = questions.filter(
     (q) =>
       !q.answerDetected ||
       (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer))
   ).length;
-  const checkCount = questions.filter(
-    (q) =>
-      !q.answerDetected ||
-      (q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer)) ||
-      Boolean(q.needsMathCheck)
-  ).length;
+  const checkCount = questions.filter(isQuestionNeedsCheck).length;
+
+  const pinnedMissingSet = new Set(pinnedMissingIndices);
+
+  const enterMissingFilter = () => {
+    const snapshot = [];
+    questions.forEach((q, idx) => {
+      if (isQuestionNeedsCheck(q)) snapshot.push(idx);
+    });
+    setPinnedMissingIndices(snapshot);
+    setFilterMode("missing");
+  };
+
+  const exitMissingFilter = () => {
+    setPinnedMissingIndices([]);
+    setFilterMode("all");
+  };
 
   useEffect(() => {
-    if (checkCount === 0 && filterMode === "missing") {
+    if (filterMode !== "missing") return;
+    const hasAnyVisible = questions.some(
+      (q, idx) => isQuestionNeedsCheck(q) || pinnedMissingSet.has(idx)
+    );
+    if (!hasAnyVisible) {
+      setPinnedMissingIndices([]);
       setFilterMode("all");
     }
-  }, [checkCount, filterMode]);
+  }, [questions, filterMode, pinnedMissingIndices]);
 
   useEffect(() => {
-    if (focusMissingSignal > 0 && missingCount > 0) {
-      setFilterMode("missing");
-      if (listRef.current) {
-        listRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (focusMissingSignal > 0 && focusMissingSignal !== lastFocusSignalRef.current) {
+      lastFocusSignalRef.current = focusMissingSignal;
+      if (missingCount > 0 || checkCount > 0) {
+        enterMissingFilter();
+        if (listRef.current) {
+          listRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
       }
     }
-  }, [focusMissingSignal, missingCount]);
+  }, [focusMissingSignal]);
 
   const updateAt = (index, updater) => {
     const next = questions.map((item, idx) => (idx === index ? updater(item) : item));
@@ -428,6 +454,11 @@ export function ImportedQuestionsEditor({
   const removeAt = (index) => {
     const target = questions[index];
     if (target?.localPreviewUrl) revokePreviewUrl(target.localPreviewUrl);
+    setPinnedMissingIndices((prev) =>
+      prev
+        .filter((i) => i !== index)
+        .map((i) => (i > index ? i - 1 : i))
+    );
     onChange(questions.filter((_, idx) => idx !== index));
   };
 
@@ -530,19 +561,19 @@ export function ImportedQuestionsEditor({
         </div>
 
         <div className="row-wrap">
-          {checkCount > 0 ? (
+          {checkCount > 0 || filterMode === "missing" ? (
             <div className="segmented" role="group" aria-label="Lọc câu hỏi cần kiểm tra">
               <button
                 type="button"
                 className={`seg-btn ${filterMode === "all" ? "is-active" : ""}`}
-                onClick={() => setFilterMode("all")}
+                onClick={exitMissingFilter}
               >
                 Tất cả ({questions.length})
               </button>
               <button
                 type="button"
                 className={`seg-btn ${filterMode === "missing" ? "is-active" : ""}`}
-                onClick={() => setFilterMode("missing")}
+                onClick={enterMissingFilter}
               >
                 Cần kiểm tra ({checkCount})
               </button>
@@ -588,7 +619,7 @@ export function ImportedQuestionsEditor({
             q.question_type === "short_answer" && !isValidShortAnswerFormat(q.short_answer);
           const needsAttention = !q.answerDetected || isInvalidSa;
           const needsCheck = needsAttention || Boolean(q.needsMathCheck);
-          if (filterMode === "missing" && !needsCheck) return null;
+          if (filterMode === "missing" && !needsCheck && !pinnedMissingSet.has(idx)) return null;
 
           const meta = getQuestionTypeMeta(q.question_type);
           const sourceLabel = SOURCE_LABELS[q.answerSource] || SOURCE_LABELS.missing;

@@ -538,29 +538,60 @@ class MtefReader {
         case 3: // emb2DOT
           out = `\\ddot{${out}}`;
           break;
+        case 4: // emb3DOT
+          out = `\\dddot{${out}}`;
+          break;
         case 5: // emb1PRIME
           out = `${out}'`;
           break;
         case 6: // emb2PRIME
           out = `${out}''`;
           break;
-        case 7: // emb3PRIME
-          out = `${out}'''`;
-          break;
-        case 9: // embTILDE
+        case 8: // embTILDE (MTEF official = 8)
           out = `\\tilde{${out}}`;
           break;
-        case 10: // embHAT
+        case 9: // embHAT (MTEF official = 9)
           out = `\\hat{${out}}`;
           break;
-        case 13: // embRARROW
+        case 10: // embNOT (MTEF official = 10)
+          out = `\\not{${out}}`;
+          break;
+        case 11: // embRARROW (MTEF official = 11)
+        case 14: // embR1ARROW (right harpoon arrow, commonly used for vectors)
           out = `\\vec{${out}}`;
           break;
-        case 14: // embLARROW
+        case 12: // embLARROW (MTEF official = 12)
+        case 15: // embL1ARROW
           out = `\\overleftarrow{${out}}`;
           break;
-        case 17: // embOBAR
+        case 13: // embBARROW (MTEF official = 13)
+          out = `\\overleftrightarrow{${out}}`;
+          break;
+        case 17: // embOBAR (MTEF official = 17)
           out = `\\overline{${out}}`;
+          break;
+        case 18: // embFROWN
+          out = `\\overset{\\frown}{${out}}`;
+          break;
+        case 19: // embSMILE
+          out = `\\overset{\\smile}{${out}}`;
+          break;
+        case 28: // embU_BAR
+          out = `\\underline{${out}}`;
+          break;
+        case 32: // embU_RARROW
+        case 35: // embU_R1ARROW
+          out = `\\underrightarrow{${out}}`;
+          break;
+        case 33: // embU_LARROW
+        case 36: // embU_L1ARROW
+          out = `\\underleftarrow{${out}}`;
+          break;
+        case 34: // embU_BARROW
+          out = `\\underleftrightarrow{${out}}`;
+          break;
+        case 37: // emb3PRIME (MTEF official = 37)
+          out = `${out}'''`;
           break;
         default:
           break;
@@ -569,19 +600,84 @@ class MtefReader {
     return out;
   }
 
+  skipMetaRecord(recType) {
+    if (recType === 7) {
+      this.skipRuler();
+      return true;
+    }
+    if (recType === 8) {
+      // FONT_STYLE_DEF
+      this.readUnsignedInt();
+      this.readU8();
+      return true;
+    }
+    if (recType === 9) {
+      // SIZE
+      const lsize = this.readU8();
+      if (lsize === 100 || lsize === 101) {
+        this.readU16();
+      } else {
+        this.readU8();
+      }
+      return true;
+    }
+    if (recType >= 10 && recType <= 14) {
+      // FULL, SUB, SUB2, SYM, SUBSYM — không có dữ liệu đi kèm
+      return true;
+    }
+    if (recType === 15) {
+      // COLOR
+      this.readUnsignedInt();
+      return true;
+    }
+    if (recType === 16) {
+      // COLOR_DEF
+      const opts = this.readU8();
+      const comps = opts & 0x01 ? 4 : 3; // CMYK vs RGB
+      for (let i = 0; i < comps; i++) this.readU16();
+      if (opts & 0x04) this.readNullTerminatedString();
+      return true;
+    }
+    if (recType === 17) {
+      // FONT_DEF
+      this.readUnsignedInt();
+      this.readNullTerminatedString();
+      return true;
+    }
+    if (recType === 18) {
+      // EQN_PREFS
+      this.skipEqnPrefs();
+      return true;
+    }
+    if (recType === 19) {
+      // ENCODING_DEF
+      this.readNullTerminatedString();
+      return true;
+    }
+    return false;
+  }
+
   readEmbellList() {
     const list = [];
     let guard = 0;
-    while (!this.eof() && guard++ < 32) {
+    while (!this.eof() && guard++ < 64) {
       const tag = this.readU8();
-      const recType = tag & 0x0f;
+      if (this.mtefVer >= 5 && tag >= 100) {
+        const skipLen = this.readUnsignedInt();
+        this.pos = Math.min(this.bytes.length, this.pos + skipLen);
+        continue;
+      }
+      const recType = this.mtefVer >= 5 ? tag : tag & 0x0f;
       if (recType === 0) break;
       if (recType === 6) {
         const opts = this.mtefVer >= 5 ? this.readU8() : (tag >> 4) & 0x0f;
-        if (this.mtefVer >= 5 ? opts & 0x08 : opts & 0x01) this.readNudge();
+        if (opts & 0x08) this.readNudge();
         const embellType = this.readU8();
         list.push(embellType);
+      } else if (this.skipMetaRecord(recType)) {
+        continue;
       } else {
+        this.partial = true;
         break;
       }
     }
@@ -687,11 +783,24 @@ class MtefReader {
         return `${s0 ? `_{${s0}}` : ""}${s1 ? `^{${s1}}` : ""}`;
       case 30: // tmDIRAC
         return `\\left\\langle ${s0} \\mid ${s1} \\right\\rangle`;
-      case 31: // tmVEC
+      case 31: {
+        // tmVEC: variation bits (0x01=left, 0x02=right, 0x04=harpoon, 0x08=under)
+        const dir = variation & 0x03;
+        const isUnder = Boolean(variation & 0x08);
+        if (isUnder) {
+          if (dir === 0x01) return `\\underleftarrow{${s0}}`;
+          if (dir === 0x03) return `\\underleftrightarrow{${s0}}`;
+          return `\\underrightarrow{${s0}}`;
+        }
+        if (dir === 0x01) return `\\overleftarrow{${s0}}`;
+        if (dir === 0x03) return `\\overleftrightarrow{${s0}}`;
         return s0.length === 1 ? `\\vec{${s0}}` : `\\overrightarrow{${s0}}`;
-      case 32: // tmHAT
+      }
+      case 32: // tmTILDE (MTEF 5 official selector = 32)
+        return s0.length === 1 ? `\\tilde{${s0}}` : `\\widetilde{${s0}}`;
+      case 33: // tmHAT (MTEF 5 official selector = 33)
         return s0.length === 1 ? `\\hat{${s0}}` : `\\widehat{${s0}}`;
-      case 33: // tmARC
+      case 34: // tmARC (MTEF 5 official selector = 34)
         return `\\overset{\\frown}{${s0}}`;
       case 37: // tmRBLB ]a, b[
         return `\\left]${s0}\\right[`;
@@ -761,7 +870,7 @@ class MtefReader {
           }
           items.push(ch);
         } else {
-          if (opts & 0x01) this.readNudge();
+          if (opts & 0x08) this.readNudge();
           this.readU8(); // typeface
           const char16 = this.readU16();
           let ch = this.mapMtCode(char16, char16 & 0xff);
@@ -822,43 +931,13 @@ class MtefReader {
       } else if (recType === 6) {
         // Standalone EMBELL
         const opts = this.mtefVer >= 5 ? this.readU8() : (tag >> 4) & 0x0f;
-        if (this.mtefVer >= 5 ? opts & 0x08 : opts & 0x01) this.readNudge();
-        this.readU8();
-      } else if (recType === 7) {
-        this.skipRuler();
-      } else if (recType === 8) {
-        // FONT_STYLE_DEF
-        this.readUnsignedInt();
-        this.readU8();
-      } else if (recType === 9) {
-        // SIZE
-        const lsize = this.readU8();
-        if (lsize === 100 || lsize === 101) {
-          this.readU16();
-        } else {
-          this.readU8();
+        if (opts & 0x08) this.readNudge();
+        const embellType = this.readU8();
+        if (items.length > 0 && items[items.length - 1]) {
+          items[items.length - 1] = this.applyEmbellishments(items[items.length - 1], [embellType]);
         }
-      } else if (recType >= 10 && recType <= 14) {
-        // FULL, SUB, SUB2, SYM, SUBSYM — không có dữ liệu đi kèm
-      } else if (recType === 15) {
-        // COLOR
-        this.readUnsignedInt();
-      } else if (recType === 16) {
-        // COLOR_DEF
-        const opts = this.readU8();
-        const comps = opts & 0x01 ? 4 : 3; // CMYK vs RGB
-        for (let i = 0; i < comps; i++) this.readU16();
-        if (opts & 0x04) this.readNullTerminatedString();
-      } else if (recType === 17) {
-        // FONT_DEF
-        this.readUnsignedInt();
-        this.readNullTerminatedString();
-      } else if (recType === 18) {
-        // EQN_PREFS
-        this.skipEqnPrefs();
-      } else if (recType === 19) {
-        // ENCODING_DEF
-        this.readNullTerminatedString();
+      } else if (this.skipMetaRecord(recType)) {
+        // Đã bỏ qua bản ghi định dạng (RULER, FONT_STYLE_DEF, SIZE, FULL..SUBSYM, COLOR, COLOR_DEF, FONT_DEF, EQN_PREFS, ENCODING_DEF)
       } else {
         this.partial = true;
         break;

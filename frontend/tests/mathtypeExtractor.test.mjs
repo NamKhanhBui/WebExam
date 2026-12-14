@@ -272,6 +272,75 @@ async function runTests() {
     assert.ok(res2.latex.includes("\\cos x"), "Should format cosx as \\cos x");
   }
 
+  // 1i. Single-character vector embellishments (embRARROW=11, embR1ARROW=14) & meta/FUTURE records inside embell list
+  // Regression for Câu 4: \vec{a} = -2\vec{i} + \vec{j} + 3\vec{k} and Câu 7: \vec{a} = (2;-1;3), \vec{a} - 2\vec{b}
+  {
+    const mtefEmbellChar = (ch, embellType, prefixMetaBytes = []) => [
+      2,
+      0x01, // mtefOPT_CHAR_EMBELL
+      129,
+      ch.charCodeAt(0) & 0xff,
+      (ch.charCodeAt(0) >> 8) & 0xff,
+      ...prefixMetaBytes,
+      6, // EMBELL
+      0x00, // opts
+      embellType,
+      0 // END of embellishment list
+    ];
+
+    // Câu 4: \vec{a} = -2\vec{i} + \vec{j} + 3\vec{k} with FULL(10), COLOR(15), FUTURE(100) inside embell lists
+    const oleCau4 = buildMathOle([
+      ...mtefEmbellChar("a", 11, [10]), // FULL(10) before EMBELL(11=embRARROW)
+      ...mtefText("=-2"),
+      ...mtefEmbellChar("i", 11, [15, 1]), // COLOR(15, idx=1) before EMBELL
+      ...mtefText("+"),
+      ...mtefEmbellChar("j", 14, [100, 2, 0x01, 0x02]), // FUTURE(100, len=2) before EMBELL(14=embR1ARROW)
+      ...mtefText("+3"),
+      ...mtefEmbellChar("k", 11)
+    ]);
+    const resCau4 = convertMtefOleToLatex(oleCau4);
+    assert.equal(resCau4.partial, false);
+    assert.equal(resCau4.latex, "$\\vec{a}=-2\\vec{i}+\\vec{j}+3\\vec{k}$");
+
+    // Câu 7: \vec{a} = (2;-1;3) and \vec{a} - 2\vec{b}
+    const oleCau7a = buildMathOle([
+      ...mtefEmbellChar("a", 11, [10]),
+      ...mtefText("="),
+      ...mtefTmpl(1, 0, mtefLine(mtefText("2;-1;3")))
+    ]);
+    const resCau7a = convertMtefOleToLatex(oleCau7a);
+    assert.equal(resCau7a.partial, false);
+    assert.equal(resCau7a.latex, "$\\vec{a}=\\left(2;-1;3\\right)$");
+
+    const oleCau7b = buildMathOle([
+      ...mtefEmbellChar("a", 11, [16, 0x00, 0, 0, 0, 0, 0, 0]), // COLOR_DEF(16, RGB) before EMBELL
+      ...mtefText("-2"),
+      ...mtefEmbellChar("b", 11)
+    ]);
+    const resCau7b = convertMtefOleToLatex(oleCau7b);
+    assert.equal(resCau7b.partial, false);
+    assert.equal(resCau7b.latex, "$\\vec{a}-2\\vec{b}$");
+
+    // Other embellishments (embTILDE=8, embHAT=9, embLARROW=12, embBARROW=13, embOBAR=17, emb3PRIME=37)
+    // and templates (tmTILDE=32, tmHAT=33, tmARC=34)
+    const oleMisc = buildMathOle([
+      ...mtefEmbellChar("x", 8),
+      ...mtefEmbellChar("y", 9),
+      ...mtefEmbellChar("z", 17),
+      ...mtefEmbellChar("f", 37),
+      ...mtefTmpl(33, 0, mtefLine(mtefText("NOB"))),
+      ...mtefTmpl(34, 0, mtefLine(mtefText("AB")))
+    ]);
+    const resMisc = convertMtefOleToLatex(oleMisc);
+    assert.equal(resMisc.partial, false);
+    assert.ok(resMisc.latex.includes("\\tilde{x}"));
+    assert.ok(resMisc.latex.includes("\\hat{y}"));
+    assert.ok(resMisc.latex.includes("\\overline{z}"));
+    assert.ok(resMisc.latex.includes("f'''"));
+    assert.ok(resMisc.latex.includes("\\widehat{NOB}"));
+    assert.ok(resMisc.latex.includes("\\overset{\\frown}{AB}"));
+  }
+
   // ===============================================================
   // Suite 2: DOCX Integration with MathType OLEObject + WMF Preview
   // ===============================================================

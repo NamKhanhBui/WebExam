@@ -187,8 +187,14 @@ function renderNode(node) {
     const chrNode = pr ? findChild(pr, "m:chr") : null;
     const chr = chrNode ? getAttr(chrNode.attrs, "m:val") : "";
     const expr = renderChildren(findChild(node, "m:e")).trim();
-    if (chr === "\u20D7" || chr === "→" || chr === "\u2192") {
+    if (chr === "\u20D7" || chr === "\u20D1" || chr === "→" || chr === "\u2192") {
       return expr.length === 1 ? `\\vec{${expr}}` : `\\overrightarrow{${expr}}`;
+    }
+    if (chr === "\u20D6" || chr === "←" || chr === "\u2190") {
+      return `\\overleftarrow{${expr}}`;
+    }
+    if (chr === "\u20E1" || chr === "↔" || chr === "\u2194") {
+      return `\\overleftrightarrow{${expr}}`;
     }
     if (chr === "\u0304" || chr === "\u0305" || chr === "¯") {
       return `\\overline{${expr}}`;
