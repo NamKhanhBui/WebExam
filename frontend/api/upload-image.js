@@ -1,5 +1,6 @@
 import { put } from "@vercel/blob";
 import { ApiAuthError, verifyAuthUser, requireRole } from "./_firebaseAdmin.js";
+import { verifyImageMagicBytes } from "./_mediaSecurityLogic.js";
 
 const ALLOWED_FOLDERS = new Set(["exam-images", "bank-images", "brand-assets"]);
 
@@ -56,6 +57,11 @@ export default async function handler(req, res) {
         error: "Định dạng ảnh chưa hỗ trợ. Chọn tệp PNG, JPG, WEBP, GIF hoặc SVG."
       });
     }
+    if (contentType === "image/svg+xml" && folder !== "brand-assets") {
+      return res.status(400).json({
+        error: "Ảnh câu hỏi chỉ chấp nhận định dạng PNG, JPG, WEBP hoặc GIF để đảm bảo an toàn."
+      });
+    }
 
     const rawBase64 = String(body.dataBase64 || "").trim();
     if (!rawBase64) {
@@ -64,7 +70,7 @@ export default async function handler(req, res) {
 
     // Cho phép gửi kèm hoặc không kèm tiền tố data:image/...;base64,
     const base64Body = rawBase64.includes(",") ? rawBase64.split(",").pop() : rawBase64;
-    const buffer = Buffer.from(base64Body, "base64");
+    let buffer = Buffer.from(base64Body, "base64");
     const maxBytes = folder === "brand-assets" ? MAX_LOGO_BYTES : MAX_IMAGE_BYTES;
 
     if (!buffer.length) {
@@ -75,6 +81,19 @@ export default async function handler(req, res) {
       return res.status(413).json({
         error: `Ảnh vượt quá giới hạn ${maxMb} MB. Nén nhỏ ảnh trước khi tải lên.`
       });
+    }
+
+    const magicCheck = verifyImageMagicBytes(buffer, contentType);
+    if (!magicCheck.ok) {
+      return res.status(400).json({
+        error:
+          contentType === "image/svg+xml"
+            ? "Tệp SVG chứa thẻ hoặc mã kịch bản không an toàn nên đã bị từ chối."
+            : "Nội dung tệp không khớp định dạng ảnh đã khai báo."
+      });
+    }
+    if (contentType === "image/svg+xml" && magicCheck.sanitizedSvg) {
+      buffer = Buffer.from(magicCheck.sanitizedSvg, "utf8");
     }
 
     const subPrefix = body.subPrefix ? sanitizeSegment(body.subPrefix, "") : "";

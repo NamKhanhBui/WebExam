@@ -1779,7 +1779,17 @@ export async function regradeExamSubmissions(examId, { allowedSubjects = null } 
 
 export async function getExamSecurityStatus() {
   try {
-    const resp = await fetch("/api/submit-exam", { method: "GET" });
+    const headers = {};
+    const currentUser = auth?.currentUser;
+    if (currentUser) {
+      try {
+        const idToken = await currentUser.getIdToken();
+        if (idToken) headers.Authorization = `Bearer ${idToken}`;
+      } catch {
+        // Ignore token lookup error; endpoint will return minimal health status
+      }
+    }
+    const resp = await fetch("/api/submit-exam", { method: "GET", headers });
     if (!resp.ok) {
       return {
         ok: false,

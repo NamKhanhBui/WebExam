@@ -62,6 +62,22 @@ async function createIdentityToolkitAccount(projectId, adminToken, { email, pass
   return data.localId;
 }
 
+async function deleteIdentityToolkitAccount(projectId, adminToken, localId) {
+  try {
+    const url = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:delete`;
+    await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ localId })
+    });
+  } catch (err) {
+    console.error("[bulk-import-users] rollback Auth user failed:", localId, err?.message || err);
+  }
+}
+
 function mapIdentityErrorMessage(code) {
   const upper = String(code || "").toUpperCase();
   if (upper.includes("EMAIL_EXISTS")) {
@@ -126,7 +142,7 @@ export default async function handler(req, res) {
           ? normalizeClassCode(rawClass)
           : rawClass.replace(/\s+/g, " ").slice(0, 60);
       const rawPassword = String(raw?.password || "").trim();
-      const password = rawPassword || generateReadablePassword(6);
+      const password = rawPassword || generateReadablePassword(8);
       const rawEmail = String(raw?.email || "").trim().slice(0, 254);
       const email = rawEmail || (usernameLower ? `${usernameLower}@thpt.local` : "");
       let assigned_subjects = [];
@@ -317,7 +333,17 @@ export default async function handler(req, res) {
 
     // Step 4: Single atomic Firestore commit for the entire batch (~161 writes max, well under 500)
     if (writes.length > 0) {
-      await firestoreCommitWrites(projectId, writes, adminToken);
+      try {
+        await firestoreCommitWrites(projectId, writes, adminToken);
+      } catch (commitErr) {
+        // Roll back newly created Firebase Auth users to prevent orphaned Auth accounts
+        await runWithConcurrency(created, WORKER_CONCURRENCY, async (item) => {
+          if (item?.uid) {
+            await deleteIdentityToolkitAccount(projectId, adminToken, item.uid);
+          }
+        });
+        throw commitErr;
+      }
     }
 
     return res.status(200).json({

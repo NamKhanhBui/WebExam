@@ -7,6 +7,20 @@ export const TEACHER_REG_RATE_LIMIT = {
   memCacheTtlMs: 5000
 };
 
+export const EXAM_PIN_RATE_LIMIT = {
+  windowMs: 15 * 60 * 1000,
+  maxTotal: 20,
+  maxFailures: 8,
+  memCacheTtlMs: 5000
+};
+
+export const AI_PARSER_RATE_LIMIT = {
+  windowMs: 15 * 60 * 1000,
+  maxTotal: 30,
+  maxFailures: 30,
+  memCacheTtlMs: 5000
+};
+
 export function extractClientIp(headers = {}) {
   const normalized = {};
   if (headers && typeof headers === "object") {
@@ -43,6 +57,13 @@ export function hashClientIp(ip, salt = "") {
 export function buildRateLimitDocId(scope, ipHash) {
   const cleanScope = String(scope || "rl").replace(/[^a-zA-Z0-9_-]/g, "");
   return `${cleanScope}_${String(ipHash || "")}`;
+}
+
+export function hashScopedKey(scope, salt = "", parts = []) {
+  const cleanScope = String(scope || "rl").replace(/[^a-zA-Z0-9_-]/g, "");
+  const payload = [String(salt || ""), ...(Array.isArray(parts) ? parts : [parts]).map((p) => String(p ?? ""))].join(":");
+  const digest = crypto.createHash("sha256").update(payload).digest("hex").slice(0, 32);
+  return `${cleanScope}_${digest}`;
 }
 
 export function evaluateRateLimitWindow(

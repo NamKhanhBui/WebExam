@@ -1,18 +1,11 @@
 import React from "react";
+import { sanitizeSvgMarkup, isSafeImageUrl } from "../../api/_mediaSecurityLogic.js";
 
-function sanitizeClientSvg(raw) {
-  if (!raw || typeof raw !== "string") return "";
-  const trimmed = raw.trim();
-  if (!/^<svg[\s>][\s\S]*<\/svg>$/i.test(trimmed)) return "";
-  if (/<script|<iframe|<foreignObject|on\w+\s*=|javascript:/i.test(trimmed)) return "";
-  return trimmed;
-}
-
-// Chỉ hiển thị imageUrl hoặc svgCode; tuyệt đối không bao giờ hiển thị imageNote cho học sinh
+// Chỉ hiển thị imageUrl hoặc svgCode đã khử độc; tuyệt đối không bao giờ hiển thị imageNote cho học sinh
 export function QuestionMedia({ question, alt = "Hình minh họa câu hỏi" }) {
   if (!question) return null;
   const imgUrl = question.imageUrl || question.image_url || "";
-  if (imgUrl) {
+  if (imgUrl && isSafeImageUrl(imgUrl)) {
     return (
       <figure className="question-figure">
         <img src={imgUrl} alt={alt} decoding="async" />
@@ -20,7 +13,7 @@ export function QuestionMedia({ question, alt = "Hình minh họa câu hỏi" })
     );
   }
 
-  const safeSvg = sanitizeClientSvg(question.svgCode || question.svg_code || "");
+  const safeSvg = sanitizeSvgMarkup(question.svgCode || question.svg_code || "");
   if (safeSvg) {
     return (
       <figure

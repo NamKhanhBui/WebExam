@@ -718,10 +718,10 @@ service cloud.firestore {
         canTeacherAccessSubject(resource.data.subject)
       );
 
-      allow create: if isAuthenticated() &&
-        request.resource.data.user_id == request.auth.uid &&
-        isValidSubmission(request.resource.data) &&
-        !('regraded_at' in request.resource.data);
+      // Block all client-side submission creation to prevent score/grade forgery.
+      // Valid submissions are created exclusively by the server-side grading endpoint
+      // (/api/submit-exam) using the Firebase Admin Service Account.
+      allow create: if false;
 
       // Only Admin or subject-scoped Teacher may update submissions, and only grading/answer-unlock fields
       allow update: if (isAdmin() || canTeacherAccessSubject(resource.data.subject)) &&

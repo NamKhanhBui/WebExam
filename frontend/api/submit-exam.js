@@ -22,6 +22,68 @@ import {
   VALID_SHOW_ANSWERS_MODES
 } from "./_examLogic.js";
 import { getPrimaryRole, canUserManageSubject } from "./_bulkAndScoreboardLogic.js";
+import {
+  EXAM_PIN_RATE_LIMIT,
+  hashScopedKey,
+  evaluateRateLimitWindow,
+  computeNextRateLimitRecord,
+  createInMemoryRateLimitCache
+} from "./_rateLimitLogic.js";
+
+const examPinRateLimitCache = createInMemoryRateLimitCache({
+  ttlMs: EXAM_PIN_RATE_LIMIT.memCacheTtlMs,
+  maxEntries: 500
+});
+
+async function checkExamPinRateLimit(projectId, adminToken, docId, nowMs) {
+  const cachedRecord = examPinRateLimitCache.get(docId, nowMs);
+  if (cachedRecord) {
+    const cachedEval = evaluateRateLimitWindow(cachedRecord, nowMs, EXAM_PIN_RATE_LIMIT);
+    if (!cachedEval.allowed) {
+      return { evalResult: cachedEval, record: cachedRecord };
+    }
+  }
+  try {
+    const snap = await firestoreGetDoc(projectId, `rate_limits/${docId}`, adminToken);
+    const record = snap.exists ? snap.data : null;
+    examPinRateLimitCache.set(docId, record, nowMs);
+    return {
+      evalResult: evaluateRateLimitWindow(record, nowMs, EXAM_PIN_RATE_LIMIT),
+      record
+    };
+  } catch (err) {
+    console.error("[submit-exam] pin rate-limit read failed:", err?.message || err);
+    return {
+      evalResult: evaluateRateLimitWindow(cachedRecord, nowMs, EXAM_PIN_RATE_LIMIT),
+      record: cachedRecord
+    };
+  }
+}
+
+async function persistExamPinRateLimit(projectId, adminToken, docId, currentRecord, outcome, nowMs) {
+  const nextRecord = computeNextRateLimitRecord(currentRecord, {
+    outcome,
+    nowMs,
+    config: EXAM_PIN_RATE_LIMIT
+  });
+  examPinRateLimitCache.set(docId, nextRecord, nowMs);
+  try {
+    await firestoreCommitWrites(
+      projectId,
+      [
+        {
+          update: {
+            name: firestoreDocName(projectId, `rate_limits/${docId}`),
+            fields: toFirestoreFields(nextRecord)
+          }
+        }
+      ],
+      adminToken
+    );
+  } catch (err) {
+    console.error("[submit-exam] pin rate-limit write failed:", err?.message || err);
+  }
+}
 
 // ===============================================================
 // Module-level Exam & Answer-Key Cache (60s TTL, max 50 exams)
@@ -247,12 +309,23 @@ export default async function handler(req, res) {
       if (submissionId) {
         return await handleGetSubmissionReview(req, res, submissionId);
       }
-      // Health & security configuration status check (used by Admin Overview)
-      return res.status(200).json({
-        ok: true,
-        serverGradingReady: hasServiceAccount(),
-        aiParserReady: Boolean(process.env.GEMINI_API_KEY)
-      });
+      // Health & security configuration status check (detailed flags require Teacher/Admin auth)
+      const hasAuthHeader = Boolean(req?.headers?.authorization || req?.headers?.Authorization);
+      if (hasAuthHeader) {
+        try {
+          const authUser = await verifyAuthUser(req);
+          if (isTeacherOrAdminUser(authUser)) {
+            return res.status(200).json({
+              ok: true,
+              serverGradingReady: hasServiceAccount(),
+              aiParserReady: Boolean(process.env.GEMINI_API_KEY)
+            });
+          }
+        } catch {
+          // Fall through to minimal public health response
+        }
+      }
+      return res.status(200).json({ ok: true });
     }
 
     if (req.method !== "POST") {
@@ -323,6 +396,28 @@ export default async function handler(req, res) {
     if (!isStaff) {
       existingAttemptCount = (userSubs || []).filter((d) => d.data?.exam_id === examId).length;
 
+      const hasRoomPin = Boolean(
+        examData.has_access_code || String(sessionSecret?.access_code || "").trim()
+      );
+      const pinNowMs = Date.now();
+      let pinRateDocId = "";
+      let pinRateRecord = null;
+      if (hasRoomPin) {
+        pinRateDocId = hashScopedKey("exam_pin", projectId, [authUser.uid, examId]);
+        const pinCheck = await checkExamPinRateLimit(projectId, adminToken, pinRateDocId, pinNowMs);
+        pinRateRecord = pinCheck.record;
+        if (!pinCheck.evalResult.allowed) {
+          if (typeof res.setHeader === "function") {
+            res.setHeader("Retry-After", String(pinCheck.evalResult.retryAfterSeconds));
+          }
+          return res.status(429).json({
+            code: "PIN_RATE_LIMITED",
+            retry_after: pinCheck.evalResult.retryAfterSeconds,
+            error: "Bạn đã nhập sai mã phòng thi quá nhiều lần. Vui lòng đợi ít phút rồi thử lại."
+          });
+        }
+      }
+
       const autoSubmittedReason = body.auto_submitted_reason
         ? String(body.auto_submitted_reason).slice(0, 300)
         : null;
@@ -333,16 +428,37 @@ export default async function handler(req, res) {
         studentProfile,
         existingAttemptCount,
         providedAccessCode: body.access_code || "",
-        nowMs: Date.now(),
+        nowMs: pinNowMs,
         isSubmitPhase: action !== "verify_session",
         isAutoSubmitted: Boolean(autoSubmittedReason)
       });
 
       if (!accessCheck.ok) {
+        if (hasRoomPin && accessCheck.code === "INVALID_ACCESS_CODE") {
+          await persistExamPinRateLimit(
+            projectId,
+            adminToken,
+            pinRateDocId,
+            pinRateRecord,
+            "invite_failure",
+            pinNowMs
+          );
+        }
         return res.status(accessCheck.status).json({
           code: accessCheck.code,
           error: accessCheck.error
         });
+      }
+
+      if (hasRoomPin && action === "verify_session") {
+        await persistExamPinRateLimit(
+          projectId,
+          adminToken,
+          pinRateDocId,
+          pinRateRecord,
+          "success",
+          pinNowMs
+        );
       }
     }
 

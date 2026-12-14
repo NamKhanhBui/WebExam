@@ -1,5 +1,86 @@
 import { GoogleGenAI } from "@google/genai";
-import { ApiAuthError, verifyAuthUser, requireRole } from "./_firebaseAdmin.js";
+import {
+  ApiAuthError,
+  verifyAuthUser,
+  requireRole,
+  hasServiceAccount,
+  getAdminAccessToken,
+  firestoreGetDoc,
+  firestoreCommitWrites,
+  firestoreDocName,
+  toFirestoreFields
+} from "./_firebaseAdmin.js";
+import { sanitizePromptFileName } from "./_mediaSecurityLogic.js";
+import {
+  AI_PARSER_RATE_LIMIT,
+  hashScopedKey,
+  evaluateRateLimitWindow,
+  computeNextRateLimitRecord,
+  createInMemoryRateLimitCache
+} from "./_rateLimitLogic.js";
+
+const aiParserRateLimitCache = createInMemoryRateLimitCache({
+  ttlMs: AI_PARSER_RATE_LIMIT.memCacheTtlMs,
+  maxEntries: 500
+});
+
+async function enforceAiParserRateLimit(authUser) {
+  const nowMs = Date.now();
+  const projectId = authUser.projectId || "default";
+  const docId = hashScopedKey("ai_parse", projectId, [authUser.uid]);
+  const cachedRecord = aiParserRateLimitCache.get(docId, nowMs);
+
+  if (cachedRecord) {
+    const cachedEval = evaluateRateLimitWindow(cachedRecord, nowMs, AI_PARSER_RATE_LIMIT);
+    if (!cachedEval.allowed) return cachedEval;
+  }
+
+  let currentRecord = cachedRecord;
+  let adminToken = "";
+  if (hasServiceAccount()) {
+    try {
+      adminToken = await getAdminAccessToken();
+      const snap = await firestoreGetDoc(projectId, `rate_limits/${docId}`, adminToken);
+      currentRecord = snap.exists ? snap.data : null;
+    } catch (err) {
+      console.error("[parse-pdf-ai] rate-limit read failed:", err?.message || err);
+    }
+  }
+
+  const evalResult = evaluateRateLimitWindow(currentRecord, nowMs, AI_PARSER_RATE_LIMIT);
+  if (!evalResult.allowed) {
+    aiParserRateLimitCache.set(docId, currentRecord, nowMs);
+    return evalResult;
+  }
+
+  const nextRecord = computeNextRateLimitRecord(currentRecord, {
+    outcome: "other_attempt",
+    nowMs,
+    config: AI_PARSER_RATE_LIMIT
+  });
+  aiParserRateLimitCache.set(docId, nextRecord, nowMs);
+
+  if (adminToken) {
+    try {
+      await firestoreCommitWrites(
+        projectId,
+        [
+          {
+            update: {
+              name: firestoreDocName(projectId, `rate_limits/${docId}`),
+              fields: toFirestoreFields(nextRecord)
+            }
+          }
+        ],
+        adminToken
+      );
+    } catch (err) {
+      console.error("[parse-pdf-ai] rate-limit write failed:", err?.message || err);
+    }
+  }
+
+  return evalResult;
+}
 
 const EXAM_JSON_SCHEMA = {
   type: "object",
@@ -95,7 +176,7 @@ Quy tắc BẮT BUỘC:
 1. Phân loại đúng 3 phần:
    - Phần I (4 lựa chọn A, B, C, D): question_type = "multiple_choice", options gồm 4 phần tử code "A", "B", "C", "D".
    - Phần II (Đúng/Sai 4 ý a, b, c, d): question_type = "true_false", options gồm 4 phần tử code "a", "b", "c", "d", is_correct = true nếu ý đó Đúng, false nếu Sai.
-   - Phần III (Trả lời ngắn): question_type = "short_answer", options = [], short_answer là đáp số tối đa 4 ký tự (VD: "7,35", "-2,5", "1990", dùng dấu phẩy thập phân kiểu Việt Nam nếu có).
+   - Phần III (Trả lời ngắn): question_type = "short_answer", options = [], short_answer CHỈ ghi phần số tối đa 4 ký tự, BẮT BUỘC bỏ đơn vị đo phía sau (VD: "0,04 s" -> "0,04", "144 cm/s" -> "144", "0,48 μm" -> "0,48", "7,35", "-2,5", dùng dấu phẩy thập phân kiểu Việt Nam nếu có). Lưu ý: nếu 1 câu nằm trong Phần III có liệt kê các phát biểu a), b), c), d) rồi hỏi "số phát biểu đúng là bao nhiêu?" thì vẫn là "short_answer" (giữ các ý a..d trong text, options = []).
    - Bỏ qua hoàn toàn các trang/mục KHÔNG phải câu hỏi trắc nghiệm GDPT 2018: Công văn giới thiệu, Cấu trúc đề, Ma trận đề, Bản đặc tả, Mục lục "NỘI DUNG ÔN TẬP", số trang chân trang, và PHẦN IV TỰ LUẬN (không có đáp án trắc nghiệm/trả lời ngắn).
    - BẮT BUỘC điền đúng question_number (số thứ tự câu trong từng phần, VD: Phần I Câu 1 -> 1, Phần II Câu 1 -> 1, Phần III Câu 1 -> 1) cho MỌI phần tử trong cả questions và answer_key để hệ thống ghép đáp án xuyên trang chính xác.
    - KHÔNG lặp lại tiền tố đánh số "Câu 1.", "Câu 15.", "Câu 2:" ở đầu trường text (chỉ ghi nội dung đề bài; số thứ tự câu ghi vào trường question_number).
@@ -128,7 +209,11 @@ Quy tắc BẮT BUỘC:
 
 function sanitizeShort(val) {
   if (val === null || val === undefined) return "";
-  return String(val).trim().replace(/\s+/g, "").slice(0, 4);
+  const cleaned = String(val).replace(/\$/g, "").trim();
+  if (!cleaned) return "";
+  const numMatch = cleaned.match(/^-?[0-9]+(?:[.,][0-9]+)?/);
+  if (numMatch) return numMatch[0].slice(0, 4);
+  return cleaned.replace(/\s+/g, "").replace(/\.$/, "").slice(0, 4);
 }
 
 function sanitizeFigureBox(box, allowedPages = null) {
@@ -169,8 +254,9 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "Phương thức gửi yêu cầu không được hỗ trợ." });
   }
 
+  let authUser;
   try {
-    const authUser = await verifyAuthUser(req);
+    authUser = await verifyAuthUser(req);
     requireRole(
       authUser,
       ["teacher", "admin"],
@@ -182,6 +268,18 @@ export default async function handler(req, res) {
     }
     return res.status(401).json({
       error: "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục."
+    });
+  }
+
+  const aiRateCheck = await enforceAiParserRateLimit(authUser);
+  if (!aiRateCheck.allowed) {
+    if (typeof res.setHeader === "function") {
+      res.setHeader("Retry-After", String(aiRateCheck.retryAfterSeconds));
+    }
+    return res.status(429).json({
+      code: "AI_RATE_LIMITED",
+      retry_after: aiRateCheck.retryAfterSeconds,
+      error: "Bạn đã gửi quá nhiều lượt đọc đề AI trong 15 phút. Vui lòng đợi ít phút rồi thử lại."
     });
   }
 
@@ -197,10 +295,11 @@ export default async function handler(req, res) {
     const {
       fileBase64,
       mimeType = "application/pdf",
-      fileName = "de-thi.pdf",
+      fileName: rawFileName = "de-thi.pdf",
       pageImages = null,
       previousContext = null
     } = body;
+    const fileName = sanitizePromptFileName(rawFileName, "de-thi.pdf");
 
     const allowedImageMimes = new Set(["image/png", "image/jpeg", "image/webp"]);
     const allowedMimes = new Set(["application/pdf", ...allowedImageMimes]);
