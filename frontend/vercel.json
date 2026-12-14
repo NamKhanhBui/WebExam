@@ -8,6 +8,12 @@
     },
     "api/bulk-import-users.js": {
       "maxDuration": 60
+    },
+    "api/teacher-invites.js": {
+      "maxDuration": 30
+    },
+    "api/register-teacher.js": {
+      "maxDuration": 30
     }
   },
   "rewrites": [

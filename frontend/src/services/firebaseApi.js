@@ -2010,3 +2010,118 @@ export async function uploadBrandLogoToStorage(file) {
     throw new Error(formatStorageError(err));
   }
 }
+
+// =====================================================================
+// TEACHER INVITE CODES (Admin-only CRUD) & TEACHER SELF-REGISTRATION
+// =====================================================================
+
+async function getCurrentIdTokenOrThrow() {
+  assertReady();
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+  try {
+    return await currentUser.getIdToken();
+  } catch {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+}
+
+export async function listTeacherInvites() {
+  const idToken = await getCurrentIdTokenOrThrow();
+  const resp = await fetch("/api/teacher-invites", {
+    method: "GET",
+    headers: { Authorization: `Bearer ${idToken}` }
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || "Không thể tải danh sách mã mời giáo viên.");
+  }
+  return Array.isArray(data.invites) ? data.invites : [];
+}
+
+export async function createTeacherInvite({ school_name, code = "", max_uses = 0, expires_at = "" }) {
+  const idToken = await getCurrentIdTokenOrThrow();
+  const resp = await fetch("/api/teacher-invites", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`
+    },
+    body: JSON.stringify({
+      school_name,
+      code,
+      max_uses,
+      expires_at: expires_at || null
+    })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || "Không thể tạo mã mời giáo viên.");
+  }
+  return data.invite;
+}
+
+export async function updateTeacherInvite({ code, active, school_name, max_uses, expires_at }) {
+  const idToken = await getCurrentIdTokenOrThrow();
+  const resp = await fetch("/api/teacher-invites", {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`
+    },
+    body: JSON.stringify({ code, active, school_name, max_uses, expires_at })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || "Không thể cập nhật trạng thái mã mời.");
+  }
+  return data.invite;
+}
+
+export async function deleteTeacherInvite(code) {
+  const idToken = await getCurrentIdTokenOrThrow();
+  const resp = await fetch(`/api/teacher-invites?code=${encodeURIComponent(code)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${idToken}` }
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || "Không thể xóa mã mời giáo viên.");
+  }
+  return data;
+}
+
+export async function registerTeacherWithInvite({
+  full_name,
+  subject,
+  username,
+  email,
+  password,
+  invite_code
+}) {
+  let resp;
+  try {
+    resp = await fetch("/api/register-teacher", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name,
+        subject,
+        username,
+        email,
+        password,
+        invite_code
+      })
+    });
+  } catch {
+    throw new Error("Không kết nối được tới máy chủ đăng ký. Kiểm tra mạng và thử lại.");
+  }
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || "Không thể đăng ký tài khoản giáo viên. Kiểm tra lại mã mời.");
+  }
+  return data;
+}

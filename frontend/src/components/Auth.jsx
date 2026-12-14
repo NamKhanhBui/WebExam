@@ -7,6 +7,7 @@ import { useBrand } from "../context/BrandContext";
 import {
   loginWithFirebase,
   registerWithFirebase,
+  registerTeacherWithInvite,
   sendFirebasePasswordReset
 } from "../services/firebaseApi";
 import { isFirebaseConfigured } from "../firebase";
@@ -385,9 +386,31 @@ export function Register() {
     }
 
     if (isTeacherReg) {
-      setError(
-        "Tài khoản Giáo viên do Quản trị viên cấp. Liên hệ Quản trị viên của trường để được tạo tài khoản."
-      );
+      if (!form.inviteCode.trim()) {
+        setError("Nhập mã mời giáo viên do nhà trường cấp.");
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await registerTeacherWithInvite({
+          full_name: form.fn.trim(),
+          subject: form.subject,
+          username: form.u.trim(),
+          email: form.email.trim(),
+          password: form.p,
+          invite_code: form.inviteCode.trim()
+        });
+        toast.success(
+          `Đã tạo tài khoản Giáo viên môn ${res?.subject || form.subject}. Bạn có thể đăng nhập ngay.`
+        );
+        navigate("/login", { replace: true });
+      } catch (err) {
+        setError(
+          err?.message || "Không thể đăng ký tài khoản Giáo viên. Kiểm tra lại mã mời và thông tin."
+        );
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 

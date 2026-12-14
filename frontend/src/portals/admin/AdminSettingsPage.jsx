@@ -15,6 +15,7 @@ import {
   XIcon,
   PlusCircleIcon
 } from "../../components/Icons";
+import { TeacherInviteCodesPanel } from "./TeacherInviteCodesPanel";
 
 export function AdminSettingsPage() {
   const { brand, updateBrand, resetBrand } = useBrand();
@@ -148,6 +149,7 @@ export function AdminSettingsPage() {
   };
 
   return (
+    <div className="stack-lg">
     <form className="stack-lg" onSubmit={handleSubmit} noValidate>
       <div className="page-head">
         <div className="page-head-copy">
@@ -502,5 +504,8 @@ export function AdminSettingsPage() {
         </div>
       </section>
     </form>
+
+    <TeacherInviteCodesPanel defaultSchoolName={brand.schoolName} />
+    </div>
   );
 }
