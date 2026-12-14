@@ -10,6 +10,7 @@ import {
   sendFirebasePasswordReset
 } from "../services/firebaseApi";
 import { isFirebaseConfigured } from "../firebase";
+import { THPT_SUBJECTS } from "../constants/thpt2018";
 
 function BrandLogoMark({ logoUrl, shortName }) {
   const [broken, setBroken] = useState(false);
@@ -310,6 +311,7 @@ export function Register() {
     u: "",
     fn: "",
     cls: "",
+    subject: "",
     p: "",
     cp: "",
     email: "",
@@ -364,6 +366,11 @@ export function Register() {
 
     if (!form.u.trim() || !form.fn.trim() || !form.email.trim() || !form.p) {
       setError("Điền đầy đủ họ tên, tên đăng nhập, email và mật khẩu.");
+      return;
+    }
+
+    if (isTeacherReg && !form.subject) {
+      setError("Vui lòng chọn môn học giảng dạy.");
       return;
     }
 
@@ -467,26 +474,46 @@ export function Register() {
             </div>
 
             <div className="field">
-              <label className="field-label" htmlFor="reg-classname">
-                {isTeacherReg ? "Tổ chuyên môn" : "Lớp (Khối 10/11/12)"}
+              <label className="field-label" htmlFor={isTeacherReg ? "reg-subject" : "reg-classname"}>
+                {isTeacherReg ? "Môn học giảng dạy" : "Lớp (Khối 10/11/12)"}
               </label>
-              <input
-                id="reg-classname"
-                name="class_name"
-                type="text"
-                list={!isTeacherReg && brand.classList?.length > 0 ? "school-class-options" : undefined}
-                className="field-input"
-                placeholder={isTeacherReg ? "Ví dụ: Tổ Toán - Tin" : "Ví dụ: 12A1"}
-                value={form.cls}
-                onChange={(e) => setForm({ ...form, cls: e.target.value })}
-              />
-              {!isTeacherReg && brand.classList?.length > 0 ? (
-                <datalist id="school-class-options">
-                  {brand.classList.map((cls) => (
-                    <option key={cls} value={cls} />
+              {isTeacherReg ? (
+                <select
+                  id="reg-subject"
+                  name="subject"
+                  className="field-select"
+                  value={form.subject}
+                  onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                  required
+                >
+                  <option value="">-- Chọn môn học --</option>
+                  {THPT_SUBJECTS.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {subj}
+                    </option>
                   ))}
-                </datalist>
-              ) : null}
+                </select>
+              ) : (
+                <>
+                  <input
+                    id="reg-classname"
+                    name="class_name"
+                    type="text"
+                    list={brand.classList?.length > 0 ? "school-class-options" : undefined}
+                    className="field-input"
+                    placeholder="Ví dụ: 12A1"
+                    value={form.cls}
+                    onChange={(e) => setForm({ ...form, cls: e.target.value })}
+                  />
+                  {brand.classList?.length > 0 ? (
+                    <datalist id="school-class-options">
+                      {brand.classList.map((cls) => (
+                        <option key={cls} value={cls} />
+                      ))}
+                    </datalist>
+                  ) : null}
+                </>
+              )}
             </div>
           </div>
 
