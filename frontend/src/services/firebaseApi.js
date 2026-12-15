@@ -1553,7 +1553,9 @@ export async function submitExamAndGrade({
       score: graded.score,
       correct_count: graded.correct_count,
       total_questions: graded.total_questions,
-      answers_locked
+      answers_locked,
+      show_answers_mode: exam.show_answers_mode || "immediately",
+      exam_end_at: exam.end_at || null
     };
   }
 

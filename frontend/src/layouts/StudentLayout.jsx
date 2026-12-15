@@ -11,7 +11,7 @@ import {
 const STUDENT_NAV = [
   { to: "/student", end: true, label: "Tổng quan học tập", icon: HomeIcon },
   { to: "/student/exams", label: "Phòng luyện đề", icon: FileEditIcon },
-  { to: "/student/history", label: "Kết quả đã thi", icon: ClockHistoryIcon },
+  { to: "/student/history", label: "Lịch sử thi", icon: ClockHistoryIcon },
   { to: "/student/profile", label: "Hồ sơ học sinh", icon: UserIcon }
 ];
 

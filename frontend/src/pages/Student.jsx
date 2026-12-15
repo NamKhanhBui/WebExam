@@ -543,7 +543,7 @@ export function StudentDashboard({
   );
 }
 
-// --- 2. KẾT QUẢ ĐÃ THI ---
+// --- 2. LỊCH SỬ THI ---
 export function StudentHistory({ token, exams = [], onTakeExam }) {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -643,7 +643,7 @@ export function StudentHistory({ token, exams = [], onTakeExam }) {
     <div className="stack-lg">
       <div className="page-head">
         <div className="page-head-copy">
-          <h1>Kết quả đã thi</h1>
+          <h1>Lịch sử thi</h1>
           <p className="page-sub">
             Điểm quy đổi thang 10 theo cách tính GDPT 2018. Mở từng bài để xem đáp án từng phần.
           </p>
@@ -1139,6 +1139,8 @@ export function ExamTake({ token, examId, me, onClose }) {
   const [lastSavedText, setLastSavedText] = useState("");
   const [proctorStarted, setProctorStarted] = useState(false);
   const [draftViolations, setDraftViolations] = useState([]);
+  const [submittedResult, setSubmittedResult] = useState(null);
+  const [reviewingSubmitted, setReviewingSubmitted] = useState(false);
   const [selectedPassageId, setSelectedPassageId] = useState(null);
   const [activeQuestionId, setActiveQuestionId] = useState(null);
   const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);
@@ -1214,7 +1216,7 @@ export function ExamTake({ token, examId, me, onClose }) {
 
   const antiCheatEnabled = Boolean(data?.exam?.anti_cheat_enabled);
   const maxViolations = Number(data?.exam?.max_violations) > 0 ? Number(data.exam.max_violations) : 3;
-  const examActive = Boolean(data) && (!antiCheatEnabled || proctorStarted);
+  const examActive = Boolean(data) && !submittedResult && (!antiCheatEnabled || proctorStarted);
 
   const isEnglishReadingExam = Boolean(data?.exam && isEnglishExam(data.exam));
   const currentSection = data?.sections?.length
@@ -1555,11 +1557,15 @@ export function ExamTake({ token, examId, me, onClose }) {
     }
 
     try {
-      await submitExamAndGrade({
+      const elapsedSeconds = Math.max(
+        0,
+        (Number(data.exam.duration) || 50) * 60 - (currentRemaining < 0 ? 0 : currentRemaining)
+      );
+      const res = await submitExamAndGrade({
         exam_id: examId,
         user_id: me.id,
         answers: latestAnswers.current,
-        duration_seconds: data.exam.duration * 60 - (currentRemaining < 0 ? 0 : currentRemaining),
+        duration_seconds: elapsedSeconds,
         violations: vList,
         violation_count: vList.length,
         auto_submitted_reason: autoReason || (isAuto ? "timeout" : null),
@@ -1577,7 +1583,23 @@ export function ExamTake({ token, examId, me, onClose }) {
       } else {
         toast.success(isAuto ? "Hết giờ làm bài. Hệ thống đã tự động thu bài." : "Đã nộp bài làm.");
       }
-      setTimeout(() => onClose(true), 1100);
+      setSubmittedResult({
+        submissionId: res?.id || null,
+        title: data.exam.title,
+        subject: data.exam.subject,
+        grade_level: data.exam.grade_level,
+        score: Number(res?.score ?? 0),
+        correct_count: Number(res?.correct_count ?? 0),
+        total_questions: Number(res?.total_questions ?? data.questions.length),
+        duration_seconds: elapsedSeconds,
+        violation_count: vList.length,
+        auto_submitted_reason: autoReason || (isAuto ? "timeout" : null),
+        answers_locked: Boolean(res?.answers_locked),
+        show_answers_mode: res?.show_answers_mode || data.exam.show_answers_mode || "immediately",
+        exam_end_at: res?.exam_end_at || data.exam.end_at || null,
+        submitted_at: new Date().toISOString()
+      });
+      setIsSubmitting(false);
     } catch (err) {
       toast.error(
         err?.message ||
@@ -1678,6 +1700,125 @@ export function ExamTake({ token, examId, me, onClose }) {
             Quay lại danh sách đề
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (submittedResult) {
+    const scoreText = Number(submittedResult.score || 0).toFixed(2);
+    const spentMins = Math.floor((submittedResult.duration_seconds || 0) / 60);
+    const spentSecs = (submittedResult.duration_seconds || 0) % 60;
+    const spentClock = `${String(spentMins).padStart(2, "0")}:${String(spentSecs).padStart(2, "0")}`;
+    const statusBanner =
+      submittedResult.auto_submitted_reason === "violation_limit"
+        ? { cls: "tag-danger", text: "Tự động thu bài (vượt giới hạn vi phạm)" }
+        : submittedResult.auto_submitted_reason === "timeout"
+        ? { cls: "tag-warning", text: "Hết giờ · Tự động thu bài" }
+        : { cls: "tag-success", text: "Đã nộp bài thành công" };
+
+    return (
+      <div className="exam-room-overlay">
+        <div className="app-main exam-result-wrap">
+          <section className="surface-card exam-result-card stack-md" aria-labelledby="exam-result-heading">
+            <div className="row-wrap">
+              <span className={`tag ${statusBanner.cls}`}>
+                <CheckCircleIcon size={14} />
+                <span>{statusBanner.text}</span>
+              </span>
+              {submittedResult.grade_level ? (
+                <span className="tag tag-accent">{getGradeLabel(submittedResult.grade_level)}</span>
+              ) : null}
+              {submittedResult.subject ? (
+                <span className="tag">{submittedResult.subject}</span>
+              ) : null}
+            </div>
+
+            <div className="stack-xs">
+              <h1 id="exam-result-heading" className="exam-result-title">
+                {submittedResult.title}
+              </h1>
+              <p className="page-sub">
+                Kết quả bài thi bạn vừa hoàn thành (quy đổi thang điểm 10 theo chuẩn GDPT 2018).
+              </p>
+            </div>
+
+            <div className="exam-result-score-box">
+              <span className="exam-result-score-label">Điểm bài thi</span>
+              <div className="exam-result-score-value num">
+                <strong>{scoreText}</strong>
+                <span>/ 10</span>
+              </div>
+            </div>
+
+            <div className="exam-result-meta-grid">
+              <div className="exam-result-meta-item">
+                <span className="page-sub">Thời gian làm bài</span>
+                <strong className="num">{spentClock}</strong>
+              </div>
+              <div className="exam-result-meta-item">
+                <span className="page-sub">Số câu hỏi</span>
+                <strong className="num">{submittedResult.total_questions} câu</strong>
+              </div>
+              {submittedResult.violation_count > 0 ? (
+                <div className="exam-result-meta-item">
+                  <span className="page-sub">Vi phạm quy chế</span>
+                  <strong className="num">{submittedResult.violation_count} lần</strong>
+                </div>
+              ) : null}
+            </div>
+
+            {submittedResult.answers_locked ? (
+              <div className="well stack-xs" role="status">
+                <strong>Đáp án và lời giải đang tạm khóa</strong>
+                <p className="page-sub">
+                  {submittedResult.show_answers_mode === "after_close" && submittedResult.exam_end_at
+                    ? `Đáp án và lời giải mở sau ${formatSessionDateTimeVi(submittedResult.exam_end_at)}.`
+                    : "Đề thi này chỉ công bố điểm số và không mở đáp án chi tiết."}
+                </p>
+              </div>
+            ) : null}
+
+            <div className="exam-result-actions">
+              {submittedResult.submissionId && !submittedResult.answers_locked ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setReviewingSubmitted(true)}
+                >
+                  <EyeIcon size={16} />
+                  <span>Xem chi tiết bài làm</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={
+                  submittedResult.submissionId && !submittedResult.answers_locked
+                    ? "btn btn-secondary"
+                    : "btn btn-primary"
+                }
+                onClick={() => onClose(false)}
+              >
+                <BookOpenIcon size={16} />
+                <span>Về danh sách đề thi</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => onClose(true)}
+              >
+                <span>Xem lịch sử thi</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        {reviewingSubmitted && submittedResult.submissionId ? (
+          <ExamReview
+            token={token}
+            submissionId={submittedResult.submissionId}
+            onClose={() => setReviewingSubmitted(false)}
+          />
+        ) : null}
       </div>
     );
   }
