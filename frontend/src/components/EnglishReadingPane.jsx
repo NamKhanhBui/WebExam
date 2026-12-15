@@ -1,22 +1,20 @@
 import React, { useState, useEffect, useRef } from "react";
 import { MathText } from "./MathText";
-import { BookOpenIcon, PinIcon, XIcon, ArrowRightIcon } from "./Icons";
+import { BookOpenIcon, XIcon, ArrowRightIcon } from "./Icons";
 
 const FONT_SIZE_CLASSES = ["reading-font-sm", "reading-font-md", "reading-font-lg"];
 
 /**
- * Khung hiển thị bài đọc Tiếng Anh chia đôi màn hình (phong cách IELTS / TOEIC).
- * Cho phép ghim cố định bài đọc bên trái, chuyển nhanh giữa nhiều bài đọc,
- * tăng/giảm cỡ chữ và cuộn độc lập với danh sách câu hỏi bên phải.
+ * Khung hiển thị bài đọc Tiếng Anh chia đôi màn hình cố định (phong cách IELTS / TOEIC).
+ * Tự động kích hoạt cho các đề thi môn Tiếng Anh có bài đọc, hỗ trợ chuyển nhanh giữa
+ * nhiều bài đọc, tăng/giảm cỡ chữ và cuộn độc lập với danh sách câu hỏi bên phải.
  */
 export function EnglishReadingPane({
   groups = [],
   activeGroup = null,
-  isPinned = false,
   onSelectGroup,
-  onTogglePin,
   onJumpToQuestions,
-  onCloseSplit,
+  onCloseMobile,
   className = ""
 }) {
   const [fontStep, setFontStep] = useState(1);
@@ -45,29 +43,9 @@ export function EnglishReadingPane({
               <span>{activeGroup.title}</span>
             </span>
             <span className="reading-pane-range num">{activeGroup.rangeLabel}</span>
-            {isPinned ? (
-              <span className="tag tag-accent reading-pinned-chip">Đang ghim</span>
-            ) : (
-              <span className="reading-sync-hint">Tự chuyển theo câu hỏi</span>
-            )}
           </div>
 
           <div className="reading-pane-actions">
-            <button
-              type="button"
-              className={`btn btn-sm ${isPinned ? "btn-primary" : "btn-secondary"}`}
-              onClick={() => onTogglePin?.(activeGroup.id)}
-              aria-pressed={isPinned}
-              title={
-                isPinned
-                  ? "Bỏ ghim để bài đọc tự động chuyển theo câu hỏi bạn đang làm"
-                  : "Ghim cố định bài đọc này bên trái màn hình"
-              }
-            >
-              <PinIcon size={14} filled={isPinned} />
-              <span>{isPinned ? "Đã ghim" : "Ghim bài đọc"}</span>
-            </button>
-
             <div className="reading-font-controls" role="group" aria-label="Cỡ chữ bài đọc">
               <button
                 type="button"
@@ -91,13 +69,13 @@ export function EnglishReadingPane({
               </button>
             </div>
 
-            {onCloseSplit ? (
+            {onCloseMobile ? (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm reading-close-btn"
-                onClick={onCloseSplit}
-                aria-label="Thu gọn khung bài đọc"
-                title="Tắt chia đôi màn hình"
+                className="btn btn-secondary btn-sm reading-close-btn reading-mobile-only"
+                onClick={onCloseMobile}
+                aria-label="Đóng khung bài đọc"
+                title="Đóng"
               >
                 <XIcon size={15} />
               </button>
@@ -139,9 +117,7 @@ export function EnglishReadingPane({
 
       <div className="reading-pane-footer">
         <span className="page-sub">
-          {isPinned
-            ? "Bài đọc đang được ghim cố định để đối chiếu khi làm câu hỏi bên phải."
-            : "Bấm Ghim bài đọc để cố định đoạn văn này khi cuộn qua các câu hỏi."}
+          {activeGroup.title} · Áp dụng cho {activeGroup.rangeLabel}
         </span>
         {onJumpToQuestions ? (
           <button

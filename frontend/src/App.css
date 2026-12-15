@@ -1617,9 +1617,12 @@
   border: var(--rule-hair) solid var(--color-rule);
 }
 
-.reading-sync-hint {
-  font-size: var(--text-xs);
-  color: var(--color-muted);
+.reading-mobile-only {
+  display: none;
+}
+
+.reading-desktop-only {
+  display: inline;
 }
 
 .reading-pane-actions {
@@ -1879,10 +1882,14 @@
   }
 
   .reading-split-resizer,
-  .reading-split-toggle,
   .reading-palette-trigger,
-  .reading-topbar-submit {
+  .reading-topbar-submit,
+  .reading-desktop-only {
     display: none;
+  }
+
+  .reading-mobile-only {
+    display: inline-flex;
   }
 
   .reading-split-pane {

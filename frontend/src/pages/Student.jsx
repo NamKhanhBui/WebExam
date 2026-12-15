@@ -38,9 +38,7 @@ import {
   GridIcon,
   SendIcon,
   BookOpenIcon,
-  ShieldIcon,
-  PinIcon,
-  ColumnsIcon
+  ShieldIcon
 } from "../components/Icons";
 import {
   useFeedback,
@@ -1144,8 +1142,6 @@ export function ExamTake({ token, examId, me, onClose }) {
   const [lastSavedText, setLastSavedText] = useState("");
   const [proctorStarted, setProctorStarted] = useState(false);
   const [draftViolations, setDraftViolations] = useState([]);
-  const [splitReadingEnabled, setSplitReadingEnabled] = useState(true);
-  const [pinnedPassageId, setPinnedPassageId] = useState(null);
   const [selectedPassageId, setSelectedPassageId] = useState(null);
   const [activeQuestionId, setActiveQuestionId] = useState(null);
   const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);
@@ -1234,17 +1230,16 @@ export function ExamTake({ token, examId, me, onClose }) {
   );
 
   const hasEnglishPassages = isEnglishReadingExam && passageGroups.length > 0;
-  const isSplitReadingActive = hasEnglishPassages && splitReadingEnabled;
+  const isSplitReadingActive = hasEnglishPassages;
 
   const displayedPassageGroup = useMemo(
     () =>
       resolveDisplayedPassageGroup({
         groups: passageGroups,
-        pinnedPassageId,
         selectedPassageId,
         activeQuestionId
       }),
-    [passageGroups, pinnedPassageId, selectedPassageId, activeQuestionId]
+    [passageGroups, selectedPassageId, activeQuestionId]
   );
 
   const passageGroupByStartIndex = useMemo(() => {
@@ -1253,15 +1248,14 @@ export function ExamTake({ token, examId, me, onClose }) {
     return map;
   }, [passageGroups]);
 
-  // Reset trạng thái ghim bài đọc khi đổi phần thi
+  // Reset trạng thái bài đọc khi đổi phần thi
   useEffect(() => {
-    setPinnedPassageId(null);
     setSelectedPassageId(null);
     setActiveQuestionId(null);
     setMobilePassageOpen(false);
   }, [sectionIdx, examId]);
 
-  // Đồng bộ bài đọc theo câu hỏi đang hiển thị trong khung nhìn (khi không ghim cứng)
+  // Đồng bộ bài đọc bên trái theo câu hỏi đang hiển thị trong khung nhìn bên phải
   useEffect(() => {
     if (!isSplitReadingActive || !examActive) return;
     const rootEl = questionPaneRef.current;
@@ -1282,9 +1276,7 @@ export function ExamTake({ token, examId, me, onClose }) {
         if (!matched) return;
         if (findPassageGroupForQuestion(passageGroups, matched.id)) {
           setActiveQuestionId(matched.id);
-          if (!pinnedPassageId) {
-            setSelectedPassageId(null);
-          }
+          setSelectedPassageId(null);
         }
       },
       {
@@ -1296,7 +1288,7 @@ export function ExamTake({ token, examId, me, onClose }) {
 
     nodes.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [isSplitReadingActive, examActive, currentSection, passageGroups, pinnedPassageId]);
+  }, [isSplitReadingActive, examActive, currentSection, passageGroups]);
 
   // Kéo thanh chia tỷ lệ giữa bài đọc (trái) và câu hỏi (phải)
   const handleStartSplitResize = useCallback((event) => {
@@ -1335,26 +1327,19 @@ export function ExamTake({ token, examId, me, onClose }) {
     }
   }, []);
 
-  const handleTogglePinPassage = useCallback((groupId) => {
-    setSplitReadingEnabled(true);
-    setSelectedPassageId(groupId);
-    setPinnedPassageId((prev) => (prev === groupId ? null : groupId));
-  }, []);
-
   const handleSelectPassageTab = useCallback((group) => {
     if (!group) return;
     setSelectedPassageId(group.id);
-    setPinnedPassageId((prev) => (prev ? group.id : null));
   }, []);
 
   const handleFocusQuestionContext = useCallback(
     (qId) => {
       setActiveQuestionId(qId);
-      if (!pinnedPassageId && findPassageGroupForQuestion(passageGroups, qId)) {
+      if (findPassageGroupForQuestion(passageGroups, qId)) {
         setSelectedPassageId(null);
       }
     },
-    [pinnedPassageId, passageGroups]
+    [passageGroups]
   );
 
   const handleJumpToPassageQuestions = useCallback((group) => {
@@ -1832,20 +1817,6 @@ export function ExamTake({ token, examId, me, onClose }) {
             </h1>
           </div>
           <div className="exam-room-status">
-            {hasEnglishPassages ? (
-              <button
-                type="button"
-                className={`btn btn-sm reading-split-toggle ${
-                  isSplitReadingActive ? "btn-primary" : "btn-secondary"
-                }`}
-                onClick={() => setSplitReadingEnabled((v) => !v)}
-                aria-pressed={isSplitReadingActive}
-                title="Chia đôi màn hình: bài đọc bên trái, câu hỏi bên phải (IELTS / TOEIC)"
-              >
-                <ColumnsIcon size={15} />
-                <span>{isSplitReadingActive ? "Chia đôi bài đọc" : "Ghim bài đọc"}</span>
-              </button>
-            ) : null}
             {isSplitReadingActive ? (
               <>
                 <button
@@ -1919,17 +1890,9 @@ export function ExamTake({ token, examId, me, onClose }) {
             <EnglishReadingPane
               groups={passageGroups}
               activeGroup={displayedPassageGroup}
-              isPinned={pinnedPassageId === displayedPassageGroup.id}
               onSelectGroup={handleSelectPassageTab}
-              onTogglePin={handleTogglePinPassage}
               onJumpToQuestions={handleJumpToPassageQuestions}
-              onCloseSplit={() => {
-                if (mobilePassageOpen) {
-                  setMobilePassageOpen(false);
-                } else {
-                  setSplitReadingEnabled(false);
-                }
-              }}
+              onCloseMobile={() => setMobilePassageOpen(false)}
               className={mobilePassageOpen ? "is-mobile-open" : ""}
             />
             <div
@@ -2002,7 +1965,6 @@ export function ExamTake({ token, examId, me, onClose }) {
             const isGroupDisplayed = Boolean(
               groupForStart && displayedPassageGroup?.id === groupForStart.id
             );
-            const isGroupPinned = Boolean(groupForStart && pinnedPassageId === groupForStart.id);
             return (
               <React.Fragment key={q.id}>
                 {showPassage ? (
@@ -2017,53 +1979,44 @@ export function ExamTake({ token, examId, me, onClose }) {
                           Áp dụng cho {groupForStart.rangeLabel}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${isGroupPinned ? "btn-primary" : "btn-secondary"}`}
-                        onClick={() => {
-                          handleTogglePinPassage(groupForStart.id);
-                          setMobilePassageOpen(true);
-                        }}
-                        aria-pressed={isGroupPinned}
-                      >
-                        <PinIcon size={13} filled={isGroupPinned} />
-                        <span>
-                          {isGroupPinned
-                            ? "Đang ghim bên trái"
-                            : isGroupDisplayed
-                            ? "Ghim cố định"
-                            : "Mở & Ghim bên trái"}
-                        </span>
-                      </button>
+                      {isGroupDisplayed ? (
+                        <>
+                          <span className="page-sub reading-desktop-only">Đang hiển thị bên trái</span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm reading-mobile-only"
+                            onClick={() => {
+                              setSelectedPassageId(groupForStart.id);
+                              setMobilePassageOpen(true);
+                            }}
+                          >
+                            <BookOpenIcon size={13} />
+                            <span>Xem bài đọc</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            setSelectedPassageId(groupForStart.id);
+                            setMobilePassageOpen(true);
+                          }}
+                        >
+                          <BookOpenIcon size={13} />
+                          <span>Xem bài đọc này</span>
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <section className="passage-box" aria-label="Đoạn văn đọc hiểu">
                       <div className="passage-box-head">
-                        <div className="row-wrap">
-                          <span className="tag tag-accent">
-                            {groupForStart ? groupForStart.title : "Đoạn văn / Ngữ liệu đọc hiểu"}
-                          </span>
-                          <span className="page-sub num">
-                            {groupEnd > i
-                              ? `Đoạn văn áp dụng cho Câu ${i + 1} – Câu ${groupEnd + 1}`
-                              : `Đoạn văn áp dụng cho Câu ${i + 1}`}
-                          </span>
-                        </div>
-                        {hasEnglishPassages && groupForStart ? (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => {
-                              setSplitReadingEnabled(true);
-                              setSelectedPassageId(groupForStart.id);
-                              setPinnedPassageId(groupForStart.id);
-                              setMobilePassageOpen(true);
-                            }}
-                          >
-                            <PinIcon size={13} />
-                            <span>Ghim sang nửa màn hình</span>
-                          </button>
-                        ) : null}
+                        <span className="tag tag-accent">Đoạn văn / Ngữ liệu đọc hiểu</span>
+                        <span className="page-sub num">
+                          {groupEnd > i
+                            ? `Đoạn văn áp dụng cho Câu ${i + 1} – Câu ${groupEnd + 1}`
+                            : `Đoạn văn áp dụng cho Câu ${i + 1}`}
+                        </span>
                       </div>
                       <div className="passage-box-body">
                         <MathText text={passageText} />
@@ -2299,7 +2252,6 @@ export function ExamTake({ token, examId, me, onClose }) {
             type="button"
             className={`btn ${mobilePassageOpen ? "btn-primary" : "btn-secondary"}`}
             onClick={() => {
-              setSplitReadingEnabled(true);
               setPaletteOpen(false);
               setMobilePassageOpen((v) => !v);
             }}
