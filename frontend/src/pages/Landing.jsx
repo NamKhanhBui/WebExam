@@ -302,6 +302,29 @@ export function Landing() {
       <div className="az-canvas">
         <header className="az-topbar">
           <div className="az-topbar-left">
+            <Link
+              to="/"
+              className="az-topbar-brand"
+              title={brand.schoolName}
+              aria-label={brand.schoolName}
+            >
+              <span
+                className={`az-topbar-logo ${brand.logoUrl && !logoError ? "is-custom" : ""}`}
+                aria-hidden="true"
+              >
+                {brand.logoUrl && !logoError ? (
+                  <img
+                    src={brand.logoUrl}
+                    alt=""
+                    className="az-topbar-logo-img"
+                    onError={() => setLogoError(true)}
+                  />
+                ) : (
+                  <GraduationCapIcon size={20} />
+                )}
+              </span>
+              <span className="az-topbar-brand-name">{brand.shortName}</span>
+            </Link>
             <span className="tag tag-accent">
               {brand.academicYear ? `Năm học ${brand.academicYear}` : "Chuẩn GDPT 2018"}
             </span>

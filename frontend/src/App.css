@@ -3216,7 +3216,7 @@
 }
 
 .az-rail-head {
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
   width: 100%;
@@ -3386,8 +3386,67 @@
 .az-topbar-left {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
   min-width: 0;
+}
+
+.az-topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 4px 10px 4px 4px;
+  border-radius: 14px;
+  text-decoration: none;
+  color: var(--color-ink);
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-micro) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .az-topbar-brand:hover {
+    background: var(--color-paper-2);
+  }
+}
+
+.az-topbar-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--color-accent-edge);
+  color: var(--color-accent-ink);
+  flex-shrink: 0;
+  box-shadow:
+    0 0 0 1px oklch(0 0 0 / 0.06),
+    0 1px 2px -1px oklch(0 0 0 / 0.08),
+    0 2px 4px 0 oklch(0 0 0 / 0.04);
+}
+
+.az-topbar-logo.is-custom {
+  background: var(--color-surface);
+  color: var(--color-accent-edge);
+}
+
+.az-topbar-logo-img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.az-topbar-brand-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
 }
 
 .az-topbar-center {
@@ -3419,7 +3478,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
-  padding: var(--space-3xs) var(--space-xs) var(--space-3xs) var(--space-3xs);
+  padding: 4px 10px 4px 4px;
   border-radius: var(--radius-pill);
   text-decoration: none;
   color: var(--color-ink);
@@ -3453,8 +3512,16 @@
 .az-user-chip-text {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
   line-height: 1.2;
+}
+
+.az-user-chip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .az-user-chip-name {
@@ -3464,7 +3531,15 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 180px;
+  max-width: 170px;
+}
+
+.az-user-chip-badge {
+  padding: 1px 7px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.35;
+  flex-shrink: 0;
 }
 
 .az-user-chip-role {
@@ -3473,7 +3548,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 180px;
+  max-width: 240px;
 }
 
 .az-main {
@@ -3962,6 +4037,7 @@
   }
 
   .az-rail-head {
+    display: flex;
     justify-content: flex-start;
     gap: var(--space-sm);
     padding-inline: 0;

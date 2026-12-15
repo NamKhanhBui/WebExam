@@ -244,7 +244,29 @@ export function PortalShell({
       <div className="az-canvas">
         <header className="az-topbar">
           <div className="az-topbar-left">
-            <span className={`tag ${portalBadgeClass}`}>{portalBadge}</span>
+            <Link
+              to={homePath}
+              className="az-topbar-brand"
+              aria-label={brand.schoolName || portalName}
+              title={brand.schoolName || portalName}
+            >
+              <span
+                className={`az-topbar-logo ${brand.logoUrl && !logoError ? "is-custom" : ""}`}
+                aria-hidden="true"
+              >
+                {brand.logoUrl && !logoError ? (
+                  <img
+                    src={brand.logoUrl}
+                    alt=""
+                    className="az-topbar-logo-img"
+                    onError={() => setLogoError(true)}
+                  />
+                ) : (
+                  <BrandIcon size={20} />
+                )}
+              </span>
+              <span className="az-topbar-brand-name">{brand.shortName || portalName}</span>
+            </Link>
           </div>
 
           <div className="az-topbar-center">
@@ -261,7 +283,12 @@ export function PortalShell({
                 {userInitials}
               </span>
               <span className="az-user-chip-text">
-                <strong className="az-user-chip-name">{displayName}</strong>
+                <span className="az-user-chip-head">
+                  <strong className="az-user-chip-name">{displayName}</strong>
+                  <span className={`tag ${portalBadgeClass} az-user-chip-badge`}>
+                    {portalBadge}
+                  </span>
+                </span>
                 <span className="az-user-chip-role">{roleSummary}</span>
               </span>
             </Link>
