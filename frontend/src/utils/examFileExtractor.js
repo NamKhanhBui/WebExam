@@ -19,7 +19,9 @@ import {
   computeImportStats,
   mergeSplitBatchQuestions,
   mergeAiAnswerKeyIntoQuestions,
-  filterPhantomQuestionsAndSalvageAnswers
+  filterPhantomQuestionsAndSalvageAnswers,
+  isTimeoutOrOverloadError,
+  splitFailedBatch
 } from "./pdfAiChunking.js";
 
 const WEB_IMAGE_MIMES = {
@@ -1083,16 +1085,32 @@ async function callParsePdfAiEndpoint(idToken, payload) {
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     if (resp.status === 401) {
-      throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+      const err = new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+      err.status = 401;
+      throw err;
     }
     if (resp.status === 403) {
-      throw new Error(
+      const err = new Error(
         "Tài khoản hiện tại không có quyền dùng trình đọc đề AI. Đăng nhập bằng tài khoản Giáo viên hoặc Quản trị viên."
       );
+      err.status = 403;
+      throw err;
     }
-    throw new Error(
+    if (resp.status === 504) {
+      const err = new Error(
+        data?.error ||
+          "Cụm trang vượt giới hạn 60 giây của máy chủ do quá nhiều công thức."
+      );
+      err.status = 504;
+      err.code = data?.code || "AI_TIMEOUT";
+      throw err;
+    }
+    const err = new Error(
       data?.error || "Không thể đọc tệp bằng AI lúc này. Kiểm tra kết nối và thử lại."
     );
+    err.status = resp.status;
+    err.code = data?.code || "AI_ERROR";
+    throw err;
   }
   return data;
 }
@@ -1176,25 +1194,29 @@ export async function parseExamFileWithAI(file, options = {}) {
   }
 
   const targetPages = parsePageRangeSpec(pageRange, totalPages);
-  const batches = chunkPageNumbers(targetPages, batchSize);
+  const queue = [...chunkPageNumbers(targetPages, batchSize)];
+  const totalPagesToProcess = Math.max(1, targetPages.length);
+  let pagesDone = 0;
+  let completedSteps = 0;
   const allQuestions = [];
   const allAnswerKeys = [];
   let previousContext = null;
   let poweredBy = "gemini-4-hydrogen";
 
-  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
-    const batchPages = batches[bIdx];
+  while (queue.length > 0) {
+    const batchPages = queue.shift();
     const batchLabel = formatPageRangeLabel(batchPages);
-    const basePercent = Math.round((bIdx / batches.length) * 85);
+    const totalEstimatedSteps = completedSteps + queue.length + 1;
+    const basePercent = Math.round((pagesDone / totalPagesToProcess) * 85);
 
     onProgress?.({
       stage: "rendering",
-      currentBatch: bIdx + 1,
-      totalBatches: batches.length,
+      currentBatch: completedSteps + 1,
+      totalBatches: totalEstimatedSteps,
       pages: batchPages,
       extractedSoFar: allQuestions.length,
       percent: Math.max(5, basePercent),
-      message: `Đang chuẩn bị ảnh ${batchLabel} (${bIdx + 1}/${batches.length})…`
+      message: `Đang chuẩn bị ảnh ${batchLabel} (lượt ${completedSteps + 1}/${totalEstimatedSteps})…`
     });
 
     const pageImages = await renderPdfPagesToJpegs(file, batchPages, {
@@ -1204,21 +1226,55 @@ export async function parseExamFileWithAI(file, options = {}) {
 
     onProgress?.({
       stage: "analyzing",
-      currentBatch: bIdx + 1,
-      totalBatches: batches.length,
+      currentBatch: completedSteps + 1,
+      totalBatches: totalEstimatedSteps,
       pages: batchPages,
       extractedSoFar: allQuestions.length,
-      percent: Math.min(85, Math.round(((bIdx + 0.45) / batches.length) * 85)),
-      message: `AI đang đọc ${batchLabel} (lô ${bIdx + 1}/${batches.length}${
+      percent: Math.min(85, Math.round(((pagesDone + batchPages.length * 0.45) / totalPagesToProcess) * 85)),
+      message: `AI đang đọc ${batchLabel} (lượt ${completedSteps + 1}/${totalEstimatedSteps}${
         allQuestions.length > 0 ? ` · đã trích ${allQuestions.length} câu` : ""
       }${allAnswerKeys.length > 0 ? ` · ${allAnswerKeys.length} đáp án` : ""})…`
     });
 
-    const batchData = await callParsePdfAiEndpoint(idToken, {
-      fileName: file.name,
-      pageImages,
-      previousContext
-    });
+    let batchData;
+    try {
+      batchData = await callParsePdfAiEndpoint(idToken, {
+        fileName: file.name,
+        pageImages,
+        previousContext
+      });
+    } catch (batchErr) {
+      const splitBatches = isTimeoutOrOverloadError(batchErr)
+        ? splitFailedBatch(batchPages)
+        : null;
+      if (splitBatches) {
+        queue.unshift(...splitBatches);
+        onProgress?.({
+          stage: "analyzing",
+          currentBatch: completedSteps + 1,
+          totalBatches: completedSteps + queue.length,
+          pages: batchPages,
+          extractedSoFar: allQuestions.length,
+          percent: Math.max(5, basePercent),
+          message: `Cụm ${batchLabel} nhiều công thức vượt 60 giây, đang tự động tách đọc từng trang…`
+        });
+        continue;
+      }
+
+      if (isTimeoutOrOverloadError(batchErr)) {
+        const savedHint =
+          allQuestions.length > 0
+            ? ` (đã đọc trước đó ${allQuestions.length} câu ở các trang trước)`
+            : "";
+        throw new Error(
+          `${batchLabel.charAt(0).toUpperCase() + batchLabel.slice(1)} có quá nhiều công thức nên vượt giới hạn 60 giây của máy chủ${savedHint}. Thử chọn phạm vi nhỏ hơn (4–6 trang mỗi lần) rồi thử lại.`
+        );
+      }
+      throw batchErr;
+    }
+
+    completedSteps += 1;
+    pagesDone += batchPages.length;
     if (batchData?.poweredBy) poweredBy = batchData.poweredBy;
     if (Array.isArray(batchData?.questions) && batchData.questions.length > 0) {
       allQuestions.push(...batchData.questions);
@@ -1259,8 +1315,8 @@ export async function parseExamFileWithAI(file, options = {}) {
   if (finalQuestions.length > 0) {
     onProgress?.({
       stage: "cropping",
-      currentBatch: batches.length,
-      totalBatches: batches.length,
+      currentBatch: completedSteps,
+      totalBatches: completedSteps,
       extractedSoFar: finalQuestions.length,
       percent: 92,
       message: `Đang tự động cắt hình vẽ & bảng biến thiên cho ${finalQuestions.length} câu hỏi…`
@@ -1274,8 +1330,8 @@ export async function parseExamFileWithAI(file, options = {}) {
 
   onProgress?.({
     stage: "done",
-    currentBatch: batches.length,
-    totalBatches: batches.length,
+    currentBatch: completedSteps,
+    totalBatches: completedSteps,
     extractedSoFar: finalQuestions.length,
     percent: 100,
     message: `Hoàn tất trích xuất ${finalQuestions.length} câu hỏi.`

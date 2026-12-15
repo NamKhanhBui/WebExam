@@ -11,7 +11,9 @@ import {
   normalizeTfAnswerMap,
   normalizeShortAnswerValue,
   mergeSplitBatchQuestions,
-  mergeAiAnswerKeyIntoQuestions
+  mergeAiAnswerKeyIntoQuestions,
+  isTimeoutOrOverloadError,
+  splitFailedBatch
 } from "../src/utils/pdfAiChunking.js";
 
 function runTests() {
@@ -333,7 +335,19 @@ function runTests() {
   );
   assert.equal(mergedPartial[0].text, "Cho dãy số $(u_n)$...", "does not append stub text");
 
-  console.log("pdfAiChunking.test.mjs: 12 test suites passed.");
+  // Suite 13: Timeout/504 detection & auto-split batch helper
+  assert.equal(isTimeoutOrOverloadError({ status: 504, message: "Gateway Timeout" }), true);
+  assert.equal(isTimeoutOrOverloadError({ status: 503, message: "Service Unavailable" }), true);
+  assert.equal(isTimeoutOrOverloadError({ code: "AI_TIMEOUT", message: "quá thời gian" }), true);
+  assert.equal(isTimeoutOrOverloadError({ status: 400, message: "Bad request" }), false);
+  assert.equal(isTimeoutOrOverloadError({ status: 429, message: "Rate limited" }), false);
+
+  assert.deepEqual(splitFailedBatch([4, 5]), [[4], [5]]);
+  assert.deepEqual(splitFailedBatch([4, 5, 6, 7]), [[4, 5], [6, 7]]);
+  assert.equal(splitFailedBatch([5]), null);
+  assert.equal(splitFailedBatch([]), null);
+
+  console.log("pdfAiChunking.test.mjs: 13 test suites passed.");
 }
 
 runTests();

@@ -74,6 +74,31 @@ export function chunkPageNumbers(pages = [], batchSize = 2) {
 }
 
 /**
+ * Nhận diện lỗi quá thời gian xử lý / quá tải tạm thời (504, 503, 502, AI_TIMEOUT)
+ * để luồng đọc PDF AI tự động tách lô 2 trang thành 2 lượt 1 trang thay vì dừng ngang.
+ */
+export function isTimeoutOrOverloadError(err) {
+  if (!err || typeof err !== "object") return false;
+  const status = Number(err.status || 0);
+  if (status === 504 || status === 503 || status === 502) return true;
+  if (err.code === "AI_TIMEOUT") return true;
+  const msg = String(err.message || "");
+  return /timed?\s*out|gateway\s*timeout|quá\s*thời\s*gian|vượt\s*giới\s*hạn\s*60\s*giây|504/i.test(
+    msg
+  );
+}
+
+/**
+ * Tách đôi một lô trang bị timeout (VD: [4, 5] -> [[4], [5]]; [4, 5, 6, 7] -> [[4, 5], [6, 7]]).
+ * Trả về null nếu lô chỉ còn 1 trang (không thể tách nhỏ hơn nữa).
+ */
+export function splitFailedBatch(batchPages = []) {
+  if (!Array.isArray(batchPages) || batchPages.length <= 1) return null;
+  const mid = Math.ceil(batchPages.length / 2);
+  return [batchPages.slice(0, mid), batchPages.slice(mid)];
+}
+
+/**
  * Định dạng danh sách trang ngắn gọn cho nhãn tiến độ (VD: [1, 2] -> "trang 1–2", [5] -> "trang 5").
  */
 export function formatPageRangeLabel(pages = []) {

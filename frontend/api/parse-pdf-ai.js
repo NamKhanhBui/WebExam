@@ -390,28 +390,68 @@ export default async function handler(req, res) {
     ];
 
     const isRetryableModelError = (err) => {
+      if (err?.code === "AI_MODEL_TIMEOUT") return true;
       const status = Number(err?.status || err?.error?.httpMeta?.response?.status || 0);
       if (status === 429 || status === 503 || status === 500 || status === 504) return true;
       const msg = String(err?.message || "");
-      return /high demand|rate limit|quota|resource_exhausted|unavailable|overloaded/i.test(msg);
+      return /high demand|rate limit|quota|resource_exhausted|unavailable|overloaded|timed?\s*out/i.test(
+        msg
+      );
     };
 
+    const withTimeout = (promise, ms, modelName) => {
+      let timerId = null;
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => {
+          const timeoutErr = new Error(`Model ${modelName} timed out after ${Math.round(ms / 1000)}s`);
+          timeoutErr.code = "AI_MODEL_TIMEOUT";
+          timeoutErr.status = 504;
+          reject(timeoutErr);
+        }, ms);
+      });
+      return Promise.race([promise, timeoutPromise]).finally(() => {
+        if (timerId) clearTimeout(timerId);
+      });
+    };
+
+    const requestStartMs = Date.now();
+    const TOTAL_BUDGET_MS = 53_000;
     let interaction = null;
     let usedModel = MODEL_CANDIDATES[0];
     let lastModelErr = null;
 
-    for (const modelName of MODEL_CANDIDATES) {
+    for (let idx = 0; idx < MODEL_CANDIDATES.length; idx++) {
+      const modelName = MODEL_CANDIDATES[idx];
+      const elapsedMs = Date.now() - requestStartMs;
+      const remainingMs = TOTAL_BUDGET_MS - elapsedMs;
+      if (remainingMs < 8_000) {
+        if (!lastModelErr) {
+          const budgetErr = new Error("Total AI processing budget exhausted");
+          budgetErr.code = "AI_MODEL_TIMEOUT";
+          budgetErr.status = 504;
+          lastModelErr = budgetErr;
+        }
+        break;
+      }
+      // Dành tối đa 36s cho model chính khi còn model dự phòng nhanh hơn phía sau; model cuối dùng hết ngân sách còn lại
+      const hasFallback = idx < MODEL_CANDIDATES.length - 1;
+      const attemptTimeoutMs = hasFallback ? Math.min(36_000, remainingMs) : remainingMs;
+
       try {
-        interaction = await client.interactions.create({
-          model: modelName,
-          store: false,
-          input: inputBlocks,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: EXAM_JSON_SCHEMA
-          }
-        });
+        interaction = await withTimeout(
+          client.interactions.create({
+            model: modelName,
+            store: false,
+            input: inputBlocks,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: EXAM_JSON_SCHEMA
+            }
+          }),
+          attemptTimeoutMs,
+          modelName
+        );
         usedModel = modelName;
         lastModelErr = null;
         break;
@@ -568,6 +608,13 @@ export default async function handler(req, res) {
       return res.status(429).json({
         error:
           "API Gemini đã chạm giới hạn lượt đọc miễn phí trong ngày (Free Tier). Đợi đặt lại hạn mức hoặc nâng cấp gói Gemini API."
+      });
+    }
+    if (status === 504 || err?.code === "AI_MODEL_TIMEOUT") {
+      return res.status(504).json({
+        code: "AI_TIMEOUT",
+        error:
+          "Cụm trang này quá nhiều công thức nên vượt giới hạn 60 giây của máy chủ. Thử đọc ít trang hơn mỗi lượt."
       });
     }
     if (status === 503 || /high demand|unavailable|overloaded/i.test(msg)) {
