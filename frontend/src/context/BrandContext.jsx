@@ -14,9 +14,15 @@ import {
 
 const BrandContext = createContext(null);
 
+const isEnvLockedBrand =
+  typeof import.meta !== "undefined" &&
+  String(import.meta.env?.VITE_BRAND_LOCK_ENV || "").toLowerCase() === "true";
+
 export function BrandProvider({ children }) {
-  const [brand, setBrand] = useState(() => readCachedBrand());
-  const [loading, setLoading] = useState(true);
+  const [brand, setBrand] = useState(() =>
+    isEnvLockedBrand ? DEFAULT_BRAND_CONFIG : readCachedBrand()
+  );
+  const [loading, setLoading] = useState(!isEnvLockedBrand);
 
   // Apply CSS hue & favicon synchronously on mount and whenever brand updates
   useEffect(() => {
@@ -24,7 +30,7 @@ export function BrandProvider({ children }) {
   }, [brand]);
 
   const refreshBrand = useCallback(async () => {
-    if (!isFirebaseConfigured) {
+    if (isEnvLockedBrand || !isFirebaseConfigured) {
       setLoading(false);
       return;
     }
