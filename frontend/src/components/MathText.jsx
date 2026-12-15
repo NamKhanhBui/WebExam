@@ -1,10 +1,11 @@
 import React, { useMemo } from "react";
 import katex from "katex";
+import { repairJsonEscapedLatex } from "../../api/_latexRepair.js";
 
 // Tách chuỗi hỗn hợp văn bản tiếng Việt + công thức LaTeX ($$...$$, \[...\], $...$, \(...\))
 function tokenizeMath(input) {
   if (input === null || input === undefined) return [];
-  const text = String(input);
+  const text = repairJsonEscapedLatex(String(input));
   if (!text) return [];
 
   const tokens = [];

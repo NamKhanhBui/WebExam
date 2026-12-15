@@ -11,6 +11,7 @@ import {
   toFirestoreFields
 } from "./_firebaseAdmin.js";
 import { sanitizePromptFileName } from "./_mediaSecurityLogic.js";
+import { repairJsonEscapedLatex } from "./_latexRepair.js";
 import {
   AI_PARSER_RATE_LIMIT,
   hashScopedKey,
@@ -493,7 +494,7 @@ export default async function handler(req, res) {
                   (qType === "true_false"
                     ? ["a", "b", "c", "d"][idx] || "a"
                     : ["A", "B", "C", "D"][idx] || "A"),
-                text: String(o.text || "").trim(),
+                text: repairJsonEscapedLatex(String(o.text || "")).trim(),
                 is_correct: detected ? Boolean(o.is_correct) : false
               }));
         const shortAns = qType === "short_answer" ? sanitizeShort(q.short_answer) : null;
@@ -505,7 +506,7 @@ export default async function handler(req, res) {
               : detected && options.some((o) => o.is_correct);
 
         const qNumRaw = Math.floor(Number(q.question_number));
-        const cleanText = String(q.text || "")
+        const cleanText = repairJsonEscapedLatex(String(q.text || ""))
           .trim()
           .replace(/^(?:(?:Câu|Cau|Question|Bài|Bai)\s+\d+\s*(?:[:.)\-–—]+|\s+(?=[A-ZÀ-Ỹ])))\s*/i, "")
           .trim();
@@ -513,11 +514,11 @@ export default async function handler(req, res) {
           question_type: qType,
           question_number: Number.isFinite(qNumRaw) && qNumRaw >= 1 ? qNumRaw : null,
           points: qType === "true_false" ? 1.0 : qType === "short_answer" ? 0.5 : 0.25,
-          passage: q.passage ? String(q.passage).trim() : null,
+          passage: q.passage ? repairJsonEscapedLatex(String(q.passage)).trim() : null,
           text: cleanText,
           options,
           short_answer: shortAns,
-          explanation: q.explanation ? String(q.explanation).trim() : null,
+          explanation: q.explanation ? repairJsonEscapedLatex(String(q.explanation)).trim() : null,
           image_note: q.image_note ? String(q.image_note).trim() : null,
           imageNote: q.image_note ? String(q.image_note).trim() : null,
           figure_box: sanitizeFigureBox(q.figure_box, allowedPages),
@@ -561,7 +562,7 @@ export default async function handler(req, res) {
           tf_answers:
             entry?.tf_answers && typeof entry.tf_answers === "object" ? entry.tf_answers : null,
           short_answer: entry?.short_answer ? sanitizeShort(entry.short_answer) : null,
-          explanation: entry?.explanation ? String(entry.explanation).trim() : null
+          explanation: entry?.explanation ? repairJsonEscapedLatex(String(entry.explanation)).trim() : null
         };
       })
       .filter(Boolean);

@@ -15,6 +15,7 @@ import {
   isTimeoutOrOverloadError,
   splitFailedBatch
 } from "../src/utils/pdfAiChunking.js";
+import { repairJsonEscapedLatex } from "../api/_latexRepair.js";
 
 function runTests() {
   // Suite 1: parsePageRangeSpec
@@ -347,7 +348,25 @@ function runTests() {
   assert.equal(splitFailedBatch([5]), null);
   assert.equal(splitFailedBatch([]), null);
 
-  console.log("pdfAiChunking.test.mjs: 13 test suites passed.");
+  // Suite 14: repairJsonEscapedLatex restores \frac, \begin, \text, \tan, \right, \neq corrupted by JSON.parse
+  assert.equal(
+    repairJsonEscapedLatex("Cho dãy số $(u_n)$ với $u_n = \frac{3n-1}{n+1}$."),
+    "Cho dãy số $(u_n)$ với $u_n = \\frac{3n-1}{n+1}$."
+  );
+  assert.equal(
+    repairJsonEscapedLatex("$y = \frac{g(x)}{f(x)}$ và $\begin{cases} x=1 \\\\ y=2 \\end{cases}$"),
+    "$y = \\frac{g(x)}{f(x)}$ và $\\begin{cases} x=1 \\\\ y=2 \\end{cases}$"
+  );
+  assert.equal(
+    repairJsonEscapedLatex("Hàm số $y = \tan x$ với $x \neq 0$ và $\text{Fe}_2\text{O}_3$"),
+    "Hàm số $y = \\tan x$ với $x \\neq 0$ và $\\text{Fe}_2\\text{O}_3$"
+  );
+  assert.equal(
+    repairJsonEscapedLatex("Dòng 1\nDòng 2 không bị hỏng"),
+    "Dòng 1\nDòng 2 không bị hỏng"
+  );
+
+  console.log("pdfAiChunking.test.mjs: 14 test suites passed.");
 }
 
 runTests();
