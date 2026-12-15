@@ -962,6 +962,7 @@ export function ImportedQuestionsEditor({
                     <QuestionMedia
                       question={{ imageUrl: previewSrc, svgCode }}
                       alt={`Hình minh họa Câu ${idx + 1}`}
+                      allowLocalPreview
                     />
                   ) : (
                     <span className="page-sub">
