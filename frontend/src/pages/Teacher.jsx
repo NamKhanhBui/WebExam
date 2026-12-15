@@ -54,7 +54,8 @@ import {
   FolderIcon,
   ClockIcon,
   XIcon,
-  ShieldIcon
+  ShieldIcon,
+  EyeIcon
 } from "../components/Icons";
 import {
   useFeedback,
@@ -93,6 +94,10 @@ function useSubjectScope(me) {
   const isAdmin = Boolean(
     activeUser?.roles?.some((r) => String(r || "").toLowerCase() === "admin")
   );
+  const isTeacherRole = Boolean(
+    activeUser?.roles?.some((r) => String(r || "").toLowerCase() === "teacher")
+  );
+  const isAdminReadOnly = isAdmin && !isTeacherRole;
   const assignedSubjects = isAdmin ? null : getUserAssignedSubjects(activeUser);
   const subjectsKey = Array.isArray(assignedSubjects) ? assignedSubjects.join("|") : "ALL";
   const isUnassignedTeacher = !isAdmin && assignedSubjects.length === 0;
@@ -101,6 +106,8 @@ function useSubjectScope(me) {
   return {
     activeUser,
     isAdmin,
+    isTeacherRole,
+    isAdminReadOnly,
     assignedSubjects,
     subjectsKey,
     isUnassignedTeacher,
@@ -150,7 +157,7 @@ function slugifyFileName(raw, fallback = "DeThi") {
 }
 
 // --- 1. THỐNG KÊ KẾT QUẢ & CHẤM LẠI ---
-export function ExamStats({ token, me, examId, onClose }) {
+export function ExamStats({ token, me, examId, onClose, readOnly = false }) {
   const [st, setSt] = useState(null);
   const [loadingStats, setLoadingStats] = useState(true);
   const [regrading, setRegrading] = useState(false);
@@ -159,7 +166,8 @@ export function ExamStats({ token, me, examId, onClose }) {
   const [usersInfo, setUsersInfo] = useState({});
   const [classFilter, setClassFilter] = useState("all");
   const { toast, confirm } = useFeedback();
-  const { assignedSubjects, subjectsKey } = useSubjectScope(me);
+  const { assignedSubjects, subjectsKey, isAdminReadOnly } = useSubjectScope(me);
+  const isReadOnly = Boolean(readOnly || isAdminReadOnly);
 
   const loadStats = async () => {
     setLoadingStats(true);
@@ -211,6 +219,7 @@ export function ExamStats({ token, me, examId, onClose }) {
   }, [examId, token, subjectsKey]);
 
   const handleRegrade = async () => {
+    if (isReadOnly) return;
     const ok = await confirm({
       title: "Chấm lại toàn bộ bài nộp?",
       description:
@@ -300,15 +309,17 @@ export function ExamStats({ token, me, examId, onClose }) {
             <ArrowLeftIcon size={16} />
             <span>Quay lại Kho đề thi</span>
           </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleRegrade}
-            disabled={regrading || Boolean(forbiddenMsg)}
-          >
-            <RefreshCwIcon size={16} />
-            <span>{regrading ? "Đang chấm lại…" : "Chấm lại bài nộp"}</span>
-          </button>
+          {!isReadOnly ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleRegrade}
+              disabled={regrading || Boolean(forbiddenMsg)}
+            >
+              <RefreshCwIcon size={16} />
+              <span>{regrading ? "Đang chấm lại…" : "Chấm lại bài nộp"}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-primary"
@@ -492,8 +503,8 @@ export function ExamStats({ token, me, examId, onClose }) {
   );
 }
 
-// --- 2. CHỈNH SỬA CÂU HỎI TRONG ĐỀ (3 DẠNG GDPT 2018, AUTO-SAVE) ---
-export function ExamQuestionEditor({ token, me, examId, onClose }) {
+// --- 2. CHỈNH SỬA / XEM CHI TIẾT CÂU HỎI TRONG ĐỀ (3 DẠNG GDPT 2018) ---
+export function ExamQuestionEditor({ token, me, examId, onClose, readOnly = false }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -516,7 +527,8 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   });
   const [savingSession, setSavingSession] = useState(false);
   const { toast } = useFeedback();
-  const { assignedSubjects, subjectsKey } = useSubjectScope(me);
+  const { assignedSubjects, subjectsKey, isAdminReadOnly } = useSubjectScope(me);
+  const isReadOnly = Boolean(readOnly || isAdminReadOnly);
 
   const fetchFullExam = () => {
     setError("");
@@ -549,6 +561,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleSaveSessionSettings = async () => {
+    if (isReadOnly) return;
     const rangeErr = getScheduleRangeError(sessionForm.start_at, sessionForm.end_at);
     if (rangeErr) {
       toast.error(rangeErr);
@@ -591,6 +604,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleUpdateQuestionText = async (qId, text) => {
+    if (isReadOnly) return;
     try {
       await updateExamQuestionField(examId, qId, { text });
       markSaved();
@@ -600,6 +614,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleUpdateOptionText = async (qId, optId, text) => {
+    if (isReadOnly) return;
     try {
       await updateExamOptionText(examId, qId, optId, text);
       markSaved();
@@ -609,6 +624,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleUpdateExplanation = async (qId, explanation) => {
+    if (isReadOnly) return;
     try {
       await updateExamQuestionField(examId, qId, { explanation });
       markSaved();
@@ -618,6 +634,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleUpdatePassage = async (qId, oldPassage, newPassage) => {
+    if (isReadOnly) return;
     const cleaned = (newPassage || "").trim() || null;
     if (!cleaned) {
       setOpenPassageIds((prev) => {
@@ -653,6 +670,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleUpdateImage = async (qId, file, fromClipboard = false) => {
+    if (isReadOnly) return;
     try {
       setLoading(true);
       await uploadQuestionImageToStorage(examId, qId, file);
@@ -667,6 +685,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleRemoveImage = async (qId) => {
+    if (isReadOnly) return;
     setLoading(true);
     try {
       await removeQuestionMediaFromFirestore(examId, qId);
@@ -681,6 +700,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const handleUpdateAntiCheat = async (enabled, maxVal) => {
+    if (isReadOnly) return;
     const safeMax = Math.max(1, Math.min(20, Number(maxVal) || 3));
     setLoading(true);
     try {
@@ -711,7 +731,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   useEffect(() => {
-    if (!activePasteQId) return undefined;
+    if (isReadOnly || !activePasteQId) return undefined;
     const onWindowPaste = (e) => {
       const imgFile = extractClipboardImage(e);
       if (!imgFile) return;
@@ -720,9 +740,10 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
-  }, [activePasteQId, token, examId]);
+  }, [isReadOnly, activePasteQId, token, examId]);
 
   const updateCorrectAnswer = async (qId, optId) => {
+    if (isReadOnly) return;
     setLoading(true);
     try {
       await setExamCorrectOption(examId, qId, optId);
@@ -736,6 +757,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const updateTrueFalseOption = async (qId, optId, isCorrect) => {
+    if (isReadOnly) return;
     setLoading(true);
     try {
       await setExamTrueFalseOption(examId, qId, optId, isCorrect);
@@ -749,6 +771,7 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
   };
 
   const updateShortAnswer = async (qId, rawValue) => {
+    if (isReadOnly) return;
     const clean = sanitizeShortAnswer(rawValue);
     if (!isValidShortAnswerFormat(clean)) {
       toast.warning("Nhập đáp số Phần III là số hợp lệ, tối đa 4 ký tự (ví dụ: -2,5).");
@@ -770,14 +793,20 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
     <div className="stack-lg">
       <div className="page-head">
         <div className="page-head-copy">
-          <h1>Chỉnh sửa đề: {data?.exam?.title || "Đang tải…"}</h1>
+          <h1>
+            {isReadOnly ? "Xem chi tiết đề: " : "Chỉnh sửa đề: "}
+            {data?.exam?.title || "Đang tải…"}
+          </h1>
           <p className="page-sub">
-            Chỉnh sửa câu hỏi cả 3 phần. Mọi thay đổi đáp án sẽ tự động lưu và chấm lại bài đã nộp.
+            {isReadOnly
+              ? "Chế độ chỉ xem dành cho Quản trị viên. Bạn có thể kiểm tra cấu trúc đề, cài đặt ca thi và đáp án nhưng không thể chỉnh sửa."
+              : "Chỉnh sửa câu hỏi cả 3 phần. Mọi thay đổi đáp án sẽ tự động lưu và chấm lại bài đã nộp."}
           </p>
         </div>
 
         <div className="page-actions">
-          {saveNotice ? <span className="tag tag-success">{saveNotice}</span> : null}
+          {isReadOnly ? <span className="tag">Chế độ chỉ xem</span> : null}
+          {!isReadOnly && saveNotice ? <span className="tag tag-success">{saveNotice}</span> : null}
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             <ArrowLeftIcon size={16} />
             <span>Quay lại Kho đề thi</span>
@@ -800,6 +829,127 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
         <ErrorState message={error} onRetry={fetchFullExam} />
       ) : !data ? (
         <TableSkeleton rows={4} cols={2} />
+      ) : isReadOnly ? (
+        <div className="stack-md">
+          <section className="surface-card stack-sm" aria-label="Thông tin chung và cấu hình ca thi">
+            <div className="row-wrap">
+              <span className="tag tag-accent">{getGradeLabel(data.exam.grade_level)}</span>
+              <span className="tag">{data.exam.subject || "Toán"}</span>
+              <span className="tag num">{data.exam.duration} phút</span>
+              <span className="tag num">{examStructureLabel(data.exam)}</span>
+              <span className={`tag ${data.exam.anti_cheat_enabled ? "tag-warning" : ""}`}>
+                {data.exam.anti_cheat_enabled
+                  ? `Chống gian lận (tối đa ${data.exam.max_violations || 3} lần)`
+                  : "Không bật chống gian lận"}
+              </span>
+              <span className={`tag ${data.exam.exam_mode === "official" ? "tag-accent" : ""}`}>
+                {data.exam.exam_mode === "official" ? "Kiểm tra lấy điểm" : "Luyện tập tự do"}
+              </span>
+              {Array.isArray(data.exam.target_classes) && data.exam.target_classes.length > 0 ? (
+                <span className="tag">Lớp: {data.exam.target_classes.join(", ")}</span>
+              ) : null}
+              {data.exam.start_at || data.exam.end_at ? (
+                <span className="tag num">
+                  {data.exam.start_at ? formatSessionDateTimeVi(data.exam.start_at) : "Mở ngay"} –{" "}
+                  {data.exam.end_at ? formatSessionDateTimeVi(data.exam.end_at) : "Không đóng"}
+                </span>
+              ) : null}
+              {Number(data.exam.max_attempts) > 0 ? (
+                <span className="tag num">Tối đa {data.exam.max_attempts} lượt</span>
+              ) : null}
+              {data.exam.has_access_code ? (
+                <span className="tag tag-warning">Có mã PIN phòng thi</span>
+              ) : null}
+              <span className="tag">
+                {data.exam.show_answers_mode === "after_close"
+                  ? "Mở đáp án sau giờ đóng"
+                  : data.exam.show_answers_mode === "score_only"
+                  ? "Chỉ công bố điểm"
+                  : "Xem đáp án ngay sau khi nộp"}
+              </span>
+            </div>
+          </section>
+
+          {(data.questions || []).map((q, i) => {
+            const typeMeta = getQuestionTypeMeta(q.question_type);
+            const hasPassage = Boolean(q.passage && String(q.passage).trim());
+            const isSharedPassageWithPrev =
+              hasPassage && i > 0 && data.questions[i - 1]?.passage === q.passage;
+            return (
+              <section key={q.id} className="surface-card stack-sm">
+                <div className="row-wrap">
+                  <span className="question-number">Câu {i + 1}</span>
+                  <span className="tag tag-accent">
+                    {typeMeta.partLabel}: {typeMeta.shortLabel}
+                  </span>
+                  {hasPassage ? (
+                    <span className="tag">
+                      {isSharedPassageWithPrev
+                        ? "Dùng chung đoạn văn phía trên"
+                        : "Có đoạn văn đọc hiểu"}
+                    </span>
+                  ) : null}
+                </div>
+
+                {hasPassage && !isSharedPassageWithPrev ? (
+                  <div className="well stack-xs">
+                    <span className="field-label">Đoạn văn / Ngữ liệu đọc hiểu</span>
+                    <div style={{ whiteSpace: "pre-wrap" }}>
+                      <MathText text={q.passage} />
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="question-prompt">
+                  <MathText text={q.text} />
+                </div>
+
+                <QuestionMedia question={q} alt={`Hình minh họa Câu ${i + 1}`} />
+
+                {q.question_type === "short_answer" ? (
+                  <div className="row-wrap">
+                    <span className="page-sub">Đáp số đúng:</span>
+                    <span className="tag tag-success num">{q.short_answer || "—"}</span>
+                  </div>
+                ) : q.question_type === "true_false" ? (
+                  <div className="stack-sm">
+                    {(q.options || []).map((opt) => (
+                      <div key={opt.id || opt.code} className="auth-row">
+                        <span className="page-sub">
+                          <strong>{opt.code})</strong> <MathText text={opt.text} />
+                        </span>
+                        <span className={`tag ${opt.is_correct ? "tag-success" : "tag-danger"}`}>
+                          {opt.is_correct ? "Đúng" : "Sai"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="split-equal">
+                    {(q.options || []).map((opt) => (
+                      <div
+                        key={opt.id || opt.code}
+                        className={`row-wrap ${opt.is_correct ? "tag tag-success" : "page-sub"}`}
+                      >
+                        {opt.is_correct ? <CheckCircleIcon size={14} /> : null}
+                        <span>
+                          <strong>{opt.code}.</strong> <MathText text={opt.text} />
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {q.explanation ? (
+                  <div className="math-preview-box">
+                    <span className="page-sub">Lời giải chi tiết:</span>
+                    <MathText text={q.explanation} />
+                  </div>
+                ) : null}
+              </section>
+            );
+          })}
+        </div>
       ) : (
         <div className="stack-md">
           <section className="surface-card anti-cheat-bar" aria-label="Cài đặt chống gian lận">
@@ -1152,7 +1302,15 @@ export function ExamQuestionEditor({ token, me, examId, onClose }) {
 }
 
 // --- 3. QUẢN LÝ KHO ĐỀ BỘ MÔN ---
-export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit }) {
+export function ExamManager({
+  token,
+  me,
+  onExamsChanged,
+  onOpenStats,
+  onOpenEdit,
+  onOpenView,
+  readOnly = false
+}) {
   const [exams, setExams] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1161,7 +1319,9 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
   const [view, setView] = useState("list");
   const [id, setId] = useState(null);
   const { toast, confirm } = useFeedback();
-  const { isAdmin, assignedSubjects, subjectsKey, isUnassignedTeacher } = useSubjectScope(me);
+  const { isAdmin, assignedSubjects, subjectsKey, isUnassignedTeacher, isAdminReadOnly } =
+    useSubjectScope(me);
+  const isReadOnly = Boolean(readOnly || isAdminReadOnly);
 
   const load = () => {
     if (isUnassignedTeacher) {
@@ -1183,6 +1343,7 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
   }, [token, subjectsKey]);
 
   const handleDeleteExam = async (exam) => {
+    if (isReadOnly) return;
     const ok = await confirm({
       title: "Xóa đề thi khỏi Kho đề thi?",
       description: `Đề thi "${exam.title}" và toàn bộ câu hỏi trong đề này sẽ bị xóa vĩnh viễn.`,
@@ -1203,10 +1364,26 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
   };
 
   if (view === "stats") {
-    return <ExamStats token={token} me={me} examId={id} onClose={() => setView('list')} />;
+    return (
+      <ExamStats
+        token={token}
+        me={me}
+        examId={id}
+        readOnly={isReadOnly}
+        onClose={() => setView("list")}
+      />
+    );
   }
   if (view === "edit") {
-    return <ExamQuestionEditor token={token} me={me} examId={id} onClose={() => setView('list')} />;
+    return (
+      <ExamQuestionEditor
+        token={token}
+        me={me}
+        examId={id}
+        readOnly={isReadOnly}
+        onClose={() => setView("list")}
+      />
+    );
   }
 
   if (isUnassignedTeacher) {
@@ -1245,13 +1422,16 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
         <div className="page-head-copy">
           <h1>{isAdmin ? "Kho đề thi toàn trường" : "Kho đề thi bộ môn THPT"}</h1>
           <p className="page-sub">
-            {isAdmin
+            {isReadOnly
+              ? "Xem danh sách đề thi các bộ môn toàn trường, kiểm tra cấu trúc đề và tra cứu bảng điểm (chế độ chỉ xem)."
+              : isAdmin
               ? "Kiểm duyệt đề thi các bộ môn, dán ảnh Ctrl + V, cấu hình chống gian lận và tra cứu bảng điểm."
               : "Quản lý đề kiểm tra theo khối lớp 10, 11, 12 và ôn thi TN THPT, xem bảng điểm hoặc điều chỉnh đáp án."}
           </p>
         </div>
 
         <div className="page-actions">
+          {isReadOnly ? <span className="tag">Chế độ chỉ xem</span> : null}
           {!isAdmin && assignedSubjects?.length > 0 ? (
             <span className="tag tag-accent">
               Bộ môn phụ trách: {assignedSubjects.join(", ")}
@@ -1396,25 +1576,40 @@ export function ExamManager({ token, me, onExamsChanged, onOpenStats, onOpenEdit
                         <span>Bảng điểm</span>
                       </button>
 
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() =>
-                          onOpenEdit ? onOpenEdit(ex.id) : (setId(ex.id), setView("edit"))
-                        }
-                      >
-                        <EditIcon size={14} />
-                        <span>Sửa & cài đặt</span>
-                      </button>
+                      {isReadOnly ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            onOpenView ? onOpenView(ex.id) : (setId(ex.id), setView("edit"))
+                          }
+                        >
+                          <EyeIcon size={14} />
+                          <span>Xem đề thi</span>
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() =>
+                              onOpenEdit ? onOpenEdit(ex.id) : (setId(ex.id), setView("edit"))
+                            }
+                          >
+                            <EditIcon size={14} />
+                            <span>Sửa & cài đặt</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => handleDeleteExam(ex)}
-                      >
-                        <TrashIcon size={14} />
-                        <span>Xóa</span>
-                      </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleDeleteExam(ex)}
+                          >
+                            <TrashIcon size={14} />
+                            <span>Xóa</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -2219,10 +2414,11 @@ export function TeacherPanel({ token, me, refresh }) {
 }
 
 // --- 5. NGÂN HÀNG CÂU HỎI 3 DẠNG GDPT 2018 & IMPORT WORD ---
-export function QuestionBankManager({ token, me }) {
+export function QuestionBankManager({ token, me, readOnly = false }) {
   const [subjects, setSubjects] = useState([]);
   const [selectedSub, setSelectedSub] = useState("");
   const [gradeLevel, setGradeLevel] = useState("12");
+  const [listGradeFilter, setListGradeFilter] = useState("all");
   const [questionType, setQuestionType] = useState("multiple_choice");
   const [questions, setQuestions] = useState([]);
   const [loadingQs, setLoadingQs] = useState(false);
@@ -2257,12 +2453,14 @@ export function QuestionBankManager({ token, me }) {
   const { toast, confirm } = useFeedback();
   const {
     isAdmin,
+    isAdminReadOnly,
     assignedSubjects,
     subjectsKey,
     isUnassignedTeacher,
     isSingleSubjectTeacher,
     lockedSubject
   } = useSubjectScope(me);
+  const isReadOnly = Boolean(readOnly || isAdminReadOnly);
 
   const loadQs = (s) => {
     if (!s || isUnassignedTeacher) {
@@ -2323,6 +2521,7 @@ export function QuestionBankManager({ token, me }) {
   }, [selectedSub, subjectsKey]);
 
   const handleBankFileSelected = async (file, useAi = false, aiOptions = {}) => {
+    if (isReadOnly) return;
     setParsingImportMode(useAi ? "ai" : "local");
     setBankAiProgress(
       useAi ? { stage: "init", percent: 5, message: "Đang khởi tạo trình đọc đề AI…" } : null
@@ -2377,6 +2576,7 @@ export function QuestionBankManager({ token, me }) {
   };
 
   const handleConfirmBankImport = async () => {
+    if (isReadOnly) return;
     if (previewQuestions.length === 0) return;
     const sub = isAdmin ? newSub.trim() || selectedSub : lockedSubject || selectedSub;
     if (!sub) {
@@ -2467,6 +2667,7 @@ export function QuestionBankManager({ token, me }) {
   };
 
   const handleSeedSample = async () => {
+    if (isReadOnly) return;
     const sub = isAdmin
       ? newSub.trim() || selectedSub || "Toán"
       : lockedSubject || selectedSub || assignedSubjects?.[0];
@@ -2484,6 +2685,7 @@ export function QuestionBankManager({ token, me }) {
   };
 
   const startEdit = (q) => {
+    if (isReadOnly) return;
     const qType = q.question_type || "multiple_choice";
     setEntryMode("manual");
     setEditId(q.id);
@@ -2523,6 +2725,7 @@ export function QuestionBankManager({ token, me }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (isReadOnly) return;
     const sub = isAdmin ? newSub.trim() || selectedSub : lockedSubject || selectedSub;
     if (!sub || !qText.trim()) {
       toast.warning("Chọn môn học và nhập nội dung câu hỏi trước khi lưu.");
@@ -2614,6 +2817,7 @@ export function QuestionBankManager({ token, me }) {
   };
 
   const handleDeleteQuestion = async (qId) => {
+    if (isReadOnly) return;
     const ok = await confirm({
       title: "Xóa câu hỏi khỏi Ngân hàng câu hỏi?",
       description: "Câu hỏi này sẽ bị xóa vĩnh viễn khỏi Ngân hàng câu hỏi của môn học.",
@@ -2636,6 +2840,9 @@ export function QuestionBankManager({ token, me }) {
     ? Array.from(new Set([...THPT_SUBJECTS, ...subjects]))
     : assignedSubjects || [];
   const filteredQuestions = questions.filter((q) => {
+    if (isReadOnly && listGradeFilter !== "all" && String(q.grade_level || "12") !== listGradeFilter) {
+      return false;
+    }
     const qt = q.question_type || "multiple_choice";
     if (listTypeFilter !== "all" && qt !== listTypeFilter) return false;
     if (!filterText.trim()) return true;
@@ -2672,20 +2879,27 @@ export function QuestionBankManager({ token, me }) {
         <div className="page-head-copy">
           <h1>Ngân hàng câu hỏi GDPT 2018</h1>
           <p className="page-sub">
-            Nhập từ tệp Word / PDF hoặc soạn từng câu theo 3 định dạng chuẩn Bộ GD&ĐT (Phần I, Phần II, Phần III).
+            {isReadOnly
+              ? "Tra cứu ngân hàng câu hỏi các bộ môn theo 3 định dạng chuẩn Bộ GD&ĐT (chế độ chỉ xem)."
+              : "Nhập từ tệp Word / PDF hoặc soạn từng câu theo 3 định dạng chuẩn Bộ GD&ĐT (Phần I, Phần II, Phần III)."}
           </p>
         </div>
 
         <div className="page-actions">
-          <button type="button" className="btn btn-secondary" onClick={handleSeedSample}>
-            <PlusCircleIcon size={16} />
-            <span>Nạp bộ câu hỏi mẫu 2018</span>
-          </button>
+          {isReadOnly ? (
+            <span className="tag">Chế độ chỉ xem</span>
+          ) : (
+            <button type="button" className="btn btn-secondary" onClick={handleSeedSample}>
+              <PlusCircleIcon size={16} />
+              <span>Nạp bộ câu hỏi mẫu 2018</span>
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="split-2">
-        {/* CỘT TRÁI: NHẬP TỪ TỆP HOẶC SOẠN TỪNG CÂU */}
+      <div className={isReadOnly ? "stack-md" : "split-2"}>
+        {/* CỘT TRÁI: NHẬP TỪ TỆP HOẶC SOẠN TỪNG CÂU (CHỈ GIÁO VIÊN) */}
+        {!isReadOnly ? (
         <section className="surface-card stack-md" aria-label="Thêm câu hỏi vào Ngân hàng câu hỏi">
           <div className="auth-row">
             <h2>
@@ -3103,13 +3317,56 @@ export function QuestionBankManager({ token, me }) {
             }
           />
         </section>
+        ) : null}
 
         {/* CỘT PHẢI: DANH SÁCH CÂU HỎI ĐÃ LƯU */}
         <section className="surface-card stack-md" aria-label="Danh sách câu hỏi đã lưu">
           <div className="auth-row">
             <h2>{selectedSub ? `Ngân hàng câu hỏi môn ${selectedSub}` : "Danh sách câu hỏi"}</h2>
-            <span className="tag num">{questions.length} câu</span>
+            <span className="tag num">{filteredQuestions.length} câu</span>
           </div>
+
+          {isReadOnly ? (
+            <div className="filter-bar">
+              <label className="row-wrap">
+                <span className="field-label">Môn học:</span>
+                <select
+                  className="field-select"
+                  style={{ width: "auto", minWidth: "180px" }}
+                  aria-label="Chọn môn học để xem câu hỏi"
+                  value={selectedSub}
+                  onChange={(e) => setSelectedSub(e.target.value)}
+                >
+                  <option value="">Chọn môn học…</option>
+                  {allSubjectChoices.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="segmented" role="group" aria-label="Lọc theo khối lớp">
+                <button
+                  type="button"
+                  className={`seg-btn ${listGradeFilter === "all" ? "is-active" : ""}`}
+                  onClick={() => setListGradeFilter("all")}
+                >
+                  Tất cả khối
+                </button>
+                {GRADE_LEVELS.map((g) => (
+                  <button
+                    key={g.value}
+                    type="button"
+                    className={`seg-btn ${listGradeFilter === g.value ? "is-active" : ""}`}
+                    onClick={() => setListGradeFilter(g.value)}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {selectedSub && questions.length > 0 ? (
             <div className="stack-sm">
@@ -3153,7 +3410,11 @@ export function QuestionBankManager({ token, me }) {
             <EmptyState
               icon={<DatabaseIcon size={24} />}
               title="Chưa chọn môn học"
-              description="Chọn môn học ở khung bên trái, nhập từ tệp Word / PDF hoặc nhấn Nạp bộ câu hỏi mẫu 2018."
+              description={
+                isReadOnly
+                  ? "Chọn môn học ở bộ lọc phía trên để xem danh sách câu hỏi trong ngân hàng."
+                  : "Chọn môn học ở khung bên trái, nhập từ tệp Word / PDF hoặc nhấn Nạp bộ câu hỏi mẫu 2018."
+              }
             />
           ) : loadingQs ? (
             <TableSkeleton rows={4} cols={2} />
@@ -3161,7 +3422,11 @@ export function QuestionBankManager({ token, me }) {
             <EmptyState
               icon={<DatabaseIcon size={24} />}
               title="Chưa có câu hỏi phù hợp"
-              description="Nhập từ tệp Word / PDF, soạn câu hỏi mới hoặc đổi bộ lọc phần thi."
+              description={
+                isReadOnly
+                  ? "Môn học hoặc bộ lọc hiện tại chưa có câu hỏi nào."
+                  : "Nhập từ tệp Word / PDF, soạn câu hỏi mới hoặc đổi bộ lọc phần thi."
+              }
             />
           ) : (
             <div className="scroll-box ruled-list">
@@ -3186,25 +3451,36 @@ export function QuestionBankManager({ token, me }) {
                           <MathText text={stripLeadingQuestionPrefix(q.text)} />
                         </div>
                       </div>
-                      <div className="row-wrap">
-                        <button
-                          type="button"
-                          className="btn-icon"
-                          onClick={() => startEdit(q)}
-                          aria-label={`Sửa câu ${idx + 1}`}
-                        >
-                          <EditIcon size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-icon"
-                          onClick={() => handleDeleteQuestion(q.id)}
-                          aria-label={`Xóa câu ${idx + 1}`}
-                        >
-                          <TrashIcon size={16} />
-                        </button>
-                      </div>
+                      {!isReadOnly ? (
+                        <div className="row-wrap">
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => startEdit(q)}
+                            aria-label={`Sửa câu ${idx + 1}`}
+                          >
+                            <EditIcon size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => handleDeleteQuestion(q.id)}
+                            aria-label={`Xóa câu ${idx + 1}`}
+                          >
+                            <TrashIcon size={16} />
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
+
+                    {isReadOnly && q.passage && String(q.passage).trim() ? (
+                      <div className="well stack-xs">
+                        <span className="field-label">Đoạn văn / Ngữ liệu đọc hiểu</span>
+                        <div style={{ whiteSpace: "pre-wrap" }}>
+                          <MathText text={q.passage} />
+                        </div>
+                      </div>
+                    ) : null}
 
                     <QuestionMedia question={q} alt={`Hình minh họa Câu ${idx + 1}`} />
 

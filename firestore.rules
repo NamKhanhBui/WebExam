@@ -132,11 +132,11 @@ rules_version = '2';
 //   - graded_by: string (optional, in ['server', 'local_dev'], immutable)
 //   - breakdown: map (required, keys only in ['multiple_choice', 'true_false', 'short_answer'])
 //   - review: list (required, size <= 200)
-//   - answers_locked: bool (optional, teacher/admin updatable on unlock/regrade)
+//   - answers_locked: bool (optional, subject teacher updatable on unlock/regrade)
 //   - show_answers_mode: string (optional, in ['immediately', 'after_close', 'score_only'], immutable)
 //   - exam_end_at: string | null (optional, <= 64, immutable)
 //   - created_at: timestamp (optional, immutable)
-//   - regraded_at: timestamp (optional, only set by teacher/admin on update)
+//   - regraded_at: timestamp (optional, only set by subject teacher on update)
 //
 // Subcollection: submissions/{submissionId}/private_review (Delayed answer review — Teacher/Admin/Server only)
 // Document ID: {docId} (e.g. "detail")
@@ -241,18 +241,30 @@ service cloud.firestore {
         subj in getTeacherSubjects();
     }
 
-    function canManageExamById(examId) {
+    function canReadExamById(examId) {
       return isAdmin() || (
         exists(/databases/$(database)/documents/exams/$(examId)) &&
         canTeacherAccessSubject(get(/databases/$(database)/documents/exams/$(examId)).data.subject)
       );
     }
 
-    function canManageSubmissionById(submissionId) {
+    // Teacher with assigned subject ONLY — Admin is strictly read-only on exams
+    function canWriteExamById(examId) {
+      return exists(/databases/$(database)/documents/exams/$(examId)) &&
+        canTeacherAccessSubject(get(/databases/$(database)/documents/exams/$(examId)).data.subject);
+    }
+
+    function canReadSubmissionById(submissionId) {
       return isAdmin() || (
         exists(/databases/$(database)/documents/submissions/$(submissionId)) &&
         canTeacherAccessSubject(get(/databases/$(database)/documents/submissions/$(submissionId)).data.subject)
       );
+    }
+
+    // Teacher with assigned subject ONLY — Admin is strictly read-only on submissions
+    function canWriteSubmissionById(submissionId) {
+      return exists(/databases/$(database)/documents/submissions/$(submissionId)) &&
+        canTeacherAccessSubject(get(/databases/$(database)/documents/submissions/$(submissionId)).data.subject);
     }
 
     // ===============================================================
@@ -611,74 +623,67 @@ service cloud.firestore {
     }
 
     // 2. Exams, Public Questions & Secret Answer Keys Subcollections
+    //    (Subject-scoped Teacher write; Admin read-only)
     match /exams/{examId} {
       allow read: if isAuthenticated();
 
-      allow create: if (isAdmin() || canTeacherAccessSubject(request.resource.data.subject)) &&
+      allow create: if canTeacherAccessSubject(request.resource.data.subject) &&
         isValidExam(request.resource.data) &&
         request.resource.data.created_by == request.auth.uid;
 
-      allow update: if (isAdmin() || (
-          canTeacherAccessSubject(resource.data.subject) &&
-          canTeacherAccessSubject(request.resource.data.subject)
-        )) &&
+      allow update: if canTeacherAccessSubject(resource.data.subject) &&
+        canTeacherAccessSubject(request.resource.data.subject) &&
         isValidExam(request.resource.data) &&
         areImmutableFieldsUnchanged(['created_by', 'created_at']);
 
-      allow delete: if isAdmin() || canTeacherAccessSubject(resource.data.subject);
+      allow delete: if canTeacherAccessSubject(resource.data.subject);
 
       match /questions/{questionId} {
         allow read: if isAuthenticated();
 
-        allow create: if canManageExamById(examId) &&
-          exists(/databases/$(database)/documents/exams/$(examId)) &&
+        allow create: if canWriteExamById(examId) &&
           isValidPublicExamQuestion(request.resource.data);
 
-        allow update: if canManageExamById(examId) &&
-          exists(/databases/$(database)/documents/exams/$(examId)) &&
+        allow update: if canWriteExamById(examId) &&
           isValidPublicExamQuestion(request.resource.data) &&
           areImmutableFieldsUnchanged(['created_at']);
 
-        allow delete: if canManageExamById(examId);
+        allow delete: if canWriteExamById(examId);
       }
 
       match /answer_keys/{questionId} {
-        allow read: if canManageExamById(examId);
+        allow read: if canReadExamById(examId);
 
-        allow create, update: if canManageExamById(examId) &&
-          exists(/databases/$(database)/documents/exams/$(examId)) &&
+        allow create, update: if canWriteExamById(examId) &&
           isValidAnswerKey(request.resource.data);
 
-        allow delete: if canManageExamById(examId);
+        allow delete: if canWriteExamById(examId);
       }
 
       match /session_secret/{docId} {
-        allow read: if canManageExamById(examId);
+        allow read: if canReadExamById(examId);
 
-        allow create, update: if canManageExamById(examId) &&
-          exists(/databases/$(database)/documents/exams/$(examId)) &&
+        allow create, update: if canWriteExamById(examId) &&
           isValidSessionSecret(request.resource.data);
 
-        allow delete: if canManageExamById(examId);
+        allow delete: if canWriteExamById(examId);
       }
     }
 
-    // 3. Question Banks (Subject-scoped Teacher & Admin only)
+    // 3. Question Banks (Subject-scoped Teacher write; Admin read-only)
     match /question_banks/{bankId} {
       allow read: if isAdmin() || canTeacherAccessSubject(resource.data.subject);
 
-      allow create: if (isAdmin() || canTeacherAccessSubject(request.resource.data.subject)) &&
+      allow create: if canTeacherAccessSubject(request.resource.data.subject) &&
         isValidBankQuestion(request.resource.data) &&
         request.resource.data.created_by == request.auth.uid;
 
-      allow update: if (isAdmin() || (
-          canTeacherAccessSubject(resource.data.subject) &&
-          canTeacherAccessSubject(request.resource.data.subject)
-        )) &&
+      allow update: if canTeacherAccessSubject(resource.data.subject) &&
+        canTeacherAccessSubject(request.resource.data.subject) &&
         isValidBankQuestion(request.resource.data) &&
         areImmutableFieldsUnchanged(['created_by', 'created_at']);
 
-      allow delete: if isAdmin() || canTeacherAccessSubject(resource.data.subject);
+      allow delete: if canTeacherAccessSubject(resource.data.subject);
     }
 
     // 4. Exam Drafts (Doc ID format: ${examId}_${uid})
@@ -723,8 +728,8 @@ service cloud.firestore {
       // (/api/submit-exam) using the Firebase Admin Service Account.
       allow create: if false;
 
-      // Only Admin or subject-scoped Teacher may update submissions, and only grading/answer-unlock fields
-      allow update: if (isAdmin() || canTeacherAccessSubject(resource.data.subject)) &&
+      // Only subject-scoped Teacher may update submissions (Admin is read-only), and only grading/answer-unlock fields
+      allow update: if canTeacherAccessSubject(resource.data.subject) &&
         isValidSubmission(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly([
@@ -740,16 +745,16 @@ service cloud.firestore {
           'exam_end_at', 'created_at'
         ]);
 
-      allow delete: if isAdmin();
+      // Block all client-side deletes; account cleanup uses server Admin SDK
+      allow delete: if false;
 
       match /private_review/{docId} {
-        allow read: if canManageSubmissionById(submissionId);
+        allow read: if canReadSubmissionById(submissionId);
 
-        allow create, update: if canManageSubmissionById(submissionId) &&
-          exists(/databases/$(database)/documents/submissions/$(submissionId)) &&
+        allow create, update: if canWriteSubmissionById(submissionId) &&
           isValidPrivateReview(request.resource.data);
 
-        allow delete: if canManageSubmissionById(submissionId);
+        allow delete: if canWriteSubmissionById(submissionId);
       }
     }
 

@@ -98,21 +98,35 @@ function StudentExamTakeRoute() {
   );
 }
 
-function PortalExamStatsRoute({ backTo }) {
-  const { examId } = useParams();
-  const navigate = useNavigate();
-  const { token, user } = useAuth();
-  if (!examId) return <Navigate to={backTo} replace />;
-  return <ExamStats token={token} me={user} examId={examId} onClose={() => navigate(backTo)} />;
-}
-
-function PortalExamEditRoute({ backTo }) {
+function PortalExamStatsRoute({ backTo, readOnly = false }) {
   const { examId } = useParams();
   const navigate = useNavigate();
   const { token, user } = useAuth();
   if (!examId) return <Navigate to={backTo} replace />;
   return (
-    <ExamQuestionEditor token={token} me={user} examId={examId} onClose={() => navigate(backTo)} />
+    <ExamStats
+      token={token}
+      me={user}
+      examId={examId}
+      readOnly={readOnly}
+      onClose={() => navigate(backTo)}
+    />
+  );
+}
+
+function PortalExamEditRoute({ backTo, readOnly = false }) {
+  const { examId } = useParams();
+  const navigate = useNavigate();
+  const { token, user } = useAuth();
+  if (!examId) return <Navigate to={backTo} replace />;
+  return (
+    <ExamQuestionEditor
+      token={token}
+      me={user}
+      examId={examId}
+      readOnly={readOnly}
+      onClose={() => navigate(backTo)}
+    />
   );
 }
 
@@ -323,21 +337,29 @@ function PortalRoutes() {
             <ExamManager
               token={token}
               me={user}
+              readOnly
               onExamsChanged={fetchExams}
               onOpenStats={(id) => navigate(`/admin/exams/${id}/stats`)}
-              onOpenEdit={(id) => navigate(`/admin/exams/${id}/edit`)}
+              onOpenView={(id) => navigate(`/admin/exams/${id}/view`)}
             />
           }
         />
         <Route
           path="exams/:examId/stats"
-          element={<PortalExamStatsRoute backTo="/admin/exams" />}
+          element={<PortalExamStatsRoute backTo="/admin/exams" readOnly />}
+        />
+        <Route
+          path="exams/:examId/view"
+          element={<PortalExamEditRoute backTo="/admin/exams" readOnly />}
         />
         <Route
           path="exams/:examId/edit"
-          element={<PortalExamEditRoute backTo="/admin/exams" />}
+          element={<PortalExamEditRoute backTo="/admin/exams" readOnly />}
         />
-        <Route path="question-bank" element={<QuestionBankManager token={token} me={user} />} />
+        <Route
+          path="question-bank"
+          element={<QuestionBankManager token={token} me={user} readOnly />}
+        />
         <Route
           path="analytics"
           element={<ScoreAnalyticsDashboard exams={exams} portal="admin" />}

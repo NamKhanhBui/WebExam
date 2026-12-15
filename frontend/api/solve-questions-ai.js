@@ -141,8 +141,8 @@ export default async function handler(req, res) {
     authUser = await verifyAuthUser(req);
     requireRole(
       authUser,
-      ["teacher", "admin"],
-      "Tài khoản hiện tại không có quyền dùng trình giải đề AI. Đăng nhập bằng tài khoản Giáo viên hoặc Quản trị viên."
+      ["teacher"],
+      "Chỉ tài khoản Giáo viên mới có quyền dùng trình giải đề AI cho đề thi. Quản trị viên chỉ có quyền xem."
     );
   } catch (err) {
     if (err instanceof ApiAuthError) {

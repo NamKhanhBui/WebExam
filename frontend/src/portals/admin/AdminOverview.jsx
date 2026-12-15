@@ -165,7 +165,7 @@ export function AdminOverview({ exams, examsLoading }) {
               <DatabaseIcon size={22} />
             </span>
             <strong className="az-tile-title">Ngân hàng câu hỏi</strong>
-            <span className="az-tile-sub">Tra cứu và chỉnh sửa câu hỏi 3 phần</span>
+            <span className="az-tile-sub">Xem và tra cứu câu hỏi 3 phần (chỉ xem)</span>
           </Link>
 
           <Link to="/admin/analytics" className="az-tile">

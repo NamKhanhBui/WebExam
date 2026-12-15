@@ -41,7 +41,11 @@ export default async function handler(req, res) {
     if (folder === "brand-assets") {
       requireRole(authUser, ["admin"]);
     } else {
-      requireRole(authUser, ["teacher", "admin"]);
+      requireRole(
+        authUser,
+        ["teacher"],
+        "Chỉ tài khoản Giáo viên mới có quyền tải hình ảnh minh họa cho đề thi và ngân hàng câu hỏi. Quản trị viên chỉ có quyền xem."
+      );
     }
 
     if (!process.env.BLOB_READ_WRITE_TOKEN) {
