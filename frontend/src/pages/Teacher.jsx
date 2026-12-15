@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { useAuth } from "../context/AuthContext";
+import { useBackgroundImport } from "../context/BackgroundImportContext";
 import {
   getExamResultsAndStats,
   getUsersByIds,
@@ -1670,9 +1672,12 @@ export function TeacherPanel({ token, me, refresh }) {
   const [importedFileName, setImportedFileName] = useState("");
   const [importedSourceFile, setImportedSourceFile] = useState(null);
   const [importedComplexMathPdf, setImportedComplexMathPdf] = useState(false);
+  const [importedPartialNotice, setImportedPartialNotice] = useState(null);
   const [savingStatusText, setSavingStatusText] = useState("");
   const [parsingMode, setParsingMode] = useState(null);
   const [aiProgress, setAiProgress] = useState(null);
+  const examAiAbortRef = useRef(null);
+  const examCancelModeRef = useRef("keep");
   const [scannedPdfFile, setScannedPdfFile] = useState(null);
   const [alsoSaveToBank, setAlsoSaveToBank] = useState(true);
   const [fieldErrors, setFieldErrors] = useState({ title: "", subject: "" });
@@ -1781,12 +1786,38 @@ export function TeacherPanel({ token, me, refresh }) {
     }
   };
 
+  const handleCancelExamAi = ({ keepPartial = true } = {}) => {
+    if (!examAiAbortRef.current) return;
+    examCancelModeRef.current = keepPartial ? "keep" : "discard";
+    setAiProgress((prev) =>
+      prev
+        ? {
+            ...prev,
+            message: keepPartial
+              ? "Đang dừng và gom các câu đã đọc…"
+              : "Đang hủy tiến trình quét…"
+          }
+        : prev
+    );
+    try {
+      examAiAbortRef.current.abort();
+    } catch {
+      // ignore
+    }
+  };
+
   const handleExamFileSelected = async (file, useAi = false, aiOptions = {}) => {
+    const controller = useAi ? new AbortController() : null;
+    if (controller) {
+      examAiAbortRef.current = controller;
+      examCancelModeRef.current = "keep";
+    }
     setParsingMode(useAi ? "ai" : "local");
     setAiProgress(
-      useAi ? { stage: "init", percent: 5, message: "Đang khởi tạo trình đọc đề AI…" } : null
+      useAi ? { stage: "init", percent: 5, extractedSoFar: 0, message: "Đang khởi tạo trình đọc đề AI…" } : null
     );
     setScannedPdfFile(null);
+    setImportedPartialNotice(null);
     setImportValidationNotice("");
     setSubjectGuardError("");
     setDetectedSubjectBadge("");
@@ -1794,9 +1825,15 @@ export function TeacherPanel({ token, me, refresh }) {
       const result = useAi
         ? await parseExamFileWithAI(file, {
             ...aiOptions,
+            signal: controller?.signal,
             onProgress: (info) => setAiProgress(info)
           })
         : await parseExamFile(file);
+      if (useAi && examCancelModeRef.current === "discard") {
+        revokeQuestionsPreviewUrls(result?.questions || []);
+        toast.info("Đã hủy quá trình đọc tệp bằng AI.");
+        return;
+      }
       if (!result.questions || result.questions.length === 0) {
         toast.warning(
           "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
@@ -1828,6 +1865,7 @@ export function TeacherPanel({ token, me, refresh }) {
       setImportedFileName(result.fileName);
       setImportedSourceFile(file);
       setImportedComplexMathPdf(!useAi && Boolean(result.pdfMeta?.hasComplexMathType));
+      setImportedPartialNotice(result.partial || null);
       if (!form.title.trim()) {
         const baseTitle = file.name
           .replace(/\.(docx|pdf|png|jpe?g|webp)$/i, "")
@@ -1843,7 +1881,9 @@ export function TeacherPanel({ token, me, refresh }) {
         result.stats?.extractedFigures ||
         result.questions.filter((q) => Boolean(q.localImageBlob || q.localPreviewUrl)).length;
       const figSuffix = figCount > 0 ? ` và tự tách ${figCount} hình minh họa` : "";
-      if (missing > 0) {
+      if (result.partial) {
+        toast.warning(result.partial.message);
+      } else if (missing > 0) {
         toast.warning(
           `Đã trích xuất ${result.questions.length} câu hỏi${figSuffix}. Chọn đáp án bổ sung cho ${missing} câu còn thiếu bên dưới.`
         );
@@ -1853,13 +1893,18 @@ export function TeacherPanel({ token, me, refresh }) {
         );
       }
     } catch (err) {
-      if (!useAi && err?.code === "PDF_SCANNED_IMAGE") {
+      if (err?.name === "AbortError" || err?.code === "IMPORT_ABORTED") {
+        toast.info("Đã hủy quá trình đọc tệp bằng AI.");
+      } else if (!useAi && err?.code === "PDF_SCANNED_IMAGE") {
         setScannedPdfFile(file);
         toast.warning(err.message);
       } else {
         toast.error(err?.message || "Không thể đọc tệp đề thi. Kiểm tra lại tệp và thử lại.");
       }
     } finally {
+      if (controller && examAiAbortRef.current === controller) {
+        examAiAbortRef.current = null;
+      }
       setParsingMode(null);
       setAiProgress(null);
     }
@@ -2303,6 +2348,7 @@ export function TeacherPanel({ token, me, refresh }) {
             <ExamUploadDropzone
               onFileSelected={(f) => handleExamFileSelected(f, false)}
               onAiFileSelected={(f, opts) => handleExamFileSelected(f, true, opts)}
+              onCancelAi={handleCancelExamAi}
               loadingMode={parsingMode}
               aiProgress={aiProgress}
               scannedPdfFile={scannedPdfFile}
@@ -2311,7 +2357,27 @@ export function TeacherPanel({ token, me, refresh }) {
               hint="File Word (.docx) đọc trực tiếp chuẩn MathType; file PDF đọc bằng AI theo từng cụm trang để giữ nguyên công thức, bảng biểu và tự cắt hình vẽ."
             />
           ) : (
-            <ImportedQuestionsEditor
+            <>
+              {importedPartialNotice ? (
+                <div className="import-partial-banner" role="status">
+                  <AlertTriangleIcon size={18} />
+                  <div className="import-partial-banner-body">
+                    <strong>
+                      {importedPartialNotice.aborted
+                        ? "Đã dừng quét theo yêu cầu — giữ lại các câu đã đọc"
+                        : "Quét dừng giữa chừng — đã tự động giữ lại kết quả"}
+                    </strong>
+                    <p>{importedPartialNotice.message}</p>
+                    {importedPartialNotice.resumeRange ? (
+                      <p className="import-partial-resume">
+                        Phạm vi trang còn lại để quét tiếp sau:{" "}
+                        <code>{importedPartialNotice.resumeRange}</code>
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              <ImportedQuestionsEditor
               questions={importedQuestions}
               onChange={setImportedQuestions}
               fileName={importedFileName}
@@ -2330,9 +2396,11 @@ export function TeacherPanel({ token, me, refresh }) {
                 setImportedFileName("");
                 setImportedSourceFile(null);
                 setImportedComplexMathPdf(false);
+                setImportedPartialNotice(null);
                 setImportValidationNotice("");
               }}
             />
+            </>
           )}
         </section>
       ) : !form.subject ? (
@@ -2543,20 +2611,29 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
   const [listTypeFilter, setListTypeFilter] = useState("all");
   const [filterText, setFilterText] = useState("");
   const [entryMode, setEntryMode] = useState("import");
-  const [parsingImportMode, setParsingImportMode] = useState(null);
-  const [bankAiProgress, setBankAiProgress] = useState(null);
-  const [scannedPdfFile, setScannedPdfFile] = useState(null);
-  const [previewModalOpen, setPreviewModalOpen] = useState(false);
-  const [previewFileName, setPreviewFileName] = useState("");
-  const [previewSourceFile, setPreviewSourceFile] = useState(null);
-  const [previewComplexMathPdf, setPreviewComplexMathPdf] = useState(false);
-  const [previewQuestions, setPreviewQuestions] = useState([]);
   const [savingImport, setSavingImport] = useState(false);
   const [savingImportLabel, setSavingImportLabel] = useState("");
   const [modalFocusMissingSignal, setModalFocusMissingSignal] = useState(0);
   const [modalValidationNotice, setModalValidationNotice] = useState("");
   const [modalSubjectError, setModalSubjectError] = useState("");
+  const location = useLocation();
   const { toast, confirm } = useFeedback();
+  const {
+    bankJob,
+    previewOpen: previewModalOpen,
+    setPreviewOpen: setPreviewModalOpen,
+    startBankImport,
+    cancelBankImport,
+    clearBankJob,
+    updateBankJobQuestions: setPreviewQuestions
+  } = useBackgroundImport();
+  const parsingImportMode = bankJob.status === "running" ? bankJob.mode : null;
+  const bankAiProgress = bankJob.status === "running" ? bankJob.progress : null;
+  const scannedPdfFile = bankJob.scannedPdfFile;
+  const previewFileName = bankJob.fileName;
+  const previewSourceFile = bankJob.sourceFile;
+  const previewComplexMathPdf = bankJob.hasComplexMathPdf;
+  const previewQuestions = bankJob.questions;
   const {
     isAdmin,
     isAdminReadOnly,
@@ -2626,59 +2703,25 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
     if (selectedSub && !isUnassignedTeacher) loadQs(selectedSub);
   }, [selectedSub, subjectsKey]);
 
+  useEffect(() => {
+    if (!lockedSubject && bankJob.status === "ready" && bankJob.suggestedSubject) {
+      setSelectedSub(bankJob.suggestedSubject);
+    }
+  }, [lockedSubject, bankJob.status, bankJob.suggestedSubject]);
+
   const handleBankFileSelected = async (file, useAi = false, aiOptions = {}) => {
     if (isReadOnly) return;
-    setParsingImportMode(useAi ? "ai" : "local");
-    setBankAiProgress(
-      useAi ? { stage: "init", percent: 5, message: "Đang khởi tạo trình đọc đề AI…" } : null
-    );
-    setScannedPdfFile(null);
     setModalValidationNotice("");
     setModalSubjectError("");
-    try {
-      const result = useAi
-        ? await parseExamFileWithAI(file, {
-            ...aiOptions,
-            onProgress: (info) => setBankAiProgress(info)
-          })
-        : await parseExamFile(file);
-      if (!result.questions || result.questions.length === 0) {
-        toast.warning(
-          "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
-        );
-        return;
-      }
-      const bankSubjectCheck = validateTeacherExamSubject({
-        assignedSubjects,
-        selectedSubject: lockedSubject || selectedSub,
-        fileName: file.name,
-        questions: result.questions
-      });
-      if (!bankSubjectCheck.allowed) {
-        revokeQuestionsPreviewUrls(result.questions);
-        toast.error(bankSubjectCheck.reason);
-        return;
-      }
-      if (!lockedSubject && bankSubjectCheck.suggestedSubject) {
-        setSelectedSub(bankSubjectCheck.suggestedSubject);
-      }
-      revokeQuestionsPreviewUrls(previewQuestions);
-      setPreviewFileName(result.fileName);
-      setPreviewSourceFile(file);
-      setPreviewComplexMathPdf(!useAi && Boolean(result.pdfMeta?.hasComplexMathType));
-      setPreviewQuestions(result.questions);
-      setPreviewModalOpen(true);
-    } catch (err) {
-      if (!useAi && err?.code === "PDF_SCANNED_IMAGE") {
-        setScannedPdfFile(file);
-        toast.warning(err.message);
-      } else {
-        toast.error(err?.message || "Không thể đọc tệp đề thi. Kiểm tra lại tệp và thử lại.");
-      }
-    } finally {
-      setParsingImportMode(null);
-      setBankAiProgress(null);
-    }
+    await startBankImport({
+      file,
+      useAi,
+      aiOptions,
+      assignedSubjects,
+      selectedSubject: lockedSubject || selectedSub,
+      lockedSubject,
+      returnPath: location.pathname || "/teacher/question-bank"
+    });
   };
 
   const handleConfirmBankImport = async () => {
@@ -2747,7 +2790,6 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
       }));
 
       await createBankQuestionsBatch(sub, gradeLevel, payload, semester);
-      revokeQuestionsPreviewUrls(previewQuestions);
       if (uploadResult.failedCount > 0) {
         toast.warning(
           `Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}, nhưng chưa tải được ${uploadResult.failedCount} hình minh họa. Mở từng câu để tải lại ảnh.`
@@ -2755,10 +2797,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
       } else {
         toast.success(`Đã lưu ${payload.length} câu hỏi vào ngân hàng môn ${sub}.`);
       }
-      setPreviewModalOpen(false);
-      setPreviewQuestions([]);
-      setPreviewFileName("");
-      setPreviewSourceFile(null);
+      clearBankJob();
       setModalValidationNotice("");
       await loadSubs();
       setSelectedSub(sub);
@@ -3136,16 +3175,50 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
           ) : null}
 
           {entryMode === "import" ? (
-            <ExamUploadDropzone
-              onFileSelected={(f) => handleBankFileSelected(f, false)}
-              onAiFileSelected={(f, opts) => handleBankFileSelected(f, true, opts)}
-              loadingMode={parsingImportMode}
-              aiProgress={bankAiProgress}
-              scannedPdfFile={scannedPdfFile}
-              onSwitchToAi={(f) => handleBankFileSelected(f, true)}
-              label="Kéo thả hoặc chọn tệp đề thi Word / PDF"
-              hint="Xem trước toàn bộ câu hỏi, kiểm tra đáp án và chọn hoặc đổi môn học đích ngay trước khi lưu vào Ngân hàng câu hỏi."
-            />
+            <>
+              <ExamUploadDropzone
+                onFileSelected={(f) => handleBankFileSelected(f, false)}
+                onAiFileSelected={(f, opts) => handleBankFileSelected(f, true, opts)}
+                onCancelAi={cancelBankImport}
+                backgroundSupported
+                loadingMode={parsingImportMode}
+                aiProgress={bankAiProgress}
+                scannedPdfFile={scannedPdfFile}
+                onSwitchToAi={(f) => handleBankFileSelected(f, true)}
+                label="Kéo thả hoặc chọn tệp đề thi Word / PDF"
+                hint="Xem trước toàn bộ câu hỏi, kiểm tra đáp án và chọn hoặc đổi môn học đích ngay trước khi lưu vào Ngân hàng câu hỏi."
+              />
+              {bankJob.status === "ready" && !previewModalOpen && previewQuestions.length > 0 ? (
+                <div className="import-ready-banner" role="status">
+                  <div>
+                    <strong>
+                      Có {previewQuestions.length} câu hỏi vừa quét xong từ "{previewFileName}"
+                    </strong>
+                    <p className="page-sub" style={{ margin: "2px 0 0" }}>
+                      {bankJob.partial
+                        ? bankJob.partial.message
+                        : "Mở bảng xem trước để kiểm tra đáp án và lưu vào Ngân hàng câu hỏi."}
+                    </p>
+                  </div>
+                  <div className="row-wrap">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setPreviewModalOpen(true)}
+                    >
+                      Xem trước &amp; Lưu
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={clearBankJob}
+                    >
+                      Bỏ qua
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </>
           ) : (
             <>
               <div className="segmented" role="tablist" aria-label="Chọn dạng thức câu hỏi">
@@ -3397,6 +3470,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
             fileName={previewFileName}
             sourceFile={previewSourceFile}
             hasComplexMathType={previewComplexMathPdf}
+            partialNotice={bankJob.partial}
             onSwitchToAi={(f) => handleBankFileSelected(f, true)}
             switchingToAi={parsingImportMode === "ai"}
             questions={previewQuestions}
@@ -3404,12 +3478,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
             onConfirm={handleConfirmBankImport}
             onCancel={() => {
               if (!savingImport) {
-                revokeQuestionsPreviewUrls(previewQuestions);
-                setPreviewModalOpen(false);
-                setPreviewQuestions([]);
-                setPreviewFileName("");
-                setPreviewSourceFile(null);
-                setPreviewComplexMathPdf(false);
+                clearBankJob();
                 setModalValidationNotice("");
                 setModalSubjectError("");
               }

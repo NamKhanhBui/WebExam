@@ -601,3 +601,97 @@ export function mergeAiAnswerKeyIntoQuestions(questions = [], answerKeys = []) {
     return next;
   });
 }
+
+/**
+ * Nén danh sách số trang tăng dần thành chuỗi phạm vi ngắn gọn (VD: [15,16,17,20] -> "15-17, 20").
+ */
+export function formatCompactPageSpec(pages = []) {
+  const sorted = Array.from(
+    new Set(
+      (Array.isArray(pages) ? pages : [])
+        .map((n) => Math.floor(Number(n)))
+        .filter((n) => Number.isFinite(n) && n >= 1)
+    )
+  ).sort((a, b) => a - b);
+  if (sorted.length === 0) return "";
+  const ranges = [];
+  let start = sorted[0];
+  let end = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === end + 1) {
+      end = sorted[i];
+    } else {
+      ranges.push(start === end ? `${start}` : `${start}-${end}`);
+      start = sorted[i];
+      end = sorted[i];
+    }
+  }
+  ranges.push(start === end ? `${start}` : `${start}-${end}`);
+  return ranges.join(", ");
+}
+
+/**
+ * Tạo metadata giải thích khi quá trình quét PDF bằng AI dừng giữa chừng (do chạm hạn mức 429,
+ * quá tải 503/504, mất mạng hoặc người dùng chủ động bấm Dừng & giữ câu đã đọc).
+ */
+export function buildPartialStopInfo({
+  completedPages = [],
+  failedBatchPages = [],
+  remainingQueue = [],
+  totalTargetPages = 0,
+  extractedCount = 0,
+  reason = "",
+  status = 0,
+  aborted = false
+} = {}) {
+  const doneList = Array.from(
+    new Set(
+      (Array.isArray(completedPages) ? completedPages : [])
+        .map((n) => Math.floor(Number(n)))
+        .filter((n) => Number.isFinite(n) && n >= 1)
+    )
+  ).sort((a, b) => a - b);
+
+  const flatRemaining = [
+    ...(Array.isArray(failedBatchPages) ? failedBatchPages : []),
+    ...(Array.isArray(remainingQueue) ? remainingQueue.flat() : [])
+  ]
+    .map((n) => Math.floor(Number(n)))
+    .filter((n) => Number.isFinite(n) && n >= 1);
+
+  const remainingPages = Array.from(new Set(flatRemaining)).sort((a, b) => a - b);
+  const completedRange = formatCompactPageSpec(doneList);
+  const resumeRange = formatCompactPageSpec(remainingPages);
+  const resumeFromPage = remainingPages.length > 0 ? remainingPages[0] : null;
+  const lastCompletedPage = doneList.length > 0 ? doneList[doneList.length - 1] : null;
+
+  const isRateLimit =
+    Number(status) === 429 || /giới hạn|free tier|rate limit|quota|429/i.test(String(reason || ""));
+
+  const reasonLabel = aborted
+    ? "Bạn đã chủ động dừng quét giữa chừng"
+    : isRateLimit
+      ? "API Gemini đã chạm giới hạn lượt đọc (Free Tier)"
+      : String(reason || "").trim() || "Quá trình đọc AI bị gián đoạn";
+
+  const doneSummary = completedRange ? `trang ${completedRange}` : `${doneList.length} trang`;
+  const resumeHint = resumeRange
+    ? ` Bạn có thể lưu ngay ${extractedCount} câu đã trích, rồi quét tiếp phạm vi "${resumeRange}" sau.`
+    : "";
+
+  return {
+    aborted: Boolean(aborted),
+    isRateLimit,
+    status: Number(status) || 0,
+    reason: reasonLabel,
+    completedPages: doneList,
+    completedRange,
+    lastCompletedPage,
+    remainingPages,
+    resumeFromPage,
+    resumeRange,
+    totalTargetPages: Math.max(doneList.length + remainingPages.length, Number(totalTargetPages) || 0),
+    extractedCount: Math.max(0, Number(extractedCount) || 0),
+    message: `${reasonLabel}${resumeFromPage ? ` tại trang ${resumeFromPage}` : ""}. Hệ thống đã giữ lại ${extractedCount} câu hỏi từ ${doneSummary}.${resumeHint}`
+  };
+}

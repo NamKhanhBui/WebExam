@@ -21,7 +21,8 @@ import {
   mergeAiAnswerKeyIntoQuestions,
   filterPhantomQuestionsAndSalvageAnswers,
   isTimeoutOrOverloadError,
-  splitFailedBatch
+  splitFailedBatch,
+  buildPartialStopInfo
 } from "./pdfAiChunking.js";
 import {
   chunkQuestionsForSolving,
@@ -1071,7 +1072,14 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-async function callParsePdfAiEndpoint(idToken, payload) {
+function createAbortError(message = "Đã hủy quá trình đọc đề bằng AI.") {
+  const err = new Error(message);
+  err.name = "AbortError";
+  err.code = "IMPORT_ABORTED";
+  return err;
+}
+
+async function callParsePdfAiEndpoint(idToken, payload, { signal } = {}) {
   let resp;
   try {
     resp = await fetch("/api/parse-pdf-ai", {
@@ -1080,9 +1088,13 @@ async function callParsePdfAiEndpoint(idToken, payload) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${idToken}`
       },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError" || signal?.aborted) {
+      throw createAbortError();
+    }
     throw new Error("Không thể kết nối trình đọc đề AI. Kiểm tra mạng và thử lại.");
   }
 
@@ -1123,7 +1135,7 @@ export async function parseExamFileWithAI(file, options = {}) {
   if (!file) {
     throw new Error("Chọn tệp PDF (.pdf) hoặc ảnh chụp đề (.png, .jpg, .webp) trước khi tiếp tục.");
   }
-  const { pageRange = "", batchSize = 2, onProgress = null } = options || {};
+  const { pageRange = "", batchSize = 2, onProgress = null, signal = null } = options || {};
   const name = String(file.name || "").toLowerCase();
   const type = String(file.type || "").toLowerCase();
   const isPdf = name.endsWith(".pdf") || type === "application/pdf";
@@ -1165,11 +1177,15 @@ export async function parseExamFileWithAI(file, options = {}) {
     });
     const ab = await file.arrayBuffer();
     const fileBase64 = arrayBufferToBase64(ab);
-    const data = await callParsePdfAiEndpoint(idToken, {
-      fileName: file.name,
-      mimeType: type || "image/png",
-      fileBase64
-    });
+    const data = await callParsePdfAiEndpoint(
+      idToken,
+      {
+        fileName: file.name,
+        mimeType: type || "image/png",
+        fileBase64
+      },
+      { signal }
+    );
     if (Array.isArray(data?.questions) && data.questions.length > 0) {
       if (Array.isArray(data?.answerKey) && data.answerKey.length > 0) {
         data.questions = mergeAiAnswerKeyIntoQuestions(data.questions, data.answerKey);
@@ -1202,12 +1218,30 @@ export async function parseExamFileWithAI(file, options = {}) {
   const totalPagesToProcess = Math.max(1, targetPages.length);
   let pagesDone = 0;
   let completedSteps = 0;
+  const completedPages = [];
   const allQuestions = [];
   const allAnswerKeys = [];
   let previousContext = null;
   let poweredBy = "gemini-4-hydrogen";
+  let partialStopRaw = null;
 
   while (queue.length > 0) {
+    if (signal?.aborted) {
+      if (allQuestions.length > 0) {
+        partialStopRaw = {
+          completedPages,
+          failedBatchPages: [],
+          remainingQueue: queue,
+          totalTargetPages: totalPagesToProcess,
+          reason: "Bạn đã chủ động dừng quét giữa chừng",
+          status: 0,
+          aborted: true
+        };
+        break;
+      }
+      throw createAbortError();
+    }
+
     const batchPages = queue.shift();
     const batchLabel = formatPageRangeLabel(batchPages);
     const totalEstimatedSteps = completedSteps + queue.length + 1;
@@ -1228,6 +1262,22 @@ export async function parseExamFileWithAI(file, options = {}) {
       quality: 0.88
     });
 
+    if (signal?.aborted) {
+      if (allQuestions.length > 0) {
+        partialStopRaw = {
+          completedPages,
+          failedBatchPages: batchPages,
+          remainingQueue: queue,
+          totalTargetPages: totalPagesToProcess,
+          reason: "Bạn đã chủ động dừng quét giữa chừng",
+          status: 0,
+          aborted: true
+        };
+        break;
+      }
+      throw createAbortError();
+    }
+
     onProgress?.({
       stage: "analyzing",
       currentBatch: completedSteps + 1,
@@ -1242,12 +1292,32 @@ export async function parseExamFileWithAI(file, options = {}) {
 
     let batchData;
     try {
-      batchData = await callParsePdfAiEndpoint(idToken, {
-        fileName: file.name,
-        pageImages,
-        previousContext
-      });
+      batchData = await callParsePdfAiEndpoint(
+        idToken,
+        {
+          fileName: file.name,
+          pageImages,
+          previousContext
+        },
+        { signal }
+      );
     } catch (batchErr) {
+      if (batchErr?.name === "AbortError" || signal?.aborted) {
+        if (allQuestions.length > 0) {
+          partialStopRaw = {
+            completedPages,
+            failedBatchPages: batchPages,
+            remainingQueue: queue,
+            totalTargetPages: totalPagesToProcess,
+            reason: "Bạn đã chủ động dừng quét giữa chừng",
+            status: 0,
+            aborted: true
+          };
+          break;
+        }
+        throw createAbortError();
+      }
+
       const splitBatches = isTimeoutOrOverloadError(batchErr)
         ? splitFailedBatch(batchPages)
         : null;
@@ -1265,6 +1335,20 @@ export async function parseExamFileWithAI(file, options = {}) {
         continue;
       }
 
+      // Giữ lại toàn bộ câu hỏi đã trích xuất thành công trước khi gặp lỗi (VD: 429 Free Tier, 503/504, mất mạng)
+      if (allQuestions.length > 0 && Number(batchErr?.status) !== 401 && Number(batchErr?.status) !== 403) {
+        partialStopRaw = {
+          completedPages,
+          failedBatchPages: batchPages,
+          remainingQueue: queue,
+          totalTargetPages: totalPagesToProcess,
+          reason: batchErr?.message || "Quá trình đọc AI bị gián đoạn",
+          status: Number(batchErr?.status) || 0,
+          aborted: false
+        };
+        break;
+      }
+
       if (isTimeoutOrOverloadError(batchErr)) {
         const savedHint =
           allQuestions.length > 0
@@ -1279,6 +1363,7 @@ export async function parseExamFileWithAI(file, options = {}) {
 
     completedSteps += 1;
     pagesDone += batchPages.length;
+    completedPages.push(...batchPages);
     if (batchData?.poweredBy) poweredBy = batchData.poweredBy;
     if (Array.isArray(batchData?.questions) && batchData.questions.length > 0) {
       allQuestions.push(...batchData.questions);
@@ -1332,13 +1417,22 @@ export async function parseExamFileWithAI(file, options = {}) {
     }
   }
 
+  const partialInfo = partialStopRaw
+    ? buildPartialStopInfo({
+        ...partialStopRaw,
+        extractedCount: finalQuestions.length
+      })
+    : null;
+
   onProgress?.({
     stage: "done",
     currentBatch: completedSteps,
     totalBatches: completedSteps,
     extractedSoFar: finalQuestions.length,
     percent: 100,
-    message: `Hoàn tất trích xuất ${finalQuestions.length} câu hỏi.`
+    message: partialInfo
+      ? `Đã dừng giữa chừng và giữ lại ${finalQuestions.length} câu hỏi.`
+      : `Hoàn tất trích xuất ${finalQuestions.length} câu hỏi.`
   });
 
   return {
@@ -1347,7 +1441,8 @@ export async function parseExamFileWithAI(file, options = {}) {
     fileName: file.name,
     fileType: "pdf",
     totalPages,
-    processedPages: targetPages,
+    processedPages: partialInfo ? completedPages : targetPages,
+    partial: partialInfo,
     poweredBy
   };
 }

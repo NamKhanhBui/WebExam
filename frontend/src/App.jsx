@@ -13,6 +13,8 @@ import { FeedbackProvider } from "./components/Feedback";
 import { Login, Register } from "./components/Auth";
 import { AuthProvider, useAuth, getHomeRouteByRole } from "./context/AuthContext";
 import { BrandProvider } from "./context/BrandContext";
+import { BackgroundImportProvider } from "./context/BackgroundImportContext";
+import { BackgroundImportWidget } from "./components/BackgroundImportWidget";
 import { ProtectedPortalRoute, PublicAuthRoute } from "./router/ProtectedPortalRoute";
 
 import { StudentLayout } from "./layouts/StudentLayout";
@@ -391,7 +393,10 @@ function App() {
     <BrandProvider>
       <FeedbackProvider>
         <AuthProvider>
-          <PortalRoutes />
+          <BackgroundImportProvider>
+            <PortalRoutes />
+            <BackgroundImportWidget />
+          </BackgroundImportProvider>
         </AuthProvider>
       </FeedbackProvider>
     </BrandProvider>

@@ -13,7 +13,9 @@ import {
   mergeSplitBatchQuestions,
   mergeAiAnswerKeyIntoQuestions,
   isTimeoutOrOverloadError,
-  splitFailedBatch
+  splitFailedBatch,
+  formatCompactPageSpec,
+  buildPartialStopInfo
 } from "../src/utils/pdfAiChunking.js";
 import { repairJsonEscapedLatex } from "../api/_latexRepair.js";
 
@@ -366,7 +368,45 @@ function runTests() {
     "Dòng 1\nDòng 2 không bị hỏng"
   );
 
-  console.log("pdfAiChunking.test.mjs: 14 test suites passed.");
+  // Suite 15: Partial stop metadata & compact resume page spec
+  assert.equal(formatCompactPageSpec([1, 2, 3, 5, 7, 8, 9]), "1-3, 5, 7-9");
+  assert.equal(formatCompactPageSpec([15, 16, 17]), "15-17");
+  assert.equal(formatCompactPageSpec([]), "");
+
+  const rateLimitPartial = buildPartialStopInfo({
+    completedPages: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+    failedBatchPages: [15, 16],
+    remainingQueue: [[17, 18], [19, 20]],
+    totalTargetPages: 20,
+    extractedCount: 33,
+    reason: "API Gemini đã chạm giới hạn lượt đọc miễn phí trong ngày (Free Tier).",
+    status: 429,
+    aborted: false
+  });
+  assert.equal(rateLimitPartial.isRateLimit, true);
+  assert.equal(rateLimitPartial.aborted, false);
+  assert.equal(rateLimitPartial.completedRange, "1-14");
+  assert.equal(rateLimitPartial.resumeFromPage, 15);
+  assert.equal(rateLimitPartial.resumeRange, "15-20");
+  assert.equal(rateLimitPartial.lastCompletedPage, 14);
+  assert.equal(rateLimitPartial.extractedCount, 33);
+  assert.ok(rateLimitPartial.message.includes("15-20"));
+  assert.ok(rateLimitPartial.message.includes("33 câu"));
+
+  const userAbortedPartial = buildPartialStopInfo({
+    completedPages: [1, 2, 3, 4],
+    failedBatchPages: [5, 6],
+    remainingQueue: [[7, 8]],
+    totalTargetPages: 8,
+    extractedCount: 12,
+    aborted: true
+  });
+  assert.equal(userAbortedPartial.aborted, true);
+  assert.equal(userAbortedPartial.isRateLimit, false);
+  assert.equal(userAbortedPartial.resumeRange, "5-8");
+  assert.ok(userAbortedPartial.message.includes("chủ động dừng"));
+
+  console.log("pdfAiChunking.test.mjs: 15 test suites passed.");
 }
 
 runTests();

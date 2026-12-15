@@ -65,6 +65,8 @@ function isImageFile(file) {
 export function ExamUploadDropzone({
   onFileSelected,
   onAiFileSelected,
+  onCancelAi = null,
+  backgroundSupported = false,
   loadingMode = null,
   loading = false,
   aiProgress = null,
@@ -327,6 +329,30 @@ export function ExamUploadDropzone({
               style={{ width: `${Math.max(6, Math.min(100, Number(aiProgress.percent) || 10))}%` }}
             />
           </div>
+          {backgroundSupported || onCancelAi ? (
+            <div className="upload-ai-progress-foot">
+              {backgroundSupported ? (
+                <span className="upload-ai-progress-hint">
+                  Có thể chuyển sang trang khác (VD: Ra đề) — AI vẫn tiếp tục quét ngầm.
+                </span>
+              ) : (
+                <span />
+              )}
+              {onCancelAi ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    onCancelAi({ keepPartial: Number(aiProgress.extractedSoFar) > 0 })
+                  }
+                >
+                  {Number(aiProgress.extractedSoFar) > 0
+                    ? `Dừng & giữ ${aiProgress.extractedSoFar} câu`
+                    : "Hủy quét"}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1189,7 +1215,8 @@ export function ExamFileImportModal({
   onUploadImage,
   focusMissingSignal = 0,
   validationNotice = "",
-  subjectError = ""
+  subjectError = "",
+  partialNotice = null
 }) {
   const { confirm } = useFeedback();
 
@@ -1244,6 +1271,26 @@ export function ExamFileImportModal({
         </div>
 
         <div className="modal-scroll">
+          {partialNotice ? (
+            <div className="import-partial-banner" role="status">
+              <AlertTriangleIcon size={18} />
+              <div className="import-partial-banner-body">
+                <strong>
+                  {partialNotice.aborted
+                    ? "Đã dừng quét theo yêu cầu — giữ lại các câu đã đọc"
+                    : "Quét dừng giữa chừng — đã tự động giữ lại kết quả"}
+                </strong>
+                <p>{partialNotice.message}</p>
+                {partialNotice.resumeRange ? (
+                  <p className="import-partial-resume">
+                    Phạm vi trang còn lại để quét tiếp sau:{" "}
+                    <code>{partialNotice.resumeRange}</code>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           {lockedSubject || onChangeSubject || onChangeGradeLevel ? (
             <div className="import-dest-bar stack-sm">
               <div className="split-2">
