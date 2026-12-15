@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -38,7 +38,9 @@ import {
   GridIcon,
   SendIcon,
   BookOpenIcon,
-  ShieldIcon
+  ShieldIcon,
+  PinIcon,
+  ColumnsIcon
 } from "../components/Icons";
 import {
   useFeedback,
@@ -50,6 +52,15 @@ import {
 import { MathText } from "../components/MathText";
 import { stripLeadingQuestionPrefix } from "../utils/pdfAiChunking";
 import { QuestionMedia } from "../components/QuestionMedia";
+import { EnglishReadingPane } from "../components/EnglishReadingPane";
+import {
+  DEFAULT_SPLIT_RATIO,
+  isEnglishExam,
+  extractPassageGroups,
+  findPassageGroupForQuestion,
+  resolveDisplayedPassageGroup,
+  clampSplitRatio
+} from "../utils/englishReadingLayout";
 import {
   useExamProctor,
   safeExitFullscreen,
@@ -1133,8 +1144,17 @@ export function ExamTake({ token, examId, me, onClose }) {
   const [lastSavedText, setLastSavedText] = useState("");
   const [proctorStarted, setProctorStarted] = useState(false);
   const [draftViolations, setDraftViolations] = useState([]);
+  const [splitReadingEnabled, setSplitReadingEnabled] = useState(true);
+  const [pinnedPassageId, setPinnedPassageId] = useState(null);
+  const [selectedPassageId, setSelectedPassageId] = useState(null);
+  const [activeQuestionId, setActiveQuestionId] = useState(null);
+  const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+  const [mobilePassageOpen, setMobilePassageOpen] = useState(false);
 
   const overlayRef = useRef(null);
+  const splitContainerRef = useRef(null);
+  const questionPaneRef = useRef(null);
   const latestAnswers = useRef(answers);
   const latestTimeLeft = useRef(timeLeft);
   const latestViolations = useRef([]);
@@ -1202,6 +1222,150 @@ export function ExamTake({ token, examId, me, onClose }) {
   const antiCheatEnabled = Boolean(data?.exam?.anti_cheat_enabled);
   const maxViolations = Number(data?.exam?.max_violations) > 0 ? Number(data.exam.max_violations) : 3;
   const examActive = Boolean(data) && (!antiCheatEnabled || proctorStarted);
+
+  const isEnglishReadingExam = Boolean(data?.exam && isEnglishExam(data.exam));
+  const currentSection = data?.sections?.length
+    ? data.sections[Math.min(sectionIdx, data.sections.length - 1)]
+    : null;
+
+  const passageGroups = useMemo(
+    () => (isEnglishReadingExam && currentSection ? extractPassageGroups(currentSection.items) : []),
+    [isEnglishReadingExam, currentSection]
+  );
+
+  const hasEnglishPassages = isEnglishReadingExam && passageGroups.length > 0;
+  const isSplitReadingActive = hasEnglishPassages && splitReadingEnabled;
+
+  const displayedPassageGroup = useMemo(
+    () =>
+      resolveDisplayedPassageGroup({
+        groups: passageGroups,
+        pinnedPassageId,
+        selectedPassageId,
+        activeQuestionId
+      }),
+    [passageGroups, pinnedPassageId, selectedPassageId, activeQuestionId]
+  );
+
+  const passageGroupByStartIndex = useMemo(() => {
+    const map = new Map();
+    passageGroups.forEach((g) => map.set(g.startIndex, g));
+    return map;
+  }, [passageGroups]);
+
+  // Reset trạng thái ghim bài đọc khi đổi phần thi
+  useEffect(() => {
+    setPinnedPassageId(null);
+    setSelectedPassageId(null);
+    setActiveQuestionId(null);
+    setMobilePassageOpen(false);
+  }, [sectionIdx, examId]);
+
+  // Đồng bộ bài đọc theo câu hỏi đang hiển thị trong khung nhìn (khi không ghim cứng)
+  useEffect(() => {
+    if (!isSplitReadingActive || !examActive) return;
+    const rootEl = questionPaneRef.current;
+    if (!rootEl || typeof IntersectionObserver === "undefined") return;
+
+    const nodes = rootEl.querySelectorAll("[data-question-id]");
+    if (!nodes.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (!visible.length) return;
+        const rawId = visible[0].target.getAttribute("data-question-id");
+        if (!rawId) return;
+        const matched = (currentSection?.items || []).find((item) => String(item.id) === rawId);
+        if (!matched) return;
+        if (findPassageGroupForQuestion(passageGroups, matched.id)) {
+          setActiveQuestionId(matched.id);
+          if (!pinnedPassageId) {
+            setSelectedPassageId(null);
+          }
+        }
+      },
+      {
+        root: rootEl,
+        rootMargin: "-10% 0px -65% 0px",
+        threshold: 0.1
+      }
+    );
+
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [isSplitReadingActive, examActive, currentSection, passageGroups, pinnedPassageId]);
+
+  // Kéo thanh chia tỷ lệ giữa bài đọc (trái) và câu hỏi (phải)
+  const handleStartSplitResize = useCallback((event) => {
+    if (!splitContainerRef.current) return;
+    event.preventDefault();
+    setIsResizingSplit(true);
+
+    const onMove = (moveEvent) => {
+      if (!splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const nextRatio = clampSplitRatio((moveEvent.clientX - rect.left) / rect.width);
+      setSplitRatio(nextRatio);
+    };
+
+    const onUp = () => {
+      setIsResizingSplit(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, []);
+
+  const handleSplitResizerKeyDown = useCallback((event) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setSplitRatio((r) => clampSplitRatio(r - 0.03));
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setSplitRatio((r) => clampSplitRatio(r + 0.03));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setSplitRatio(DEFAULT_SPLIT_RATIO);
+    }
+  }, []);
+
+  const handleTogglePinPassage = useCallback((groupId) => {
+    setSplitReadingEnabled(true);
+    setSelectedPassageId(groupId);
+    setPinnedPassageId((prev) => (prev === groupId ? null : groupId));
+  }, []);
+
+  const handleSelectPassageTab = useCallback((group) => {
+    if (!group) return;
+    setSelectedPassageId(group.id);
+    setPinnedPassageId((prev) => (prev ? group.id : null));
+  }, []);
+
+  const handleFocusQuestionContext = useCallback(
+    (qId) => {
+      setActiveQuestionId(qId);
+      if (!pinnedPassageId && findPassageGroupForQuestion(passageGroups, qId)) {
+        setSelectedPassageId(null);
+      }
+    },
+    [pinnedPassageId, passageGroups]
+  );
+
+  const handleJumpToPassageQuestions = useCallback((group) => {
+    if (!group?.firstQuestionId) return;
+    setMobilePassageOpen(false);
+    setTimeout(() => {
+      document
+        .getElementById(`question-${group.firstQuestionId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }, []);
 
   const persistDraftNow = useCallback(
     (overrideViolations = null, force = false) => {
@@ -1468,6 +1632,8 @@ export function ExamTake({ token, examId, me, onClose }) {
   const goToQuestion = (secIndex, qId) => {
     setSectionIdx(secIndex);
     setPaletteOpen(false);
+    setMobilePassageOpen(false);
+    handleFocusQuestionContext(qId);
     setTimeout(() => {
       document.getElementById(`question-${qId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 80);
@@ -1475,6 +1641,7 @@ export function ExamTake({ token, examId, me, onClose }) {
 
   const changeSection = (next) => {
     setSectionIdx(next);
+    questionPaneRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     overlayRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -1647,9 +1814,14 @@ export function ExamTake({ token, examId, me, onClose }) {
       : "--:--";
 
   return (
-    <div ref={overlayRef} className="exam-room-overlay">
+    <div
+      ref={overlayRef}
+      className={`exam-room-overlay ${isSplitReadingActive ? "is-split-reading" : ""} ${
+        isResizingSplit ? "is-resizing-split" : ""
+      }`}
+    >
       <header className="exam-room-topbar">
-        <div className="exam-room-topbar-inner">
+        <div className={`exam-room-topbar-inner ${isSplitReadingActive ? "is-wide" : ""}`}>
           <div className="exam-room-title-group">
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleExit}>
               <ArrowLeftIcon size={15} />
@@ -1660,6 +1832,44 @@ export function ExamTake({ token, examId, me, onClose }) {
             </h1>
           </div>
           <div className="exam-room-status">
+            {hasEnglishPassages ? (
+              <button
+                type="button"
+                className={`btn btn-sm reading-split-toggle ${
+                  isSplitReadingActive ? "btn-primary" : "btn-secondary"
+                }`}
+                onClick={() => setSplitReadingEnabled((v) => !v)}
+                aria-pressed={isSplitReadingActive}
+                title="Chia đôi màn hình: bài đọc bên trái, câu hỏi bên phải (IELTS / TOEIC)"
+              >
+                <ColumnsIcon size={15} />
+                <span>{isSplitReadingActive ? "Chia đôi bài đọc" : "Ghim bài đọc"}</span>
+              </button>
+            ) : null}
+            {isSplitReadingActive ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm reading-palette-trigger"
+                  onClick={() => setPaletteOpen((v) => !v)}
+                  aria-expanded={paletteOpen}
+                >
+                  <GridIcon size={15} />
+                  <span className="num">
+                    Phiếu trả lời ({answeredCount}/{total})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm reading-topbar-submit"
+                  onClick={() => submit(false)}
+                  disabled={isSubmitting}
+                >
+                  <SendIcon size={14} />
+                  <span>{isSubmitting ? "Đang nộp…" : "Nộp bài"}</span>
+                </button>
+              </>
+            ) : null}
             {antiCheatEnabled ? (
               <span
                 className={`tag num ${
@@ -1695,7 +1905,55 @@ export function ExamTake({ token, examId, me, onClose }) {
         </div>
       </header>
 
-      <div className="exam-room-body">
+      <div
+        ref={splitContainerRef}
+        className={`exam-room-body ${isSplitReadingActive ? "is-split-reading" : ""}`}
+        style={
+          isSplitReadingActive
+            ? { "--reading-split-left": `${(splitRatio * 100).toFixed(2)}%` }
+            : undefined
+        }
+      >
+        {isSplitReadingActive && displayedPassageGroup ? (
+          <>
+            <EnglishReadingPane
+              groups={passageGroups}
+              activeGroup={displayedPassageGroup}
+              isPinned={pinnedPassageId === displayedPassageGroup.id}
+              onSelectGroup={handleSelectPassageTab}
+              onTogglePin={handleTogglePinPassage}
+              onJumpToQuestions={handleJumpToPassageQuestions}
+              onCloseSplit={() => {
+                if (mobilePassageOpen) {
+                  setMobilePassageOpen(false);
+                } else {
+                  setSplitReadingEnabled(false);
+                }
+              }}
+              className={mobilePassageOpen ? "is-mobile-open" : ""}
+            />
+            <div
+              className="reading-split-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Điều chỉnh độ rộng khung bài đọc và khung câu hỏi"
+              aria-valuemin={35}
+              aria-valuemax={65}
+              aria-valuenow={Math.round(splitRatio * 100)}
+              tabIndex={0}
+              onPointerDown={handleStartSplitResize}
+              onKeyDown={handleSplitResizerKeyDown}
+              title="Kéo để thay đổi tỷ lệ chiều rộng (hoặc dùng phím mũi tên trái/phải)"
+            >
+              <span className="reading-split-resizer-grip" aria-hidden="true" />
+            </div>
+          </>
+        ) : null}
+
+        <div
+          ref={questionPaneRef}
+          className={isSplitReadingActive ? "question-sheet-pane" : "question-sheet-wrapper"}
+        >
         <div className="question-sheet">
           {isTimeUp ? (
             <div className="well" role="status" aria-live="polite">
@@ -1740,26 +1998,84 @@ export function ExamTake({ token, examId, me, onClose }) {
                 groupEnd += 1;
               }
             }
+            const groupForStart = passageGroupByStartIndex.get(i) || null;
+            const isGroupDisplayed = Boolean(
+              groupForStart && displayedPassageGroup?.id === groupForStart.id
+            );
+            const isGroupPinned = Boolean(groupForStart && pinnedPassageId === groupForStart.id);
             return (
               <React.Fragment key={q.id}>
                 {showPassage ? (
-                  <section className="passage-box" aria-label="Đoạn văn đọc hiểu">
-                    <div className="passage-box-head">
-                      <span className="tag tag-accent">Đoạn văn / Ngữ liệu đọc hiểu</span>
-                      <span className="page-sub num">
-                        {groupEnd > i
-                          ? `Đoạn văn áp dụng cho Câu ${i + 1} – Câu ${groupEnd + 1}`
-                          : `Đoạn văn áp dụng cho Câu ${i + 1}`}
-                      </span>
+                  isSplitReadingActive && groupForStart ? (
+                    <div
+                      className={`passage-anchor-bar ${isGroupDisplayed ? "is-active" : ""}`}
+                      aria-label={`${groupForStart.title}, ${groupForStart.rangeLabel}`}
+                    >
+                      <div className="passage-anchor-meta">
+                        <span className="tag tag-accent">{groupForStart.title}</span>
+                        <span className="page-sub num">
+                          Áp dụng cho {groupForStart.rangeLabel}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isGroupPinned ? "btn-primary" : "btn-secondary"}`}
+                        onClick={() => {
+                          handleTogglePinPassage(groupForStart.id);
+                          setMobilePassageOpen(true);
+                        }}
+                        aria-pressed={isGroupPinned}
+                      >
+                        <PinIcon size={13} filled={isGroupPinned} />
+                        <span>
+                          {isGroupPinned
+                            ? "Đang ghim bên trái"
+                            : isGroupDisplayed
+                            ? "Ghim cố định"
+                            : "Mở & Ghim bên trái"}
+                        </span>
+                      </button>
                     </div>
-                    <div className="passage-box-body">
-                      <MathText text={passageText} />
-                    </div>
-                  </section>
+                  ) : (
+                    <section className="passage-box" aria-label="Đoạn văn đọc hiểu">
+                      <div className="passage-box-head">
+                        <div className="row-wrap">
+                          <span className="tag tag-accent">
+                            {groupForStart ? groupForStart.title : "Đoạn văn / Ngữ liệu đọc hiểu"}
+                          </span>
+                          <span className="page-sub num">
+                            {groupEnd > i
+                              ? `Đoạn văn áp dụng cho Câu ${i + 1} – Câu ${groupEnd + 1}`
+                              : `Đoạn văn áp dụng cho Câu ${i + 1}`}
+                          </span>
+                        </div>
+                        {hasEnglishPassages && groupForStart ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setSplitReadingEnabled(true);
+                              setSelectedPassageId(groupForStart.id);
+                              setPinnedPassageId(groupForStart.id);
+                              setMobilePassageOpen(true);
+                            }}
+                          >
+                            <PinIcon size={13} />
+                            <span>Ghim sang nửa màn hình</span>
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="passage-box-body">
+                        <MathText text={passageText} />
+                      </div>
+                    </section>
+                  )
                 ) : null}
                 <article
                   id={`question-${q.id}`}
+                  data-question-id={q.id}
                   className={`surface-card question-block ${isQFlagged ? "is-flagged" : ""}`}
+                  onClick={() => handleFocusQuestionContext(q.id)}
                 >
                 <div className="question-head">
                   <div>
@@ -1862,22 +2178,42 @@ export function ExamTake({ token, examId, me, onClose }) {
             </nav>
           ) : null}
         </div>
+        </div>
 
         <div
-          className={`mobile-sheet-backdrop ${paletteOpen ? "is-open" : ""}`}
-          onClick={() => setPaletteOpen(false)}
+          className={`mobile-sheet-backdrop ${
+            paletteOpen || mobilePassageOpen ? "is-open" : ""
+          } ${isSplitReadingActive ? "is-split-drawer-backdrop" : ""}`}
+          onClick={() => {
+            setPaletteOpen(false);
+            setMobilePassageOpen(false);
+          }}
           aria-hidden="true"
         />
 
         <aside
-          className={`surface-card palette-aside ${paletteOpen ? "is-open" : ""}`}
+          className={`surface-card palette-aside ${paletteOpen ? "is-open" : ""} ${
+            isSplitReadingActive ? "is-split-drawer" : ""
+          }`}
           aria-label="Phiếu trả lời"
         >
           <div className="auth-row">
             <h2>Phiếu trả lời</h2>
-            <span className="tag num">
-              {answeredCount}/{total}
-            </span>
+            <div className="row-wrap">
+              <span className="tag num">
+                {answeredCount}/{total}
+              </span>
+              {isSplitReadingActive ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setPaletteOpen(false)}
+                  aria-label="Đóng phiếu trả lời"
+                >
+                  <XIcon size={14} />
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <div className="palette-legend">
@@ -1958,10 +2294,28 @@ export function ExamTake({ token, examId, me, onClose }) {
       </div>
 
       <div className="exam-mobile-bar">
+        {hasEnglishPassages ? (
+          <button
+            type="button"
+            className={`btn ${mobilePassageOpen ? "btn-primary" : "btn-secondary"}`}
+            onClick={() => {
+              setSplitReadingEnabled(true);
+              setPaletteOpen(false);
+              setMobilePassageOpen((v) => !v);
+            }}
+            aria-expanded={mobilePassageOpen}
+          >
+            <BookOpenIcon size={16} />
+            <span>{displayedPassageGroup ? displayedPassageGroup.title : "Bài đọc"}</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn btn-secondary"
-          onClick={() => setPaletteOpen((v) => !v)}
+          onClick={() => {
+            setMobilePassageOpen(false);
+            setPaletteOpen((v) => !v);
+          }}
           aria-expanded={paletteOpen}
         >
           <GridIcon size={16} />
