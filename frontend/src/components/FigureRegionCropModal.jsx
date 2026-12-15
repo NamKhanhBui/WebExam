@@ -29,12 +29,17 @@ export function FigureRegionCropModal({
   const [dragStart, setDragStart] = useState(null);
   const [selection, setSelection] = useState(null);
   const stageRef = useRef(null);
+  const imgRef = useRef(null);
+  const dragStartRef = useRef(null);
+  const selectionRef = useRef(null);
 
   useEffect(() => {
     if (!open) return;
     setPageNum(Math.max(1, Number(initialPage) || 1));
     setSelection(null);
     setDragStart(null);
+    dragStartRef.current = null;
+    selectionRef.current = null;
   }, [open, initialPage]);
 
   useEffect(() => {
@@ -44,6 +49,8 @@ export function FigureRegionCropModal({
     setLoadError("");
     setSelection(null);
     setDragStart(null);
+    dragStartRef.current = null;
+    selectionRef.current = null;
 
     renderPdfPageToDataUrl(sourceFile, pageNum, 1.8)
       .then((res) => {
@@ -82,7 +89,8 @@ export function FigureRegionCropModal({
   if (!open) return null;
 
   const getNormalizedPoint = (e) => {
-    const el = stageRef.current;
+    // Luôn đo theo kích thước thực của ảnh trang đề (tránh sai lệch chiều cao khi cuộn trong flex container)
+    const el = imgRef.current || stageRef.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -93,29 +101,51 @@ export function FigureRegionCropModal({
 
   const handlePointerDown = (e) => {
     if (loadingPage || cropping || !pageData) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
     const pt = getNormalizedPoint(e);
     if (!pt) return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Bỏ qua nếu trình duyệt không hỗ trợ capture với pointer này
+    }
+    const initSel = { xmin: pt.x, ymin: pt.y, xmax: pt.x, ymax: pt.y };
+    dragStartRef.current = pt;
+    selectionRef.current = initSel;
     setDragStart(pt);
-    setSelection({ xmin: pt.x, ymin: pt.y, xmax: pt.x, ymax: pt.y });
+    setSelection(initSel);
   };
 
   const handlePointerMove = (e) => {
-    if (!dragStart) return;
+    const start = dragStartRef.current || dragStart;
+    if (!start) return;
     const pt = getNormalizedPoint(e);
     if (!pt) return;
-    setSelection({
-      xmin: Math.min(dragStart.x, pt.x),
-      ymin: Math.min(dragStart.y, pt.y),
-      xmax: Math.max(dragStart.x, pt.x),
-      ymax: Math.max(dragStart.y, pt.y)
-    });
+    const nextSel = {
+      xmin: Math.min(start.x, pt.x),
+      ymin: Math.min(start.y, pt.y),
+      xmax: Math.max(start.x, pt.x),
+      ymax: Math.max(start.y, pt.y)
+    };
+    selectionRef.current = nextSel;
+    setSelection(nextSel);
   };
 
-  const handlePointerUp = () => {
-    if (!dragStart) return;
+  const handlePointerUp = (e) => {
+    if (!dragStartRef.current && !dragStart) return;
+    try {
+      if (e?.pointerId !== undefined) {
+        e.currentTarget?.releasePointerCapture?.(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    dragStartRef.current = null;
     setDragStart(null);
-    if (selection && (selection.xmax - selection.xmin < 15 || selection.ymax - selection.ymin < 15)) {
+    const curSel = selectionRef.current || selection;
+    if (curSel && (curSel.xmax - curSel.xmin < 15 || curSel.ymax - curSel.ymin < 15)) {
+      selectionRef.current = null;
       setSelection(null);
     }
   };
@@ -222,9 +252,10 @@ export function FigureRegionCropModal({
               padding: "12px",
               maxHeight: "62vh",
               overflow: "auto",
-              background: "var(--surface-muted, #f1f5f9)",
+              background: "var(--color-paper-2, #f1f5f9)",
               display: "flex",
-              justifyContent: "center"
+              justifyContent: "center",
+              alignItems: "flex-start"
             }}
           >
             {loadingPage ? (
@@ -241,13 +272,18 @@ export function FigureRegionCropModal({
                 style={{
                   position: "relative",
                   display: "inline-block",
+                  flexShrink: 0,
+                  overflow: "hidden",
+                  borderRadius: "4px",
                   cursor: "crosshair",
                   userSelect: "none",
                   touchAction: "none",
-                  maxWidth: "100%"
+                  maxWidth: "100%",
+                  boxShadow: "0 1px 4px rgba(15, 23, 42, 0.14)"
                 }}
               >
                 <img
+                  ref={imgRef}
                   src={pageData.dataUrl}
                   alt={`Trang ${pageNum} của đề gốc`}
                   draggable={false}
@@ -255,8 +291,7 @@ export function FigureRegionCropModal({
                     display: "block",
                     maxWidth: "100%",
                     height: "auto",
-                    borderRadius: "4px",
-                    boxShadow: "0 1px 4px rgba(15, 23, 42, 0.14)"
+                    pointerEvents: "none"
                   }}
                 />
                 {selection ? (
@@ -268,9 +303,9 @@ export function FigureRegionCropModal({
                       top: `${selection.ymin / 10}%`,
                       width: `${(selection.xmax - selection.xmin) / 10}%`,
                       height: `${(selection.ymax - selection.ymin) / 10}%`,
-                      border: "2px solid var(--accent, #2563eb)",
-                      background: "rgba(37, 99, 235, 0.14)",
-                      boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.25)",
+                      border: "2px solid var(--color-accent, #2563eb)",
+                      background: "rgba(37, 99, 235, 0.16)",
+                      boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.28)",
                       pointerEvents: "none"
                     }}
                   />

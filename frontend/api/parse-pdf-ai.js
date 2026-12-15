@@ -348,7 +348,10 @@ export default async function handler(req, res) {
         const prevNum = Number.isFinite(Number(previousContext.question_number))
           ? ` Câu ${previousContext.question_number}`
           : "";
-        continuationHint = `\nNgữ cảnh nối tiếp từ cuối trang trước: đang ở phần ${prevMode}, dạng ${prevType}${prevNum}. Nếu đầu trang đầu tiên của lượt này là các ý a), b), c), d) hoặc lời giải tiếp nối mà không lặp lại tiêu đề "Câu ...", hãy gán đúng về câu nối tiếp đó.`;
+        const incompleteNote = previousContext.incomplete_options
+          ? ` (câu này ở cuối trang trước mới có đề bài/hình vẽ và hiện mới có ${Number(previousContext.existing_option_count) || 0}/4 phương án)`
+          : "";
+        continuationHint = `\nNgữ cảnh nối tiếp từ cuối trang trước: đang ở phần ${prevMode}, dạng ${prevType}${prevNum}${incompleteNote}. QUAN TRỌNG: Nếu đầu trang đầu tiên của lượt này là các phương án tiếp nối (VD: các ý a), b), c), d) của Phần II hoặc A, B, C, D của Phần I) hoặc lời giải tiếp nối mà không lặp lại tiêu đề "Câu ...", BẮT BUỘC vẫn xuất 1 phần tử trong mảng questions (hoặc answer_key nếu là lời giải) với ĐÚNG question_type = "${prevType}"${Number.isFinite(Number(previousContext.question_number)) ? ` và question_number = ${Math.floor(Number(previousContext.question_number))}` : ""}, điền đầy đủ các options đọc được (trường text có thể để chuỗi rỗng "" nếu đề bài đã nằm ở trang trước) để hệ thống ghép tự động với đề bài và hình vẽ ở trang trước.`;
       }
       inputBlocks.push({
         type: "text",
@@ -483,9 +486,14 @@ export default async function handler(req, res) {
         };
       })
       .filter((q) => {
-        if (!q.text) return false;
+        const hasRealOptions =
+          Array.isArray(q.options) &&
+          q.options.some((o) => String(o?.text || "").trim().length > 0);
+        // Cho phép giữ lại phần tử nối tiếp chỉ gồm options a/b/c/d hoặc A/B/C/D khi đề bài+hình ở cuối trang trước
+        if (!q.text && !hasRealOptions) return false;
         // Chặn câu hỏi ma sinh từ tiêu đề phần / bảng đáp án ở trang cuối
         if (
+          q.text &&
           q.text.length <= 160 &&
           /^(?:(?:\d+\.\s*)?phần\s+[ivx0-9]+|bảng\s+đáp\s+án|đáp\s+án(?:\s+và\s+lời\s+giải)?|hướng\s+dẫn\s+(?:chấm|giải)|mỗi\s+ý\s+đúng|trắc\s+nghiệm\s+(?:nhiều|đúng|trả\s+lời))/i.test(
             q.text

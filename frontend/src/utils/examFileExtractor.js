@@ -17,6 +17,7 @@ import {
   chunkPageNumbers,
   formatPageRangeLabel,
   computeImportStats,
+  mergeSplitBatchQuestions,
   mergeAiAnswerKeyIntoQuestions,
   filterPhantomQuestionsAndSalvageAnswers
 } from "./pdfAiChunking.js";
@@ -1228,10 +1229,29 @@ export async function parseExamFileWithAI(file, options = {}) {
     if (batchData?.lastContext) {
       previousContext = batchData.lastContext;
     }
+    // Nếu câu hỏi cuối cùng của lô hiện tại đang bị khuyết phương án (VD: đề + hình ở cuối trang, a/b/c/d ở trang sau),
+    // chủ động đánh dấu ngữ cảnh nối tiếp để lô kế tiếp trích xuất và ghép lại chính xác.
+    if (Array.isArray(batchData?.questions) && batchData.questions.length > 0) {
+      const lastQ = batchData.questions[batchData.questions.length - 1];
+      const isOptionBased =
+        lastQ?.question_type === "true_false" || lastQ?.question_type === "multiple_choice";
+      const optCount = Array.isArray(lastQ?.options) ? lastQ.options.length : 0;
+      if (isOptionBased && optCount < 4) {
+        previousContext = {
+          mode: "questions",
+          question_type: lastQ.question_type,
+          question_number: lastQ.question_number ?? previousContext?.question_number ?? null,
+          incomplete_options: true,
+          existing_option_count: optCount
+        };
+      }
+    }
   }
 
+  // Ghép các câu hỏi bị tách ngang giữa 2 lô trang (đề+hình ở cuối trang trước, các ý a/b/c/d ở đầu trang sau)
+  const stitchedQuestions = mergeSplitBatchQuestions(allQuestions);
   // Lọc bỏ "câu hỏi ma" sinh nhầm từ tiêu đề bảng đáp án (cứu đáp án sang answerKey) rồi ghép đáp án xuyên trang
-  const cleaned = filterPhantomQuestionsAndSalvageAnswers(allQuestions, allAnswerKeys);
+  const cleaned = filterPhantomQuestionsAndSalvageAnswers(stitchedQuestions, allAnswerKeys);
   let finalQuestions =
     cleaned.answerKeys.length > 0
       ? mergeAiAnswerKeyIntoQuestions(cleaned.questions, cleaned.answerKeys)

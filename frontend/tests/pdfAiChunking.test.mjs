@@ -10,6 +10,7 @@ import {
   normalizeMcAnswerCode,
   normalizeTfAnswerMap,
   normalizeShortAnswerValue,
+  mergeSplitBatchQuestions,
   mergeAiAnswerKeyIntoQuestions
 } from "../src/utils/pdfAiChunking.js";
 
@@ -240,7 +241,99 @@ function runTests() {
     true
   );
 
-  console.log("pdfAiChunking.test.mjs: 10 test suites passed.");
+  // Suite 11: Cross-page split True/False question (stem + figure at bottom of page 2, a/b/c/d at top of page 3)
+  const splitTfBatches = [
+    {
+      question_type: "true_false",
+      question_number: 1,
+      text: "Cho hàm số $y = \\sin 2x$ có đồ thị như hình vẽ trên đoạn $[-\\pi; \\pi]$.",
+      options: [],
+      figure_box: { page: 2, ymin: 740, xmin: 260, ymax: 910, xmax: 730 },
+      image_note: "Đồ thị hàm số y = sin 2x",
+      answerDetected: false,
+      answerSource: "missing"
+    },
+    {
+      question_type: "true_false",
+      question_number: 1,
+      text: "",
+      options: [
+        { code: "a", text: "Hàm số đã cho tuần hoàn với chu kì $2\\pi$.", is_correct: false },
+        { code: "b", text: "Hàm số đồng biến trên khoảng $(0; \\frac{\\pi}{4})$.", is_correct: false },
+        { code: "c", text: "Hàm số đã cho là hàm số lẻ.", is_correct: false },
+        { code: "d", text: "Giá trị lớn nhất của hàm số trên đoạn $[\\frac{\\pi}{2}; \\pi]$ bằng $1$.", is_correct: false }
+      ],
+      figure_box: null,
+      answerDetected: false,
+      answerSource: "missing"
+    },
+    {
+      question_type: "true_false",
+      question_number: 2,
+      text: "Một người tập chạy bộ...",
+      options: [
+        { code: "a", text: "Ý a", is_correct: false },
+        { code: "b", text: "Ý b", is_correct: false },
+        { code: "c", text: "Ý c", is_correct: false },
+        { code: "d", text: "Ý d", is_correct: false }
+      ],
+      answerDetected: false,
+      answerSource: "missing"
+    }
+  ];
+
+  const stitchedTf = mergeSplitBatchQuestions(splitTfBatches);
+  assert.equal(stitchedTf.length, 2, "merges split TF question #1 across batches");
+  assert.equal(stitchedTf[0].options.length, 4, "restores all 4 a/b/c/d statements");
+  assert.equal(stitchedTf[0].figure_box?.page, 2, "preserves figure_box from page 2");
+  assert.ok(stitchedTf[0].text.includes("\\sin 2x"), "preserves stem from page 2");
+
+  // And merging answer key from page 5 now succeeds on the stitched question
+  const stitchedWithKey = mergeAiAnswerKeyIntoQuestions(stitchedTf, [
+    {
+      question_type: "true_false",
+      question_number: 1,
+      tf_answers: { a: false, b: true, c: true, d: false }
+    }
+  ]);
+  assert.equal(stitchedWithKey[0].answerDetected, true);
+  assert.deepEqual(
+    stitchedWithKey[0].options.map((o) => o.is_correct),
+    [false, true, true, false]
+  );
+
+  // Suite 12: Partial options split across pages (a, b on page 2; c, d on page 3 with stub text "(tiếp theo)")
+  const partialSplit = [
+    {
+      question_type: "true_false",
+      question_number: 3,
+      text: "Cho dãy số $(u_n)$...",
+      options: [
+        { code: "a", text: "Mệnh đề a", is_correct: false },
+        { code: "b", text: "Mệnh đề b", is_correct: false }
+      ],
+      answerDetected: false
+    },
+    {
+      question_type: "true_false",
+      question_number: null,
+      text: "(tiếp theo)",
+      options: [
+        { code: "c", text: "Mệnh đề c", is_correct: false },
+        { code: "d", text: "Mệnh đề d", is_correct: false }
+      ],
+      answerDetected: false
+    }
+  ];
+  const mergedPartial = mergeSplitBatchQuestions(partialSplit);
+  assert.equal(mergedPartial.length, 1);
+  assert.deepEqual(
+    mergedPartial[0].options.map((o) => o.code),
+    ["a", "b", "c", "d"]
+  );
+  assert.equal(mergedPartial[0].text, "Cho dãy số $(u_n)$...", "does not append stub text");
+
+  console.log("pdfAiChunking.test.mjs: 12 test suites passed.");
 }
 
 runTests();

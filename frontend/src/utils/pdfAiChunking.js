@@ -308,6 +308,159 @@ export function normalizeShortAnswerValue(raw) {
 }
 
 /**
+ * Kiểm tra chuỗi text có phải là nhãn giữ chỗ nối tiếp (VD: "", "(tiếp theo)", "Tiếp theo", "Câu 1")
+ * khi 1 câu hỏi bị tách ngang giữa 2 lô trang PDF.
+ */
+function isContinuationStubText(rawText) {
+  const s = String(rawText ?? "").trim();
+  if (!s) return true;
+  if (
+    /^(?:\(?\s*(?:tiếp\s*theo|tiep\s*theo|nối\s*tiếp|continued|cont\.?)\s*\)?\.?|câu\s+\d+\.?\s*(?:\(?\s*tiếp\s*theo\s*\)?)?)$/i.test(
+      s
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function mergeQuestionOptionsByCode(qType, prevOpts = [], nextOpts = []) {
+  const isTf = qType === "true_false";
+  const orderedCodes = isTf ? ["a", "b", "c", "d"] : ["A", "B", "C", "D"];
+  const byCode = new Map();
+
+  const ingest = (list) => {
+    (Array.isArray(list) ? list : []).forEach((o, idx) => {
+      const rawCode = String(o?.code || orderedCodes[idx] || "").trim();
+      const normCode = isTf ? rawCode.toLowerCase() : rawCode.toUpperCase();
+      if (!normCode) return;
+      const text = String(o?.text || "").trim();
+      const existing = byCode.get(normCode);
+      if (!existing) {
+        byCode.set(normCode, {
+          ...o,
+          code: normCode,
+          text,
+          is_correct: Boolean(o?.is_correct)
+        });
+      } else {
+        byCode.set(normCode, {
+          ...existing,
+          text: existing.text || text,
+          is_correct: Boolean(existing.is_correct || o?.is_correct)
+        });
+      }
+    });
+  };
+
+  ingest(prevOpts);
+  ingest(nextOpts);
+
+  const merged = [];
+  for (const code of orderedCodes) {
+    if (byCode.has(code)) {
+      merged.push(byCode.get(code));
+      byCode.delete(code);
+    }
+  }
+  for (const rest of byCode.values()) {
+    merged.push(rest);
+  }
+  return merged;
+}
+
+/**
+ * Ghép tự động các câu hỏi bị tách ngang qua ranh giới 2 lô trang PDF
+ * (VD: cuối trang 2 có đề bài + hình vẽ của Phần II Câu 1, đầu trang 3 mới có các ý a), b), c), d);
+ * hoặc a), b) ở cuối trang trước và c), d) ở đầu trang sau).
+ */
+export function mergeSplitBatchQuestions(questions = []) {
+  const list = Array.isArray(questions) ? questions : [];
+  if (list.length <= 1) return list;
+
+  const merged = [];
+
+  for (const rawNext of list) {
+    if (!rawNext || typeof rawNext !== "object") continue;
+    const prev = merged.length > 0 ? merged[merged.length - 1] : null;
+    const nextType = rawNext.question_type || "multiple_choice";
+    const nextOpts = Array.isArray(rawNext.options) ? rawNext.options : [];
+    const nextHasRealOpts = nextOpts.some((o) => String(o?.text || "").trim().length > 0);
+    const nextIsStub = isContinuationStubText(rawNext.text);
+
+    let canMergeIntoPrev = false;
+    if (
+      prev &&
+      prev.question_type === nextType &&
+      (nextType === "true_false" || nextType === "multiple_choice")
+    ) {
+      const prevOpts = Array.isArray(prev.options) ? prev.options : [];
+      const prevNeedsOptions =
+        prevOpts.length < 4 || prevOpts.some((o) => !String(o?.text || "").trim());
+      const prevNum = Math.floor(Number(prev.question_number));
+      const nextNum = Math.floor(Number(rawNext.question_number));
+      const sameExplicitNumber =
+        Number.isFinite(prevNum) &&
+        prevNum >= 1 &&
+        Number.isFinite(nextNum) &&
+        nextNum === prevNum;
+      const missingNextNumber = !Number.isFinite(nextNum) || nextNum < 1;
+
+      if (prevNeedsOptions && nextHasRealOpts) {
+        if (sameExplicitNumber || (missingNextNumber && nextIsStub)) {
+          canMergeIntoPrev = true;
+        }
+      }
+    }
+
+    if (!canMergeIntoPrev) {
+      merged.push(rawNext);
+      continue;
+    }
+
+    const combinedOptions = mergeQuestionOptionsByCode(nextType, prev.options, nextOpts);
+    const prevText = String(prev.text || "").trim();
+    const nextText = String(rawNext.text || "").trim();
+    let combinedText = prevText;
+    if (!prevText && !nextIsStub) {
+      combinedText = nextText;
+    } else if (
+      prevText &&
+      !nextIsStub &&
+      nextText !== prevText &&
+      !prevText.includes(nextText)
+    ) {
+      combinedText = `${prevText}\n${nextText}`;
+    }
+
+    const combinedDetected = Boolean(prev.answerDetected || rawNext.answerDetected);
+    const finalDetected =
+      nextType === "true_false"
+        ? combinedDetected && combinedOptions.length === 4
+        : combinedDetected && combinedOptions.some((o) => o.is_correct);
+
+    merged[merged.length - 1] = {
+      ...prev,
+      text: combinedText,
+      passage: prev.passage || rawNext.passage || null,
+      options: combinedOptions,
+      figure_box: prev.figure_box || rawNext.figure_box || null,
+      image_note: prev.image_note || rawNext.image_note || null,
+      imageNote: prev.imageNote || rawNext.imageNote || null,
+      explanation: prev.explanation || rawNext.explanation || null,
+      answerDetected: finalDetected,
+      answerSource: finalDetected
+        ? prev.answerDetected
+          ? prev.answerSource || "ai"
+          : rawNext.answerSource || "ai"
+        : "missing"
+    };
+  }
+
+  return merged;
+}
+
+/**
  * Đối chiếu và gộp bảng đáp án / lời giải cuối đề (từ các lô trang sau) vào danh sách câu hỏi
  * đã trích xuất ở các lô trang trước theo cặp (question_type, question_number), kèm fallback theo thứ tự.
  */
