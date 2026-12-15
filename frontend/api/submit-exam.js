@@ -14,6 +14,7 @@ import {
 import {
   mergeQuestionsWithAnswerKeys,
   gradeQuestionsGdpt2018Server,
+  applyViolationDisqualification,
   validateExamSessionAccess,
   redactReviewIfLocked,
   normalizeClassCode,
@@ -485,7 +486,13 @@ export default async function handler(req, res) {
       ? String(body.auto_submitted_reason).slice(0, 300)
       : null;
 
-    const graded = gradeQuestionsGdpt2018Server(mergedQuestions, answers);
+    const baseGraded = gradeQuestionsGdpt2018Server(mergedQuestions, answers);
+    const graded = applyViolationDisqualification(baseGraded, {
+      exam: examData,
+      violationCount: Math.max(violationCount, violations.length),
+      autoSubmittedReason
+    });
+    const finalAutoReason = graded.auto_submitted_reason;
     const nowMs = Date.now();
     const showAnswersMode = VALID_SHOW_ANSWERS_MODES.includes(examData.show_answers_mode)
       ? examData.show_answers_mode
@@ -517,7 +524,10 @@ export default async function handler(req, res) {
       duration_seconds: durationSeconds,
       violations,
       violation_count: violationCount,
-      auto_submitted_reason: autoSubmittedReason,
+      auto_submitted_reason: finalAutoReason,
+      disqualified: Boolean(graded.disqualified),
+      original_score: graded.original_score ?? graded.score,
+      penalty_percent: Number(graded.penalty_percent) || 0,
       score: graded.score,
       raw_earned: graded.raw_earned,
       raw_max: graded.raw_max,
@@ -564,8 +574,12 @@ export default async function handler(req, res) {
     return res.status(200).json({
       id: submissionId,
       score: graded.score,
+      original_score: graded.original_score ?? graded.score,
+      penalty_percent: Number(graded.penalty_percent) || 0,
       correct_count: graded.correct_count,
       total_questions: graded.total_questions,
+      disqualified: Boolean(graded.disqualified),
+      auto_submitted_reason: finalAutoReason,
       graded_by: "server",
       answers_locked,
       show_answers_mode: showAnswersMode,

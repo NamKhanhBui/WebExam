@@ -99,7 +99,7 @@ export function AdminViolationsPage() {
         u.username || "",
         ex.title || row.exam_id,
         row.violation_count || 0,
-        row.auto_submitted_reason === "violation_limit" ? "Tự động thu bài" : "Hoàn thành",
+        row.auto_submitted_reason === "violation_limit" ? "Hủy bài (0 điểm)" : "Hoàn thành",
         new Date(row.created_at).toLocaleString("vi-VN")
       ]);
     });
@@ -157,7 +157,7 @@ export function AdminViolationsPage() {
           <span className="stat-note">Lượt làm bài bị ghi nhận</span>
         </div>
         <div className="stat-cell">
-          <span className="stat-label">Tự động thu bài</span>
+          <span className="stat-label">Hủy bài (0 điểm)</span>
           <strong className="stat-value">{loading ? "…" : autoSubmittedCount}</strong>
           <span className="stat-note">Vượt giới hạn cảnh báo</span>
         </div>
@@ -263,7 +263,7 @@ export function AdminViolationsPage() {
                     </td>
                     <td className="cell-center">
                       {isForced ? (
-                        <span className="tag tag-danger">Tự động thu bài</span>
+                        <span className="tag tag-danger">Hủy bài (0 điểm)</span>
                       ) : (
                         <span className="tag">Đã nộp bình thường</span>
                       )}
@@ -323,7 +323,7 @@ export function AdminViolationsPage() {
                   Tổng vi phạm: {selectedLog.row.violation_count} lần
                 </span>
                 {selectedLog.row.auto_submitted_reason === "violation_limit" ? (
-                  <span className="tag tag-danger">Trạng thái: Tự động thu bài do vượt giới hạn</span>
+                  <span className="tag tag-danger">Trạng thái: Hủy bài (0 điểm) do vượt giới hạn vi phạm</span>
                 ) : null}
               </div>
               {Array.isArray(selectedLog.row.violations) && selectedLog.row.violations.length > 0 ? (

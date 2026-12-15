@@ -31,6 +31,7 @@ import {
 import { parseExamFile, parseExamFileWithAI } from "../utils/examFileExtractor";
 import { stripLeadingQuestionPrefix } from "../utils/pdfAiChunking";
 import { revokeQuestionsPreviewUrls } from "../utils/examFigureCropper";
+import { validateTeacherExamSubject } from "../utils/examSubjectDetector";
 import {
   ExamUploadDropzone,
   ImportedQuestionsEditor,
@@ -461,7 +462,15 @@ export function ExamStats({ token, me, examId, onClose }) {
                               }`}
                             >
                               {vCount} lần
-                              {d.auto_submitted_reason === "violation_limit" ? " (Tự thu bài)" : ""}
+                              {d.auto_submitted_reason === "violation_limit" || d.disqualified
+                                ? " (Hủy bài · 0đ)"
+                                : Number(d.penalty_percent) > 0
+                                ? ` (-${d.penalty_percent}%)`
+                                : vCount === 1
+                                ? " (-25%)"
+                                : vCount === 2
+                                ? " (-50%)"
+                                : ""}
                             </span>
                           ) : (
                             <span className="page-sub num">0</span>
@@ -1459,6 +1468,8 @@ export function TeacherPanel({ token, me, refresh }) {
   const [fieldErrors, setFieldErrors] = useState({ title: "", subject: "" });
   const [focusMissingSignal, setFocusMissingSignal] = useState(0);
   const [importValidationNotice, setImportValidationNotice] = useState("");
+  const [subjectGuardError, setSubjectGuardError] = useState("");
+  const [detectedSubjectBadge, setDetectedSubjectBadge] = useState("");
   const { toast } = useFeedback();
   const {
     activeUser,
@@ -1546,6 +1557,8 @@ export function TeacherPanel({ token, me, refresh }) {
     );
     setScannedPdfFile(null);
     setImportValidationNotice("");
+    setSubjectGuardError("");
+    setDetectedSubjectBadge("");
     try {
       const result = useAi
         ? await parseExamFileWithAI(file, {
@@ -1558,6 +1571,26 @@ export function TeacherPanel({ token, me, refresh }) {
           "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
         );
         return;
+      }
+
+      const subjectCheck = validateTeacherExamSubject({
+        assignedSubjects,
+        selectedSubject: lockedSubject || form.subject,
+        title: form.title,
+        fileName: file.name,
+        questions: result.questions
+      });
+      if (!subjectCheck.allowed) {
+        revokeQuestionsPreviewUrls(result.questions);
+        setSubjectGuardError(subjectCheck.reason);
+        toast.error(subjectCheck.reason);
+        return;
+      }
+      if (subjectCheck.detection?.detectedSubject) {
+        setDetectedSubjectBadge(subjectCheck.detection.detectedSubject);
+        if (!lockedSubject && subjectCheck.suggestedSubject && subjectCheck.suggestedSubject !== form.subject) {
+          setForm((prev) => ({ ...prev, subject: subjectCheck.suggestedSubject }));
+        }
       }
       revokeQuestionsPreviewUrls(importedQuestions);
       setImportedQuestions(result.questions);
@@ -1664,6 +1697,23 @@ export function TeacherPanel({ token, me, refresh }) {
       toast.warning("Chọn ít nhất 1 câu hỏi từ Ngân hàng câu hỏi.");
       return;
     }
+
+    const targetSubjectForCheck = lockedSubject || form.subject;
+    const questionsForCheck =
+      sourceMode === "file" ? importedQuestions : bank.filter((q) => selected.includes(q.id));
+    const finalSubjectCheck = validateTeacherExamSubject({
+      assignedSubjects,
+      selectedSubject: targetSubjectForCheck,
+      title: form.title,
+      fileName: sourceMode === "file" ? importedFileName : "",
+      questions: questionsForCheck
+    });
+    if (!finalSubjectCheck.allowed) {
+      setSubjectGuardError(finalSubjectCheck.reason);
+      toast.error(finalSubjectCheck.reason);
+      return;
+    }
+    setSubjectGuardError("");
 
     setSaving(true);
     setSavingStatusText("Đang khởi tạo đề thi…");
@@ -1882,8 +1932,21 @@ export function TeacherPanel({ token, me, refresh }) {
                   {fieldErrors.subject}
                 </div>
               ) : null}
+              {detectedSubjectBadge && !subjectGuardError ? (
+                <p className="page-sub" style={{ marginTop: "4px" }}>
+                  Hệ thống tự động nhận diện đề thuộc môn <strong>{detectedSubjectBadge}</strong>.
+                </p>
+              ) : null}
             </div>
           </div>
+          {subjectGuardError ? (
+            <div className="well" role="alert" style={{ borderColor: "var(--color-error-border)", background: "var(--color-error-wash)" }}>
+              <strong style={{ color: "var(--color-error-ink)" }}>Không đúng bộ môn phụ trách</strong>
+              <p className="page-sub" style={{ color: "var(--color-error-ink)", marginTop: "4px" }}>
+                {subjectGuardError}
+              </p>
+            </div>
+          ) : null}
         </div>
 
         <div className="row-wrap">
@@ -2280,6 +2343,20 @@ export function QuestionBankManager({ token, me }) {
         );
         return;
       }
+      const bankSubjectCheck = validateTeacherExamSubject({
+        assignedSubjects,
+        selectedSubject: lockedSubject || selectedSub,
+        fileName: file.name,
+        questions: result.questions
+      });
+      if (!bankSubjectCheck.allowed) {
+        revokeQuestionsPreviewUrls(result.questions);
+        toast.error(bankSubjectCheck.reason);
+        return;
+      }
+      if (!lockedSubject && bankSubjectCheck.suggestedSubject) {
+        setSelectedSub(bankSubjectCheck.suggestedSubject);
+      }
       revokeQuestionsPreviewUrls(previewQuestions);
       setPreviewFileName(result.fileName);
       setPreviewSourceFile(file);
@@ -2313,6 +2390,18 @@ export function QuestionBankManager({ token, me }) {
       return;
     }
     setModalSubjectError("");
+
+    const confirmSubjectCheck = validateTeacherExamSubject({
+      assignedSubjects,
+      selectedSubject: sub,
+      fileName: previewFileName,
+      questions: previewQuestions
+    });
+    if (!confirmSubjectCheck.allowed) {
+      setModalSubjectError(confirmSubjectCheck.reason);
+      toast.error(confirmSubjectCheck.reason);
+      return;
+    }
 
     const unresolved = previewQuestions.filter(
       (q) =>

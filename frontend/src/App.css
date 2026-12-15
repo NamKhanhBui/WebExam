@@ -1590,6 +1590,16 @@
   color: var(--color-muted);
 }
 
+.exam-result-score-box.is-disqualified {
+  background: var(--color-error-wash);
+  border-color: var(--color-error-border);
+}
+
+.exam-result-score-box.is-disqualified .exam-result-score-label,
+.exam-result-score-box.is-disqualified .exam-result-score-value {
+  color: var(--color-error-ink);
+}
+
 .exam-result-meta-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

@@ -34,6 +34,7 @@ import {
   extractAnswerKeyFromQuestion,
   mergeQuestionsWithAnswerKeys,
   gradeQuestionsGdpt2018Server,
+  applyViolationDisqualification,
   normalizeClassCode,
   normalizeExamSessionConfig,
   normalizeAccessCode,
@@ -1517,7 +1518,17 @@ export async function submitExamAndGrade({
       getExamWithAnswers(exam_id),
       fetchUserProfile(user_id || currentUser.uid).catch(() => null)
     ]);
-    const graded = gradeQuestionsGdpt2018Server(questions, answers || {});
+    const baseGraded = gradeQuestionsGdpt2018Server(questions, answers || {});
+    const safeViolationList = Array.isArray(violations) ? violations : [];
+    const safeViolationCount = Math.max(
+      Number(violation_count) || 0,
+      safeViolationList.length
+    );
+    const graded = applyViolationDisqualification(baseGraded, {
+      exam,
+      violationCount: safeViolationCount,
+      autoSubmittedReason: auto_submitted_reason || null
+    });
     const { answers_locked, review: publicReview } = redactReviewIfLocked(graded.review, exam);
     const subRef = await addDoc(collection(db, "submissions"), {
       exam_id,
@@ -1530,10 +1541,12 @@ export async function submitExamAndGrade({
       student_class: normalizeClassCode(profile?.class_name || "") || null,
       answers: answers || {},
       duration_seconds: Number(duration_seconds) || 0,
-      violations: Array.isArray(violations) ? violations : [],
-      violation_count:
-        Number(violation_count) || (Array.isArray(violations) ? violations.length : 0),
-      auto_submitted_reason: auto_submitted_reason || null,
+      violations: safeViolationList,
+      violation_count: safeViolationCount,
+      auto_submitted_reason: graded.auto_submitted_reason,
+      disqualified: Boolean(graded.disqualified),
+      original_score: graded.original_score ?? graded.score,
+      penalty_percent: Number(graded.penalty_percent) || 0,
       score: graded.score,
       raw_earned: graded.raw_earned,
       raw_max: graded.raw_max,
@@ -1551,8 +1564,12 @@ export async function submitExamAndGrade({
     return {
       id: subRef.id,
       score: graded.score,
+      original_score: graded.original_score ?? graded.score,
+      penalty_percent: Number(graded.penalty_percent) || 0,
       correct_count: graded.correct_count,
       total_questions: graded.total_questions,
+      disqualified: Boolean(graded.disqualified),
+      auto_submitted_reason: graded.auto_submitted_reason,
       answers_locked,
       show_answers_mode: exam.show_answers_mode || "immediately",
       exam_end_at: exam.end_at || null

@@ -341,6 +341,91 @@ export function gradeQuestionsGdpt2018Server(mergedQuestions, answers = {}) {
   };
 }
 
+/**
+ * Áp dụng quy chế kỷ luật vi phạm phòng thi:
+ * - 1 lần vi phạm: trừ 25% số điểm.
+ * - 2 lần vi phạm: trừ 50% số điểm.
+ * - Từ 3 lần vi phạm trở lên (hoặc `auto_submitted_reason === "violation_limit"`):
+ *   tự động hủy bài thi và chấm 0 điểm (trừ 100%).
+ */
+export function applyViolationDisqualification(
+  graded,
+  { exam = null, violationCount = 0, autoSubmittedReason = null } = {}
+) {
+  const safeReason = autoSubmittedReason ? String(autoSubmittedReason).trim() : null;
+  const maxViolations =
+    Number(exam?.max_violations) > 0 ? Math.floor(Number(exam.max_violations)) : 3;
+  const count = Math.max(0, Math.floor(Number(violationCount) || 0));
+  const antiCheatEnabled = Boolean(exam?.anti_cheat_enabled);
+
+  const originalScore = round2(Number(graded?.score) || 0);
+  const originalRawEarned = round2(Number(graded?.raw_earned) || 0);
+
+  const disqualified =
+    safeReason === "violation_limit" ||
+    (antiCheatEnabled && count >= Math.min(3, maxViolations));
+
+  if (disqualified) {
+    const zeroBreakdown = {};
+    for (const [k, part] of Object.entries(graded?.breakdown || {})) {
+      zeroBreakdown[k] = {
+        ...part,
+        earned: 0,
+        correct: 0
+      };
+    }
+
+    const zeroReview = Array.isArray(graded?.review)
+      ? graded.review.map((item) => ({
+          ...item,
+          earned_points: 0,
+          earnedPoints: 0
+        }))
+      : [];
+
+    return {
+      ...graded,
+      original_score: originalScore,
+      penalty_percent: 100,
+      score: 0,
+      raw_earned: 0,
+      correct_count: 0,
+      breakdown: zeroBreakdown,
+      review: zeroReview,
+      disqualified: true,
+      auto_submitted_reason: "violation_limit"
+    };
+  }
+
+  let penaltyPercent = 0;
+  if (antiCheatEnabled && count === 1) {
+    penaltyPercent = 25;
+  } else if (antiCheatEnabled && count === 2) {
+    penaltyPercent = 50;
+  }
+
+  if (penaltyPercent > 0) {
+    const multiplier = (100 - penaltyPercent) / 100;
+    return {
+      ...graded,
+      original_score: originalScore,
+      penalty_percent: penaltyPercent,
+      score: round2(originalScore * multiplier),
+      raw_earned: round2(originalRawEarned * multiplier),
+      disqualified: false,
+      auto_submitted_reason: safeReason
+    };
+  }
+
+  return {
+    ...graded,
+    original_score: originalScore,
+    penalty_percent: 0,
+    disqualified: false,
+    auto_submitted_reason: safeReason
+  };
+}
+
 // ===============================================================
 // Stage 3: Exam Session Scheduling, Class Assignment, PIN & Answer Lock
 // ===============================================================

@@ -4,6 +4,7 @@ import {
   stripQuestionToPublic,
   mergeQuestionsWithAnswerKeys,
   gradeQuestionsGdpt2018Server,
+  applyViolationDisqualification,
   sanitizeShortAnswerServer
 } from "../api/_examLogic.js";
 import {
@@ -250,6 +251,99 @@ function runTests() {
     assert.equal("explanation" in stripped, false);
     assert.equal("imageNote" in stripped, false);
     assert.equal(stripped.order_index, 5);
+
+    passed++;
+  }
+
+  // TEST 5: Violation penalty tiers (1 -> -25%, 2 -> -50%, >= 3 -> 0 score / disqualified)
+  {
+    const perfectQuestions = [
+      {
+        id: "q1",
+        question_type: "multiple_choice",
+        text: "2 + 2 = ?",
+        options: [
+          { id: "o1", code: "A", text: "4", is_correct: true },
+          { id: "o2", code: "B", text: "5", is_correct: false }
+        ]
+      }
+    ];
+    const baseGraded = gradeQuestionsGdpt2018Server(perfectQuestions, { q1: "A" });
+    assert.equal(baseGraded.score, 10);
+    assert.equal(baseGraded.correct_count, 1);
+
+    const proctoredExam = { anti_cheat_enabled: true, max_violations: 3 };
+
+    // 0 violations -> full score (10)
+    const zeroViol = applyViolationDisqualification(baseGraded, {
+      exam: proctoredExam,
+      violationCount: 0,
+      autoSubmittedReason: null
+    });
+    assert.equal(zeroViol.disqualified, false);
+    assert.equal(zeroViol.penalty_percent, 0);
+    assert.equal(zeroViol.original_score, 10);
+    assert.equal(zeroViol.score, 10);
+
+    // 1 violation -> -25% score (7.5)
+    const oneViol = applyViolationDisqualification(baseGraded, {
+      exam: proctoredExam,
+      violationCount: 1,
+      autoSubmittedReason: null
+    });
+    assert.equal(oneViol.disqualified, false);
+    assert.equal(oneViol.penalty_percent, 25);
+    assert.equal(oneViol.original_score, 10);
+    assert.equal(oneViol.score, 7.5);
+    assert.equal(oneViol.correct_count, 1);
+
+    // 2 violations -> -50% score (5.0)
+    const twoViol = applyViolationDisqualification(baseGraded, {
+      exam: proctoredExam,
+      violationCount: 2,
+      autoSubmittedReason: null
+    });
+    assert.equal(twoViol.disqualified, false);
+    assert.equal(twoViol.penalty_percent, 50);
+    assert.equal(twoViol.original_score, 10);
+    assert.equal(twoViol.score, 5);
+    assert.equal(twoViol.correct_count, 1);
+
+    // 3 violations -> DISQUALIFIED (0 score)
+    const threeViol = applyViolationDisqualification(baseGraded, {
+      exam: proctoredExam,
+      violationCount: 3,
+      autoSubmittedReason: null
+    });
+    assert.equal(threeViol.disqualified, true);
+    assert.equal(threeViol.penalty_percent, 100);
+    assert.equal(threeViol.original_score, 10);
+    assert.equal(threeViol.score, 0);
+    assert.equal(threeViol.raw_earned, 0);
+    assert.equal(threeViol.correct_count, 0);
+    assert.equal(threeViol.auto_submitted_reason, "violation_limit");
+    assert.equal(threeViol.breakdown.multiple_choice.earned, 0);
+    assert.equal(threeViol.review[0].earnedPoints, 0);
+
+    // Explicit auto_submitted_reason === "violation_limit" -> DISQUALIFIED (0 score)
+    const explicitCancel = applyViolationDisqualification(baseGraded, {
+      exam: { anti_cheat_enabled: true },
+      violationCount: 3,
+      autoSubmittedReason: "violation_limit"
+    });
+    assert.equal(explicitCancel.disqualified, true);
+    assert.equal(explicitCancel.penalty_percent, 100);
+    assert.equal(explicitCancel.score, 0);
+
+    // Non-proctored exam with normal submit -> keeps score
+    const normalSubmit = applyViolationDisqualification(baseGraded, {
+      exam: { anti_cheat_enabled: false },
+      violationCount: 0,
+      autoSubmittedReason: null
+    });
+    assert.equal(normalSubmit.disqualified, false);
+    assert.equal(normalSubmit.penalty_percent, 0);
+    assert.equal(normalSubmit.score, 10);
 
     passed++;
   }

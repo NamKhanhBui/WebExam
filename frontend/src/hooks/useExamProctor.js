@@ -115,12 +115,13 @@ export function useExamProctor({
         onViolationRecorded(next, entry);
       }
 
-      if (next.length > maxViolations) {
+      const limit = Math.min(3, Math.max(1, Number(maxViolations) || 3));
+      if (next.length >= limit) {
         autoSubmittedRef.current = true;
         setActiveWarning({
           ...entry,
           count: next.length,
-          maxViolations,
+          maxViolations: limit,
           exceeded: true
         });
         if (typeof onForceSubmit === "function") {
@@ -130,7 +131,7 @@ export function useExamProctor({
         setActiveWarning({
           ...entry,
           count: next.length,
-          maxViolations,
+          maxViolations: limit,
           exceeded: false
         });
       }

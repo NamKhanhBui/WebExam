@@ -947,7 +947,15 @@ export function ExamReview({ token, submissionId, onClose }) {
                 thô {fmtPts(data.raw_earned)}/{fmtPts(data.raw_max)})
                 {data.violation_count > 0
                   ? ` · Vi phạm quy chế: ${data.violation_count} lần${
-                      data.auto_submitted_reason === "violation_limit" ? " (tự động thu bài)" : ""
+                      data.auto_submitted_reason === "violation_limit" || data.disqualified
+                        ? " (hủy bài · 0 điểm)"
+                        : Number(data.penalty_percent) > 0
+                        ? ` (trừ ${data.penalty_percent}% điểm)`
+                        : data.violation_count === 1
+                        ? " (trừ 25% điểm)"
+                        : data.violation_count === 2
+                        ? " (trừ 50% điểm)"
+                        : ""
                     }`
                   : ""}
               </p>
@@ -1579,21 +1587,33 @@ export function ExamTake({ token, examId, me, onClose }) {
         // ignore storage errors
       }
       if (autoReason === "violation_limit") {
-        toast.warning("Vượt quá số lần vi phạm quy chế cho phép. Hệ thống đã tự động thu bài.");
+        toast.warning("Vượt quá số lần vi phạm quy chế cho phép. Bài thi đã bị tự động hủy và nhận 0 điểm.");
       } else {
         toast.success(isAuto ? "Hết giờ làm bài. Hệ thống đã tự động thu bài." : "Đã nộp bài làm.");
       }
+      const isDisqualified =
+        Boolean(res?.disqualified) ||
+        res?.auto_submitted_reason === "violation_limit" ||
+        autoReason === "violation_limit";
       setSubmittedResult({
         submissionId: res?.id || null,
         title: data.exam.title,
         subject: data.exam.subject,
         grade_level: data.exam.grade_level,
-        score: Number(res?.score ?? 0),
-        correct_count: Number(res?.correct_count ?? 0),
+        score: isDisqualified ? 0 : Number(res?.score ?? 0),
+        original_score: Number(res?.original_score ?? res?.score ?? 0),
+        penalty_percent: isDisqualified
+          ? 100
+          : Number(res?.penalty_percent ?? (antiCheatEnabled && vList.length === 1 ? 25 : antiCheatEnabled && vList.length === 2 ? 50 : 0)),
+        correct_count: isDisqualified ? 0 : Number(res?.correct_count ?? 0),
         total_questions: Number(res?.total_questions ?? data.questions.length),
         duration_seconds: elapsedSeconds,
         violation_count: vList.length,
-        auto_submitted_reason: autoReason || (isAuto ? "timeout" : null),
+        max_violations: Math.min(3, maxViolations),
+        disqualified: isDisqualified,
+        auto_submitted_reason: isDisqualified
+          ? "violation_limit"
+          : autoReason || (isAuto ? "timeout" : null),
         answers_locked: Boolean(res?.answers_locked),
         show_answers_mode: res?.show_answers_mode || data.exam.show_answers_mode || "immediately",
         exam_end_at: res?.exam_end_at || data.exam.end_at || null,
@@ -1705,16 +1725,22 @@ export function ExamTake({ token, examId, me, onClose }) {
   }
 
   if (submittedResult) {
-    const scoreText = Number(submittedResult.score || 0).toFixed(2);
+    const isDisqualified =
+      Boolean(submittedResult.disqualified) ||
+      submittedResult.auto_submitted_reason === "violation_limit";
+    const penaltyPct = isDisqualified ? 100 : Number(submittedResult.penalty_percent) || 0;
+    const scoreText = (isDisqualified ? 0 : Number(submittedResult.score || 0)).toFixed(2);
+    const originalScoreText = Number(submittedResult.original_score ?? submittedResult.score ?? 0).toFixed(2);
     const spentMins = Math.floor((submittedResult.duration_seconds || 0) / 60);
     const spentSecs = (submittedResult.duration_seconds || 0) % 60;
     const spentClock = `${String(spentMins).padStart(2, "0")}:${String(spentSecs).padStart(2, "0")}`;
-    const statusBanner =
-      submittedResult.auto_submitted_reason === "violation_limit"
-        ? { cls: "tag-danger", text: "Tự động thu bài (vượt giới hạn vi phạm)" }
-        : submittedResult.auto_submitted_reason === "timeout"
-        ? { cls: "tag-warning", text: "Hết giờ · Tự động thu bài" }
-        : { cls: "tag-success", text: "Đã nộp bài thành công" };
+    const statusBanner = isDisqualified
+      ? { cls: "tag-danger", text: "Bài thi bị hủy (0 điểm) · Vi phạm lần 3" }
+      : penaltyPct > 0
+      ? { cls: "tag-warning", text: `Đã nộp bài · Trừ ${penaltyPct}% điểm do vi phạm quy chế` }
+      : submittedResult.auto_submitted_reason === "timeout"
+      ? { cls: "tag-warning", text: "Hết giờ · Tự động thu bài" }
+      : { cls: "tag-success", text: "Đã nộp bài thành công" };
 
     return (
       <div className="exam-room-overlay">
@@ -1722,7 +1748,7 @@ export function ExamTake({ token, examId, me, onClose }) {
           <section className="surface-card exam-result-card stack-md" aria-labelledby="exam-result-heading">
             <div className="row-wrap">
               <span className={`tag ${statusBanner.cls}`}>
-                <CheckCircleIcon size={14} />
+                {isDisqualified ? <XCircleIcon size={14} /> : <CheckCircleIcon size={14} />}
                 <span>{statusBanner.text}</span>
               </span>
               {submittedResult.grade_level ? (
@@ -1738,12 +1764,22 @@ export function ExamTake({ token, examId, me, onClose }) {
                 {submittedResult.title}
               </h1>
               <p className="page-sub">
-                Kết quả bài thi bạn vừa hoàn thành (quy đổi thang điểm 10 theo chuẩn GDPT 2018).
+                {isDisqualified
+                  ? `Bài thi đã bị tự động hủy và chấm 0 điểm do vi phạm quy chế phòng thi ${submittedResult.violation_count || 3} lần.`
+                  : penaltyPct > 0
+                  ? `Điểm gốc: ${originalScoreText}/10 · Đã trừ ${penaltyPct}% tổng điểm do vi phạm quy chế ${submittedResult.violation_count} lần.`
+                  : "Kết quả bài thi bạn vừa hoàn thành (quy đổi thang điểm 10 theo chuẩn GDPT 2018)."}
               </p>
             </div>
 
-            <div className="exam-result-score-box">
-              <span className="exam-result-score-label">Điểm bài thi</span>
+            <div className={`exam-result-score-box ${isDisqualified ? "is-disqualified" : ""}`}>
+              <span className="exam-result-score-label">
+                {isDisqualified
+                  ? "Bài thi bị hủy · Điểm số"
+                  : penaltyPct > 0
+                  ? `Điểm sau khi trừ ${penaltyPct}%`
+                  : "Điểm bài thi"}
+              </span>
               <div className="exam-result-score-value num">
                 <strong>{scoreText}</strong>
                 <span>/ 10</span>
@@ -1848,7 +1884,7 @@ export function ExamTake({ token, examId, me, onClose }) {
               <li>Không chuyển sang tab khác, không rời khỏi cửa sổ làm bài.</li>
               <li>Không sao chép (Copy), dán (Paste), bấm chuột phải hoặc mở DevTools (F12).</li>
               <li>
-                Mỗi lần vi phạm sẽ bị ghi nhận vào nhật ký bài thi. Vượt quá <strong>{maxViolations} lần</strong> hệ thống sẽ tự động thu bài.
+                Mỗi lần vi phạm sẽ bị ghi nhận và xử lý kỷ luật theo quy chế: <strong>lần 1 trừ 25% số điểm</strong>, <strong>lần 2 trừ 50% số điểm</strong>, <strong>lần 3 tự động hủy bài thi và chấm 0 điểm</strong>.
               </li>
             </ul>
             {draftViolations.length > 0 ? (
@@ -2393,13 +2429,15 @@ export function ExamTake({ token, examId, me, onClose }) {
               <p className="page-sub">{proctor.activeWarning.detail}</p>
               {proctor.activeWarning.exceeded ? (
                 <p className="field-error">
-                  Bạn đã vượt quá số lần vi phạm cho phép ({proctor.activeWarning.maxViolations} lần). Hệ thống đang tự động thu bài và lưu nhật ký vi phạm.
+                  Bạn đã vi phạm quy chế lần thứ {proctor.activeWarning.count}/{proctor.activeWarning.maxViolations}. Hệ thống đang tự động hủy bài thi và chấm 0 điểm.
                 </p>
               ) : (
                 <p className="page-sub">
-                  {proctor.activeWarning.count === proctor.activeWarning.maxViolations
-                    ? "Bạn đã chạm giới hạn cảnh báo. Nếu vi phạm thêm 1 lần nữa, hệ thống sẽ tự động nộp bài ngay lập tức."
-                    : `Còn ${proctor.activeWarning.maxViolations - proctor.activeWarning.count} lần cảnh báo trước khi hệ thống tự động nộp bài.`}
+                  {proctor.activeWarning.count === 1
+                    ? "Vi phạm lần 1: bài thi của bạn sẽ bị trừ 25% tổng số điểm. Vi phạm lần 2 sẽ bị trừ 50% điểm và lần 3 sẽ bị hủy bài (0 điểm)."
+                    : proctor.activeWarning.count === 2
+                    ? "Vi phạm lần 2: bài thi của bạn sẽ bị trừ 50% tổng số điểm. Nếu vi phạm thêm 1 lần nữa (lần 3), hệ thống sẽ tự động hủy bài thi và chấm 0 điểm ngay lập tức."
+                    : `Còn ${Math.max(0, proctor.activeWarning.maxViolations - proctor.activeWarning.count)} lần trước khi hệ thống tự động hủy bài thi (0 điểm).`}
                 </p>
               )}
               {!proctor.activeWarning.exceeded ? (
