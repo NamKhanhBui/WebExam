@@ -11,6 +11,7 @@ import {
   CheckCircleIcon,
   XCircleIcon,
   RefreshCwIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   MenuIcon,
   XIcon,
@@ -79,6 +80,7 @@ const SAMPLE_PARTS_META = [
 export function Landing() {
   const { brand } = useBrand();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [railExpanded, setRailExpanded] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [activeTab, setActiveTab] = useState("part1");
 
@@ -174,7 +176,7 @@ export function Landing() {
   }
 
   return (
-    <div className="az-shell">
+    <div className={`az-shell ${railExpanded ? "is-rail-expanded" : ""}`}>
       <a href="#main-content" className="skip-link">
         Chuyển đến nội dung chính
       </a>
@@ -242,54 +244,64 @@ export function Landing() {
           ) : null}
         </div>
 
+        <div className="az-rail-toggle-row">
+          <button
+            type="button"
+            className="az-rail-toggle"
+            onClick={() => setRailExpanded((prev) => !prev)}
+            aria-expanded={railExpanded}
+            aria-label={railExpanded ? "Thu gọn menu điều hướng" : "Mở rộng menu điều hướng"}
+          >
+            {railExpanded ? <ChevronLeftIcon size={20} /> : <MenuIcon size={20} />}
+            <span className="az-rail-label">Thu gọn</span>
+          </button>
+        </div>
+
         <nav className="az-rail-nav" aria-label="Điều hướng nhanh">
-          <a
-            href="#main-content"
-            className="az-rail-item is-active"
-            title="Màn hình chính"
-            aria-label="Màn hình chính"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <HomeIcon size={20} />
-            <span className="az-rail-label">Màn hình chính</span>
-          </a>
-          <a
-            href="#lam-thu-cau-mau"
-            className="az-rail-item"
-            title="Làm thử câu mẫu"
-            aria-label="Làm thử câu mẫu"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <FileEditIcon size={20} />
-            <span className="az-rail-label">Làm thử câu mẫu</span>
-          </a>
-          <a
-            href="#cau-truc-2018"
-            className="az-rail-item"
-            title="Cấu trúc đề 2018"
-            aria-label="Cấu trúc đề 2018"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <BookOpenIcon size={20} />
-            <span className="az-rail-label">Cấu trúc đề 2018</span>
-          </a>
-          <a
-            href="#phan-khu-vai-tro"
-            className="az-rail-item"
-            title="Dành cho giáo viên"
-            aria-label="Dành cho giáo viên"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <FolderIcon size={20} />
-            <span className="az-rail-label">Dành cho giáo viên</span>
-          </a>
+          <div className="az-rail-nav-list">
+            <a
+              href="#main-content"
+              className="az-rail-item is-active"
+              aria-label="Màn hình chính"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              <HomeIcon size={20} />
+              <span className="az-rail-label">Màn hình chính</span>
+            </a>
+            <a
+              href="#lam-thu-cau-mau"
+              className="az-rail-item"
+              aria-label="Làm thử câu mẫu"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              <FileEditIcon size={20} />
+              <span className="az-rail-label">Làm thử câu mẫu</span>
+            </a>
+            <a
+              href="#cau-truc-2018"
+              className="az-rail-item"
+              aria-label="Cấu trúc đề 2018"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              <BookOpenIcon size={20} />
+              <span className="az-rail-label">Cấu trúc đề 2018</span>
+            </a>
+            <a
+              href="#phan-khu-vai-tro"
+              className="az-rail-item"
+              aria-label="Dành cho giáo viên"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              <FolderIcon size={20} />
+              <span className="az-rail-label">Dành cho giáo viên</span>
+            </a>
+          </div>
         </nav>
 
         <div className="az-rail-foot">
           <Link
             to="/login"
             className="az-rail-item"
-            title="Đăng nhập hệ thống"
             aria-label="Đăng nhập hệ thống"
           >
             <UserIcon size={20} />
