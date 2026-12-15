@@ -63,7 +63,9 @@ import {
 } from "../hooks/useExamProctor";
 import {
   GRADE_LEVELS,
+  normalizeGradeLevel,
   getGradeLabel,
+  getSemesterLabel,
   QUESTION_TYPES,
   getQuestionTypeMeta,
   sanitizeShortAnswer,
@@ -239,7 +241,7 @@ export function StudentDashboard({
 
   const filteredExams = eligibleExams.filter((e) => {
     if (favOnly && !favorites.includes(e.id)) return false;
-    if (gradeFilter !== "all" && String(e.grade_level || "12") !== gradeFilter) return false;
+    if (gradeFilter !== "all" && normalizeGradeLevel(e.grade_level) !== gradeFilter) return false;
     if (subjectFilter !== "all" && e.subject !== subjectFilter) return false;
     const keyword = searchQuery.trim().toLowerCase();
     if (!keyword) return true;
@@ -386,6 +388,9 @@ export function StudentDashboard({
                   <div className="exam-item-top">
                     <div className="row-wrap">
                       <span className="tag tag-accent">{getGradeLabel(exam.grade_level)}</span>
+                      {exam.semester ? (
+                        <span className="tag">{getSemesterLabel(exam.semester, { short: true })}</span>
+                      ) : null}
                       <span className="tag">{exam.subject || "Toán"}</span>
                       {showStatusBadge ? (
                         <span className={`tag ${session.badgeClass} num`}>{session.badgeText}</span>

@@ -1,13 +1,48 @@
 export const GRADE_LEVELS = [
   { value: "10", label: "Khối 10" },
   { value: "11", label: "Khối 11" },
-  { value: "12", label: "Khối 12" },
-  { value: "thpt_qg", label: "Ôn thi TN THPT" }
+  { value: "12", label: "Khối 12" }
 ];
 
+export function normalizeGradeLevel(val) {
+  const s = String(val ?? "").trim().toLowerCase();
+  if (s === "10" || s === "11" || s === "12") return s;
+  // Ôn thi tốt nghiệp THPT (thpt_qg) mặc định gộp vào Khối 12
+  return "12";
+}
+
 export function getGradeLabel(val) {
-  const found = GRADE_LEVELS.find((g) => g.value === String(val || "12"));
-  return found ? found.label : `Khối ${val || "12"}`;
+  const norm = normalizeGradeLevel(val);
+  const found = GRADE_LEVELS.find((g) => g.value === norm);
+  return found ? found.label : `Khối ${norm}`;
+}
+
+export const SEMESTERS = [
+  { value: "1", label: "Học kỳ 1", shortLabel: "Kỳ 1" },
+  { value: "2", label: "Học kỳ 2", shortLabel: "Kỳ 2" }
+];
+
+export const EXAM_SEMESTER_OPTIONS = [
+  { value: "1", label: "Học kỳ 1", shortLabel: "Kỳ 1" },
+  { value: "2", label: "Học kỳ 2", shortLabel: "Kỳ 2" },
+  { value: "mixed", label: "Trộn Kỳ 1 + Kỳ 2", shortLabel: "Kỳ 1 & 2" }
+];
+
+export function normalizeSemester(val, { allowMixed = false, defaultValue = "1" } = {}) {
+  const s = String(val ?? "").trim().toLowerCase();
+  if (s === "1" || s === "hk1" || s === "ky1") return "1";
+  if (s === "2" || s === "hk2" || s === "ky2") return "2";
+  if (s === "mixed" || s === "both" || s === "all") {
+    return allowMixed ? "mixed" : defaultValue;
+  }
+  return defaultValue;
+}
+
+export function getSemesterLabel(val, { short = false } = {}) {
+  const s = String(val ?? "").trim().toLowerCase();
+  const found = EXAM_SEMESTER_OPTIONS.find((opt) => opt.value === s);
+  if (!found) return "";
+  return short ? found.shortLabel : found.label;
 }
 
 import {

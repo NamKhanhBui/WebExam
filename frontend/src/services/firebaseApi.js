@@ -27,7 +27,12 @@ import {
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { auth, db, storage, getSecondaryAuth, isFirebaseConfigured } from "../firebase";
-import { sanitizeShortAnswer, normalizeSubjectList } from "../constants/thpt2018";
+import {
+  sanitizeShortAnswer,
+  normalizeSubjectList,
+  normalizeGradeLevel,
+  normalizeSemester
+} from "../constants/thpt2018";
 import {
   splitQuestionForStorage,
   stripQuestionToPublic,
@@ -581,7 +586,8 @@ export async function createExam(payload) {
   const docRef = await addDoc(collection(db, "exams"), {
     title: String(payload.title || "").trim(),
     subject: payload.subject || "Toán",
-    grade_level: String(payload.grade_level || "12"),
+    grade_level: normalizeGradeLevel(payload.grade_level),
+    semester: normalizeSemester(payload.semester, { allowMixed: true, defaultValue: "1" }),
     duration: Number(payload.duration) || 50,
     anti_cheat_enabled: Boolean(payload.anti_cheat_enabled),
     max_violations: Number(payload.max_violations) || 3,
@@ -1297,11 +1303,12 @@ export async function listBankBySubject(subject, { allowedSubjects = null } = {}
     id: d.id,
     ...normalizeQuestionDoc(d.id, d.data()),
     subject: d.data().subject,
-    grade_level: d.data().grade_level || "12"
+    grade_level: normalizeGradeLevel(d.data().grade_level),
+    semester: d.data().semester || ""
   }));
 }
 
-function buildBankQuestionDoc(subject, gradeLevel, rawQ, includeCreatedBy = true) {
+function buildBankQuestionDoc(subject, gradeLevel, rawQ, includeCreatedBy = true, semester = "1") {
   const qType = ["multiple_choice", "true_false", "short_answer"].includes(rawQ?.question_type)
     ? rawQ.question_type
     : "multiple_choice";
@@ -1318,7 +1325,8 @@ function buildBankQuestionDoc(subject, gradeLevel, rawQ, includeCreatedBy = true
 
   const docData = {
     subject: String(subject || "Toán").trim().slice(0, 100),
-    grade_level: String(gradeLevel || "12").trim().slice(0, 20),
+    grade_level: normalizeGradeLevel(gradeLevel),
+    semester: normalizeSemester(rawQ?.semester ?? semester, { allowMixed: false, defaultValue: "1" }),
     question_type: qType,
     text: String(rawQ?.text || "").trim().slice(0, 15000),
     options: Array.isArray(rawQ?.options) ? rawQ.options.slice(0, 10) : [],
@@ -1346,12 +1354,18 @@ function buildBankQuestionDoc(subject, gradeLevel, rawQ, includeCreatedBy = true
 
 export async function createBankQuestion(payload) {
   assertReady();
-  const docData = buildBankQuestionDoc(payload.subject, payload.grade_level, payload, true);
+  const docData = buildBankQuestionDoc(
+    payload.subject,
+    payload.grade_level,
+    payload,
+    true,
+    payload.semester || "1"
+  );
   const docRef = await addDoc(collection(db, "question_banks"), docData);
   return docRef.id;
 }
 
-export async function createBankQuestionsBatch(subject, gradeLevel, questions) {
+export async function createBankQuestionsBatch(subject, gradeLevel, questions, semester = "1") {
   assertReady();
   const list = (Array.isArray(questions) ? questions : []).filter(
     (q) => String(q?.text || "").trim().length > 0
@@ -1364,7 +1378,7 @@ export async function createBankQuestionsBatch(subject, gradeLevel, questions) {
       const globalIdx = i + idx;
       const docId = `q_${baseMs}_${String(globalIdx).padStart(4, "0")}_${batchSuffix}`;
       const refDoc = doc(db, "question_banks", docId);
-      const docData = buildBankQuestionDoc(subject, gradeLevel, rawQ, true);
+      const docData = buildBankQuestionDoc(subject, gradeLevel, rawQ, true, semester);
       // Gán mốc created_at tăng dần 1ms/câu và ID có thứ tự để bảo toàn chính xác thứ tự Câu 1 -> N khi tải lại
       docData.created_at = Timestamp.fromMillis(baseMs + globalIdx);
       batch.set(refDoc, docData);
@@ -1375,7 +1389,13 @@ export async function createBankQuestionsBatch(subject, gradeLevel, questions) {
 
 export async function updateBankQuestion(bankId, payload) {
   assertReady();
-  const docData = buildBankQuestionDoc(payload.subject, payload.grade_level, payload, false);
+  const docData = buildBankQuestionDoc(
+    payload.subject,
+    payload.grade_level,
+    payload,
+    false,
+    payload.semester || "1"
+  );
   await updateDoc(doc(db, "question_banks", bankId), docData);
 }
 

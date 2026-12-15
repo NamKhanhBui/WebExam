@@ -23,6 +23,8 @@ import {
 import {
   GRADE_LEVELS,
   getGradeLabel,
+  SEMESTERS,
+  getSemesterLabel,
   getQuestionTypeMeta,
   sanitizeShortAnswer,
   isValidShortAnswerFormat
@@ -1182,6 +1184,8 @@ export function ExamFileImportModal({
   onChangeNewSubject,
   gradeLevel = "12",
   onChangeGradeLevel,
+  semester = "1",
+  onChangeSemester,
   onUploadImage,
   focusMissingSignal = 0,
   validationNotice = "",
@@ -1296,6 +1300,26 @@ export function ExamFileImportModal({
                     </select>
                   </div>
                 ) : null}
+
+                {onChangeSemester ? (
+                  <div className="field">
+                    <label className="field-label" htmlFor="modal-dest-semester">
+                      Học kỳ
+                    </label>
+                    <select
+                      id="modal-dest-semester"
+                      className="field-select"
+                      value={semester}
+                      onChange={(e) => onChangeSemester(e.target.value)}
+                    >
+                      {SEMESTERS.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
               </div>
 
               {onChangeNewSubject ? (
@@ -1341,6 +1365,7 @@ export function ExamFileImportModal({
             {destinationSubject ? (
               <span className="tag tag-accent">
                 {destinationSubject} · {getGradeLabel(gradeLevel)}
+                {onChangeSemester && semester ? ` · ${getSemesterLabel(semester, { short: true })}` : ""}
               </span>
             ) : null}
           </div>

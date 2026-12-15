@@ -32,6 +32,7 @@ rules_version = '2';
 //   - title: string (required, 1..300)
 //   - subject: string (required, 1..100)
 //   - grade_level: string (required, 1..20)
+//   - semester: string (optional, in ['1', '2', 'mixed'])
 //   - duration: number (required, 1..360 minutes)
 //   - anti_cheat_enabled: bool (required)
 //   - max_violations: number (required, 1..20)
@@ -85,6 +86,7 @@ rules_version = '2';
 // Fields:
 //   - subject: string (required, 1..100)
 //   - grade_level: string (required, 1..20)
+//   - semester: string (optional, in ['1', '2'])
 //   - question_type: string (required, in ['multiple_choice', 'true_false', 'short_answer'])
 //   - text: string (required, 1..15000)
 //   - options: list<map> (required, size <= 10)
@@ -377,7 +379,7 @@ service cloud.firestore {
 
     function isValidExam(data) {
       return hasOnlyAllowedFields([
-          'title', 'subject', 'grade_level', 'duration',
+          'title', 'subject', 'grade_level', 'semester', 'duration',
           'anti_cheat_enabled', 'max_violations', 'created_by',
           'mc_count', 'tf_count', 'sa_count', 'question_count',
           'exam_mode', 'target_classes', 'start_at', 'end_at',
@@ -392,6 +394,7 @@ service cloud.firestore {
         isValidString(data.title, 1, 300) &&
         isValidString(data.subject, 1, 100) &&
         isValidString(data.grade_level, 1, 20) &&
+        (!('semester' in data) || (data.semester is string && data.semester in ['1', '2', 'mixed'])) &&
         isNumberInRange(data.duration, 1, 360) &&
         data.anti_cheat_enabled is bool &&
         isNumberInRange(data.max_violations, 1, 20) &&
@@ -455,7 +458,7 @@ service cloud.firestore {
 
     function isValidBankQuestion(data) {
       return hasOnlyAllowedFields([
-          'subject', 'grade_level', 'question_type', 'text', 'options',
+          'subject', 'grade_level', 'semester', 'question_type', 'text', 'options',
           'short_answer', 'explanation', 'passage',
           'svgCode', 'svg_code', 'imageUrl', 'image_url', 'imageNote', 'image_note',
           'created_by', 'created_at', 'updated_at'
@@ -463,6 +466,7 @@ service cloud.firestore {
         hasRequiredFields(['subject', 'grade_level', 'question_type', 'text', 'options', 'created_by']) &&
         isValidString(data.subject, 1, 100) &&
         isValidString(data.grade_level, 1, 20) &&
+        (!('semester' in data) || (data.semester is string && data.semester in ['1', '2'])) &&
         isValidQuestionType(data.question_type) &&
         isValidString(data.text, 1, 15000) &&
         data.options is list && data.options.size() <= 10 &&

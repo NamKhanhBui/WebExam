@@ -330,7 +330,7 @@ export function Landing() {
               Phòng luyện đề THPT chuẩn cấu trúc 3 phần
             </h1>
             <p className="az-greeting-sub">
-              {formatTodayVi()} · Hỗ trợ Khối 10, 11, 12 và Ôn thi TN THPT · Lưu nháp tự động mỗi{" "}
+              {formatTodayVi()} · Hỗ trợ Khối 10, 11, 12 (Học kỳ 1 & Học kỳ 2) · Lưu nháp tự động mỗi{" "}
               <span className="num">30</span> giây
             </p>
           </section>

@@ -33,6 +33,10 @@ import { stripLeadingQuestionPrefix } from "../utils/pdfAiChunking";
 import { revokeQuestionsPreviewUrls } from "../utils/examFigureCropper";
 import { validateTeacherExamSubject } from "../utils/examSubjectDetector";
 import {
+  filterBankQuestionsBySemester,
+  pickMatrixQuestionsBySemester
+} from "../utils/semesterBankLogic";
+import {
   ExamUploadDropzone,
   ImportedQuestionsEditor,
   ExamFileImportModal
@@ -77,7 +81,11 @@ import {
 } from "../../api/_bulkAndScoreboardLogic.js";
 import {
   GRADE_LEVELS,
+  normalizeGradeLevel,
   getGradeLabel,
+  SEMESTERS,
+  EXAM_SEMESTER_OPTIONS,
+  getSemesterLabel,
   THPT_SUBJECTS,
   QUESTION_TYPES,
   getQuestionTypeMeta,
@@ -834,6 +842,9 @@ export function ExamQuestionEditor({ token, me, examId, onClose, readOnly = fals
           <section className="surface-card stack-sm" aria-label="Thông tin chung và cấu hình ca thi">
             <div className="row-wrap">
               <span className="tag tag-accent">{getGradeLabel(data.exam.grade_level)}</span>
+              {data.exam.semester ? (
+                <span className="tag">{getSemesterLabel(data.exam.semester, { short: true })}</span>
+              ) : null}
               <span className="tag">{data.exam.subject || "Toán"}</span>
               <span className="tag num">{data.exam.duration} phút</span>
               <span className="tag num">{examStructureLabel(data.exam)}</span>
@@ -1393,7 +1404,7 @@ export function ExamManager({
           <div className="page-head-copy">
             <h1>Kho đề thi bộ môn THPT</h1>
             <p className="page-sub">
-              Quản lý đề kiểm tra theo khối lớp 10, 11, 12 và ôn thi TN THPT, xem bảng điểm hoặc điều chỉnh đáp án.
+              Quản lý đề kiểm tra theo khối lớp 10, 11, 12 và học kỳ 1, học kỳ 2, xem bảng điểm hoặc điều chỉnh đáp án.
             </p>
           </div>
         </div>
@@ -1407,7 +1418,7 @@ export function ExamManager({
   }
 
   const filtered = exams.filter((ex) => {
-    if (gradeFilter !== "all" && String(ex.grade_level || "12") !== gradeFilter) return false;
+    if (gradeFilter !== "all" && normalizeGradeLevel(ex.grade_level) !== gradeFilter) return false;
     const kw = search.trim().toLowerCase();
     if (!kw) return true;
     return (
@@ -1426,7 +1437,7 @@ export function ExamManager({
               ? "Xem danh sách đề thi các bộ môn toàn trường, kiểm tra cấu trúc đề và tra cứu bảng điểm (chế độ chỉ xem)."
               : isAdmin
               ? "Kiểm duyệt đề thi các bộ môn, dán ảnh Ctrl + V, cấu hình chống gian lận và tra cứu bảng điểm."
-              : "Quản lý đề kiểm tra theo khối lớp 10, 11, 12 và ôn thi TN THPT, xem bảng điểm hoặc điều chỉnh đáp án."}
+              : "Quản lý đề kiểm tra theo khối lớp 10, 11, 12 và học kỳ 1, học kỳ 2, xem bảng điểm hoặc điều chỉnh đáp án."}
           </p>
         </div>
 
@@ -1548,6 +1559,9 @@ export function ExamManager({
                   <td>
                     <div className="row-wrap">
                       <span className="tag tag-accent">{getGradeLabel(ex.grade_level)}</span>
+                      {ex.semester ? (
+                        <span className="tag">{getSemesterLabel(ex.semester, { short: true })}</span>
+                      ) : null}
                       <span className="tag">{ex.subject || "Toán"}</span>
                       {ex.anti_cheat_enabled ? (
                         <span className="tag tag-warning num">
@@ -1628,6 +1642,7 @@ export function TeacherPanel({ token, me, refresh }) {
     title: "",
     subject: "",
     grade_level: "12",
+    semester: "1",
     duration: 50,
     anti_cheat_enabled: false,
     max_violations: 3,
@@ -1730,19 +1745,40 @@ export function TeacherPanel({ token, me, refresh }) {
   };
 
   const handleRandomMatrixPick = () => {
-    const shuffle = (arr) => [...arr].sort(() => 0.5 - Math.random());
-    const mcPool = shuffle(bank.filter((q) => (q.question_type || "multiple_choice") === "multiple_choice"));
-    const tfPool = shuffle(bank.filter((q) => q.question_type === "true_false"));
-    const saPool = shuffle(bank.filter((q) => q.question_type === "short_answer"));
-
-    const picked = [
-      ...mcPool.slice(0, Math.max(0, Number(rand) || 0)),
-      ...tfPool.slice(0, Math.max(0, Number(randTf) || 0)),
-      ...saPool.slice(0, Math.max(0, Number(randSa) || 0))
-    ].map((q) => q.id);
-
+    const result = pickMatrixQuestionsBySemester(bank, {
+      mcCount: rand,
+      tfCount: randTf,
+      saCount: randSa,
+      semesterMode: form.semester
+    });
+    const picked = result.pickedIds;
     setSelected(picked);
-    toast.info(`Đã bốc ngẫu nhiên ${picked.length} câu hỏi theo ma trận 3 phần.`);
+
+    if (picked.length === 0) {
+      if (form.semester === "1" || form.semester === "2") {
+        toast.warning(
+          `Chưa có câu hỏi thuộc ${getSemesterLabel(form.semester)} trong ngân hàng. Chọn "Trộn Kỳ 1 + Kỳ 2" để lấy cả câu cũ chưa gán kỳ hoặc gán học kỳ cho câu hỏi.`
+        );
+      } else {
+        toast.warning("Không có câu hỏi phù hợp để bốc theo ma trận.");
+      }
+      return;
+    }
+
+    if (form.semester === "mixed") {
+      const { sem1, sem2, legacy } = result.countsBySemester;
+      const parts = [];
+      if (sem1 > 0) parts.push(`${sem1} câu Kỳ 1`);
+      if (sem2 > 0) parts.push(`${sem2} câu Kỳ 2`);
+      if (legacy > 0) parts.push(`${legacy} câu chưa phân kỳ`);
+      toast.info(
+        `Đã bốc ngẫu nhiên ${picked.length} câu hỏi${parts.length > 0 ? ` (${parts.join(", ")})` : ""}.`
+      );
+    } else {
+      toast.info(
+        `Đã bốc ngẫu nhiên ${picked.length} câu hỏi (${getSemesterLabel(form.semester)}) theo ma trận 3 phần.`
+      );
+    }
   };
 
   const handleExamFileSelected = async (file, useAi = false, aiOptions = {}) => {
@@ -1943,7 +1979,12 @@ export function TeacherPanel({ token, me, refresh }) {
 
       if (sourceMode === "file" && alsoSaveToBank) {
         setSavingStatusText("Đang lưu đồng thời vào Ngân hàng câu hỏi…");
-        await createBankQuestionsBatch(targetSubject, form.grade_level, qs);
+        await createBankQuestionsBatch(
+          targetSubject,
+          form.grade_level,
+          qs,
+          form.semester === "2" ? "2" : "1"
+        );
       }
 
       revokeQuestionsPreviewUrls(importedQuestions);
@@ -1971,7 +2012,9 @@ export function TeacherPanel({ token, me, refresh }) {
   const selTf = activeQs.filter((q) => q.question_type === "true_false").length;
   const selSa = activeQs.filter((q) => q.question_type === "short_answer").length;
 
-  const visibleBank = bank.filter((q) => {
+  const semesterBank = filterBankQuestionsBySemester(bank, form.semester);
+
+  const visibleBank = semesterBank.filter((q) => {
     const qType = q.question_type || "multiple_choice";
     if (typeFilter !== "all" && qType !== typeFilter) return false;
     if (!bankFilter.trim()) return true;
@@ -2086,6 +2129,24 @@ export function TeacherPanel({ token, me, refresh }) {
                 {GRADE_LEVELS.map((g) => (
                   <option key={g.value} value={g.value}>
                     {g.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="exam-semester-select">
+                Học kỳ
+              </label>
+              <select
+                id="exam-semester-select"
+                className="field-select"
+                value={form.semester}
+                onChange={(e) => setForm({ ...form, semester: e.target.value })}
+              >
+                {EXAM_SEMESTER_OPTIONS.map((sem) => (
+                  <option key={sem.value} value={sem.value}>
+                    {sem.label}
                   </option>
                 ))}
               </select>
@@ -2291,6 +2352,25 @@ export function TeacherPanel({ token, me, refresh }) {
       ) : (
         <section className="surface-card stack-md" aria-label="Chọn câu hỏi theo 3 phần">
           <div className="well row-wrap">
+            <span className="field-label">Chọn nguồn học kỳ:</span>
+            <div className="segmented" role="group" aria-label="Chọn học kỳ bốc câu hỏi">
+              {EXAM_SEMESTER_OPTIONS.map((sem) => {
+                const count = filterBankQuestionsBySemester(bank, sem.value).length;
+                return (
+                  <button
+                    key={sem.value}
+                    type="button"
+                    className={`seg-btn ${form.semester === sem.value ? "is-active" : ""}`}
+                    onClick={() => setForm((prev) => ({ ...prev, semester: sem.value }))}
+                  >
+                    {sem.value === "mixed" ? `Trộn Kỳ 1 + Kỳ 2 (${count})` : `${sem.shortLabel} (${count})`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="well row-wrap">
             <span className="field-label">Bốc ngẫu nhiên theo ma trận:</span>
             <label className="row-wrap">
               <span className="page-sub">Phần I</span>
@@ -2335,11 +2415,16 @@ export function TeacherPanel({ token, me, refresh }) {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() =>
-                setSelected(selected.length === bank.length ? [] : bank.map((q) => q.id))
-              }
+              onClick={() => {
+                const poolIds = semesterBank.map((q) => q.id);
+                const allSelected =
+                  poolIds.length > 0 && poolIds.every((id) => selected.includes(id));
+                setSelected(allSelected ? [] : poolIds);
+              }}
             >
-              {selected.length === bank.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+              {semesterBank.length > 0 && semesterBank.every((q) => selected.includes(q.id))
+                ? "Bỏ chọn tất cả"
+                : "Chọn tất cả"}
             </button>
           </div>
 
@@ -2364,10 +2449,12 @@ export function TeacherPanel({ token, me, refresh }) {
                 className={`seg-btn ${typeFilter === "all" ? "is-active" : ""}`}
                 onClick={() => setTypeFilter("all")}
               >
-                Tất cả ({bank.length})
+                Tất cả ({semesterBank.length})
               </button>
               {QUESTION_TYPES.map((t) => {
-                const cnt = bank.filter((q) => (q.question_type || "multiple_choice") === t.value).length;
+                const cnt = semesterBank.filter(
+                  (q) => (q.question_type || "multiple_choice") === t.value
+                ).length;
                 return (
                   <button
                     key={t.value}
@@ -2382,6 +2469,17 @@ export function TeacherPanel({ token, me, refresh }) {
             </div>
           </div>
 
+          {visibleBank.length === 0 ? (
+            <EmptyState
+              icon={<DatabaseIcon size={24} />}
+              title="Chưa có câu hỏi phù hợp trong học kỳ đã chọn"
+              description={
+                form.semester === "1" || form.semester === "2"
+                  ? `Chưa có câu hỏi nào được gán ${getSemesterLabel(form.semester)}. Chọn "Trộn Kỳ 1 + Kỳ 2" để dùng toàn bộ ngân hàng hoặc cập nhật học kỳ trong Ngân hàng câu hỏi.`
+                  : "Thử đổi từ khóa tìm kiếm hoặc bộ lọc phần thi."
+              }
+            />
+          ) : (
           <div className="scroll-box ruled-list">
             {visibleBank.map((q, idx) => {
               const checked = selected.includes(q.id);
@@ -2395,6 +2493,11 @@ export function TeacherPanel({ token, me, refresh }) {
                   />
                   <span>
                     <span className="tag">{meta.partLabel}</span>{" "}
+                    {q.semester ? (
+                      <>
+                        <span className="tag">{getSemesterLabel(q.semester, { short: true })}</span>{" "}
+                      </>
+                    ) : null}
                     {q.passage && String(q.passage).trim() ? (
                       <>
                         <span className="tag tag-accent">Đọc hiểu</span>{" "}
@@ -2407,6 +2510,7 @@ export function TeacherPanel({ token, me, refresh }) {
               );
             })}
           </div>
+          )}
         </section>
       )}
     </form>
@@ -2418,7 +2522,9 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
   const [subjects, setSubjects] = useState([]);
   const [selectedSub, setSelectedSub] = useState("");
   const [gradeLevel, setGradeLevel] = useState("12");
+  const [semester, setSemester] = useState("1");
   const [listGradeFilter, setListGradeFilter] = useState("all");
+  const [listSemesterFilter, setListSemesterFilter] = useState("all");
   const [questionType, setQuestionType] = useState("multiple_choice");
   const [questions, setQuestions] = useState([]);
   const [loadingQs, setLoadingQs] = useState(false);
@@ -2640,7 +2746,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
         image_note: q.image_note || q.imageNote || null
       }));
 
-      await createBankQuestionsBatch(sub, gradeLevel, payload);
+      await createBankQuestionsBatch(sub, gradeLevel, payload, semester);
       revokeQuestionsPreviewUrls(previewQuestions);
       if (uploadResult.failedCount > 0) {
         toast.warning(
@@ -2673,7 +2779,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
       : lockedSubject || selectedSub || assignedSubjects?.[0];
     if (!sub) return;
     try {
-      await createBankQuestionsBatch(sub, gradeLevel, SAMPLE_THPT_2018_QUESTIONS);
+      await createBankQuestionsBatch(sub, gradeLevel, SAMPLE_THPT_2018_QUESTIONS, semester);
       toast.success(`Đã lưu ${SAMPLE_THPT_2018_QUESTIONS.length} câu hỏi mẫu đủ 3 phần vào ngân hàng môn ${sub}.`);
       await loadSubs();
       setSelectedSub(sub);
@@ -2690,7 +2796,8 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
     setEntryMode("manual");
     setEditId(q.id);
     setQuestionType(qType);
-    setGradeLevel(q.grade_level || "12");
+    setGradeLevel(normalizeGradeLevel(q.grade_level));
+    setSemester(q.semester === "2" ? "2" : "1");
     setPassage(q.passage || "");
     setQText(q.text);
     setImageUrl(q.imageUrl || q.image_url || "");
@@ -2743,6 +2850,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
       payload = {
         subject: sub,
         grade_level: gradeLevel,
+        semester,
         question_type: "short_answer",
         passage: cleanPassage,
         short_answer: cleanAns,
@@ -2761,6 +2869,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
       payload = {
         subject: sub,
         grade_level: gradeLevel,
+        semester,
         question_type: "true_false",
         passage: cleanPassage,
         imageUrl: imageUrl || null,
@@ -2781,6 +2890,7 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
       payload = {
         subject: sub,
         grade_level: gradeLevel,
+        semester,
         question_type: "multiple_choice",
         passage: cleanPassage,
         imageUrl: imageUrl || null,
@@ -2840,8 +2950,12 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
     ? Array.from(new Set([...THPT_SUBJECTS, ...subjects]))
     : assignedSubjects || [];
   const filteredQuestions = questions.filter((q) => {
-    if (isReadOnly && listGradeFilter !== "all" && String(q.grade_level || "12") !== listGradeFilter) {
+    if (isReadOnly && listGradeFilter !== "all" && normalizeGradeLevel(q.grade_level) !== listGradeFilter) {
       return false;
+    }
+    if (listSemesterFilter !== "all") {
+      const qSem = q.semester === "1" || q.semester === "2" ? q.semester : "";
+      if (qSem !== listSemesterFilter) return false;
     }
     const qt = q.question_type || "multiple_choice";
     if (listTypeFilter !== "all" && qt !== listTypeFilter) return false;
@@ -2975,6 +3089,24 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
                 {GRADE_LEVELS.map((g) => (
                   <option key={g.value} value={g.value}>
                     {g.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="bank-semester-select">
+                Học kỳ
+              </label>
+              <select
+                id="bank-semester-select"
+                className="field-select"
+                value={semester}
+                onChange={(e) => setSemester(e.target.value)}
+              >
+                {SEMESTERS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
                   </option>
                 ))}
               </select>
@@ -3306,6 +3438,8 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
             }
             gradeLevel={gradeLevel}
             onChangeGradeLevel={setGradeLevel}
+            semester={semester}
+            onChangeSemester={setSemester}
             onUploadImage={uploadBankImageToStorage}
             focusMissingSignal={modalFocusMissingSignal}
             validationNotice={modalValidationNotice}
@@ -3384,24 +3518,46 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
                 />
               </div>
 
-              <div className="segmented" role="group" aria-label="Lọc theo phần">
-                <button
-                  type="button"
-                  className={`seg-btn ${listTypeFilter === "all" ? "is-active" : ""}`}
-                  onClick={() => setListTypeFilter("all")}
-                >
-                  Tất cả
-                </button>
-                {QUESTION_TYPES.map((t) => (
+              <div className="row-wrap" style={{ justifyContent: "space-between", gap: "8px" }}>
+                <div className="segmented" role="group" aria-label="Lọc theo phần">
                   <button
-                    key={t.value}
                     type="button"
-                    className={`seg-btn ${listTypeFilter === t.value ? "is-active" : ""}`}
-                    onClick={() => setListTypeFilter(t.value)}
+                    className={`seg-btn ${listTypeFilter === "all" ? "is-active" : ""}`}
+                    onClick={() => setListTypeFilter("all")}
                   >
-                    {t.partLabel}
+                    Tất cả
                   </button>
-                ))}
+                  {QUESTION_TYPES.map((t) => (
+                    <button
+                      key={t.value}
+                      type="button"
+                      className={`seg-btn ${listTypeFilter === t.value ? "is-active" : ""}`}
+                      onClick={() => setListTypeFilter(t.value)}
+                    >
+                      {t.partLabel}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="segmented" role="group" aria-label="Lọc theo học kỳ">
+                  <button
+                    type="button"
+                    className={`seg-btn ${listSemesterFilter === "all" ? "is-active" : ""}`}
+                    onClick={() => setListSemesterFilter("all")}
+                  >
+                    Cả 2 kỳ
+                  </button>
+                  {SEMESTERS.map((s) => (
+                    <button
+                      key={s.value}
+                      type="button"
+                      className={`seg-btn ${listSemesterFilter === s.value ? "is-active" : ""}`}
+                      onClick={() => setListSemesterFilter(s.value)}
+                    >
+                      {s.shortLabel}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           ) : null}
@@ -3439,6 +3595,11 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
                         <div className="row-wrap">
                           <span className="tag tag-accent">{meta.partLabel}</span>
                           <span className="tag">{getGradeLabel(q.grade_level)}</span>
+                          {q.semester ? (
+                            <span className="tag">
+                              {getSemesterLabel(q.semester, { short: true })}
+                            </span>
+                          ) : null}
                           {q.passage && String(q.passage).trim() ? (
                             <span className="tag">Đọc hiểu</span>
                           ) : null}
