@@ -22,7 +22,8 @@ import {
   documentId,
   writeBatch,
   serverTimestamp,
-  Timestamp
+  Timestamp,
+  onSnapshot
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { auth, db, storage, getSecondaryAuth, isFirebaseConfigured } from "../firebase";
@@ -1713,6 +1714,58 @@ export async function listAllViolations() {
     }))
     .filter((s) => Number(s.violation_count) > 0 || (Array.isArray(s.violations) && s.violations.length > 0))
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+}
+
+export function subscribeSubmissionsForAnalytics({
+  allowedSubjects = null,
+  onData,
+  onError
+} = {}) {
+  try {
+    assertReady();
+  } catch (err) {
+    if (typeof onError === "function") onError(err);
+    return () => {};
+  }
+
+  let targetQuery;
+  if (Array.isArray(allowedSubjects)) {
+    const cleanSubjects = Array.from(
+      new Set(allowedSubjects.map((s) => String(s || "").trim()).filter(Boolean))
+    );
+    if (cleanSubjects.length === 0) {
+      if (typeof onData === "function") onData([]);
+      return () => {};
+    }
+    // Single-field `in` filter matching firestore.rules `canTeacherAccessSubject`;
+    // sort by created_at on client to avoid requiring a Firestore composite index.
+    targetQuery = query(
+      collection(db, "submissions"),
+      where("subject", "in", cleanSubjects.slice(0, 10))
+    );
+  } else {
+    targetQuery = collection(db, "submissions");
+  }
+
+  return onSnapshot(
+    targetQuery,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data() || {};
+          return {
+            id: d.id,
+            ...data,
+            created_at: toIsoDate(data.created_at)
+          };
+        })
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      if (typeof onData === "function") onData(list);
+    },
+    (err) => {
+      if (typeof onError === "function") onError(err);
+    }
+  );
 }
 
 export async function regradeExamSubmissions(examId, { allowedSubjects = null } = {}) {

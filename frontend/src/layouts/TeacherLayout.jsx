@@ -6,6 +6,7 @@ import {
   PlusCircleIcon,
   FolderIcon,
   DatabaseIcon,
+  BarChartIcon,
   UserIcon
 } from "../components/Icons";
 
@@ -26,6 +27,7 @@ const TEACHER_NAV = [
       (p.startsWith("/teacher/exams/") && p !== "/teacher/exams/new")
   },
   { to: "/teacher/question-bank", label: "Ngân hàng câu hỏi", icon: DatabaseIcon },
+  { to: "/teacher/analytics", label: "Phân tích phổ điểm", icon: BarChartIcon },
   { to: "/teacher/profile", label: "Hồ sơ giáo viên", icon: UserIcon }
 ];
 

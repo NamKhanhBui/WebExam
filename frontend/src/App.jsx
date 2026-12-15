@@ -29,6 +29,10 @@ const AdminOverview = lazyNamed(() => import("./portals/admin/AdminOverview"), "
 const AdminUsersPage = lazyNamed(() => import("./portals/admin/AdminUsersPage"), "AdminUsersPage");
 const AdminViolationsPage = lazyNamed(() => import("./portals/admin/AdminViolationsPage"), "AdminViolationsPage");
 const AdminSettingsPage = lazyNamed(() => import("./portals/admin/AdminSettingsPage"), "AdminSettingsPage");
+const ScoreAnalyticsDashboard = lazyNamed(
+  () => import("./portals/shared/ScoreAnalyticsDashboard"),
+  "ScoreAnalyticsDashboard"
+);
 
 const StudentDashboard = lazyNamed(() => import("./pages/Student"), "StudentDashboard");
 const StudentHistory = lazyNamed(() => import("./pages/Student"), "StudentHistory");
@@ -284,6 +288,10 @@ function PortalRoutes() {
         />
         <Route path="question-bank" element={<QuestionBankManager token={token} me={user} />} />
         <Route
+          path="analytics"
+          element={<ScoreAnalyticsDashboard exams={exams} portal="teacher" />}
+        />
+        <Route
           path="profile"
           element={
             <ProfileSettings
@@ -330,6 +338,10 @@ function PortalRoutes() {
           element={<PortalExamEditRoute backTo="/admin/exams" />}
         />
         <Route path="question-bank" element={<QuestionBankManager token={token} me={user} />} />
+        <Route
+          path="analytics"
+          element={<ScoreAnalyticsDashboard exams={exams} portal="admin" />}
+        />
         <Route path="violations" element={<AdminViolationsPage />} />
         <Route path="settings" element={<AdminSettingsPage />} />
         <Route

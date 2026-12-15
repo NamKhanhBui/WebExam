@@ -135,13 +135,13 @@ export function TeacherOverview({ exams, examsLoading, examsError, onRetryExams 
             </span>
           </Link>
 
-          <Link to="/teacher/exams" className="az-tile">
+          <Link to="/teacher/analytics" className="az-tile">
             <span className="az-tile-icon" aria-hidden="true">
               <BarChartIcon size={22} />
             </span>
-            <strong className="az-tile-title">Bảng điểm &amp; thống kê</strong>
-            <span className="az-tile-sub num">
-              {examsLoading ? "…" : `${totalQuestionsInExams} câu hỏi trên đề`}
+            <strong className="az-tile-title">Phân tích phổ điểm</strong>
+            <span className="az-tile-sub">
+              Phổ điểm trực tiếp theo lớp, đề và thí sinh
             </span>
           </Link>
         </div>

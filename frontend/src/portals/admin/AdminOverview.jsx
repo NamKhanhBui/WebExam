@@ -11,6 +11,7 @@ import {
   UserIcon,
   FolderIcon,
   DatabaseIcon,
+  BarChartIcon,
   ShieldIcon,
   BookOpenIcon,
   ChevronRightIcon,
@@ -165,6 +166,14 @@ export function AdminOverview({ exams, examsLoading }) {
             </span>
             <strong className="az-tile-title">Ngân hàng câu hỏi</strong>
             <span className="az-tile-sub">Tra cứu và chỉnh sửa câu hỏi 3 phần</span>
+          </Link>
+
+          <Link to="/admin/analytics" className="az-tile">
+            <span className="az-tile-icon" aria-hidden="true">
+              <BarChartIcon size={22} />
+            </span>
+            <strong className="az-tile-title">Phân tích phổ điểm</strong>
+            <span className="az-tile-sub">Phổ điểm trực tiếp toàn trường theo lớp và đề</span>
           </Link>
 
           <Link to="/admin/violations" className="az-tile">
