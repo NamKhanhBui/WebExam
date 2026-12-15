@@ -25,6 +25,10 @@ const aiParserRateLimitCache = createInMemoryRateLimitCache({
   maxEntries: 500
 });
 
+// Nhớ tạm các model vừa báo hết hạn mức 429 trong container đang ấm (10 phút) để chuyển ngay sang model còn quota trong 0ms
+const EXHAUSTED_MODELS = new Map();
+const EXHAUSTED_MODEL_TTL_MS = 10 * 60 * 1000;
+
 async function enforceAiParserRateLimit(authUser) {
   const nowMs = Date.now();
   const projectId = authUser.projectId || "default";
@@ -201,7 +205,7 @@ Quy tắc BẮT BUỘC:
    - Nếu câu hỏi không có hình vẽ/bảng biến thiên/biểu đồ, đặt figure_box = null và image_note = null.
 5. Nhận diện MỌI DẠNG ĐÁP ÁN (cả trong đề lẫn bảng đáp án / lời giải ở các trang cuối):
    - Dạng A (Đáp án đánh dấu trực tiếp trong câu hỏi): dấu * trước phương án (*A., A.*), highlight/tô màu nền, gạch chân chữ cái A/B/C/D, in đậm hoặc đổi màu chữ (đỏ/xanh) riêng cho 1 phương án, khoanh tròn đáp án, dòng "Đáp án: B" / "Chọn C" / "ĐS: 7,35" ngay dưới câu hỏi, hoặc ghi "(Đ)"/"(S)"/"Đúng"/"Sai" cuối mỗi ý a), b), c), d) ở Phần II. Khi thấy các dấu hiệu này, đặt answer_detected = true và điền đúng is_correct hoặc short_answer ngay trong questions.
-   - Dạng B (BẢNG ĐÁP ÁN riêng ở trang cuối — VD: bảng ngang "Câu 1..10 / Đáp án C A D...", bảng dọc, danh sách "1.A 2.B 3.C...", bảng Phần II "Câu 1 | Đúng | Sai | Đúng | Sai" hoặc "Đ-S-Đ-S", bảng Phần III "Câu 1: 1,08 | Câu 2: 119"): KHÔNG tạo câu hỏi mới vào questions (để questions = [] nếu trang chỉ có đáp án), mà trích xuất TẤT CẢ vào mảng answer_key với đúng { question_type, question_number, mc_answer / tf_answers / short_answer }.
+   - Dạng B (BẢNG ĐÁP ÁN riêng ở trang cuối — VD: bảng ngang "Câu 1..10 / Đáp án C A D...", bảng dọc, danh sách "1.A 2.B 3.C...", bảng Phần II "Câu 1 | Đúng | Sai | Đúng | Sai", "Đ-S-Đ-S", hoặc dạng liệt kê "a b c d" mà các chữ cái ĐÚNG được tô màu/đóng khung còn chữ cái không tô/không đóng khung là SAI, bảng Phần III "Câu 1: 1,08 | Câu 2: 119"): KHÔNG tạo câu hỏi mới vào questions (để questions = [] nếu trang chỉ có đáp án), mà trích xuất TẤT CẢ vào mảng answer_key với đúng { question_type, question_number, mc_answer / tf_answers / short_answer }.
    - Dạng C (Mục ĐÁP ÁN VÀ LỜI GIẢI CHI TIẾT / HƯỚNG DẪN GIẢI riêng ở các trang cuối — VD: "Câu 1. Từ bảng biến thiên... Chọn A.", "Câu 1. a) Sai... b) Đúng...", "Câu 1. Đáp án: 750. Lời giải..."): KHÔNG tạo câu hỏi mới vào questions, mà trích xuất vào answer_key gồm đúng đáp án (mc_answer / tf_answers / short_answer) VÀ tóm tắt lời giải vào trường explanation (giữ công thức LaTeX $...$). Bỏ qua lời giải của Phần IV Tự luận.
    - Với câu hỏi chưa có đáp án trên cùng trang (vì đáp án nằm ở trang cuối của tệp), đặt answer_detected = false trong questions (hệ thống sẽ tự ghép từ answer_key của các trang cuối).
    - Điền last_context là trạng thái ở cuối trang cuối cùng của lượt này ({ mode: "questions" | "answer_key", question_type, question_number }) để lượt kế tiếp biết ngữ cảnh nối tiếp nếu 1 câu (hoặc lời giải 1 câu Phần II) bị tách ngang sang trang sau.
@@ -415,14 +419,21 @@ export default async function handler(req, res) {
       });
     };
 
+    const nowMs = Date.now();
+    const activeCandidates = MODEL_CANDIDATES.filter((m) => {
+      const until = EXHAUSTED_MODELS.get(m);
+      return !until || until <= nowMs;
+    });
+    const candidatesToTry = activeCandidates.length > 0 ? activeCandidates : MODEL_CANDIDATES;
+
     const requestStartMs = Date.now();
     const TOTAL_BUDGET_MS = 53_000;
     let interaction = null;
-    let usedModel = MODEL_CANDIDATES[0];
+    let usedModel = candidatesToTry[0];
     let lastModelErr = null;
 
-    for (let idx = 0; idx < MODEL_CANDIDATES.length; idx++) {
-      const modelName = MODEL_CANDIDATES[idx];
+    for (let idx = 0; idx < candidatesToTry.length; idx++) {
+      const modelName = candidatesToTry[idx];
       const elapsedMs = Date.now() - requestStartMs;
       const remainingMs = TOTAL_BUDGET_MS - elapsedMs;
       if (remainingMs < 8_000) {
@@ -435,21 +446,27 @@ export default async function handler(req, res) {
         break;
       }
       // Dành tối đa 36s cho model chính khi còn model dự phòng nhanh hơn phía sau; model cuối dùng hết ngân sách còn lại
-      const hasFallback = idx < MODEL_CANDIDATES.length - 1;
+      const hasFallback = idx < candidatesToTry.length - 1;
       const attemptTimeoutMs = hasFallback ? Math.min(36_000, remainingMs) : remainingMs;
 
       try {
         interaction = await withTimeout(
-          client.interactions.create({
-            model: modelName,
-            store: false,
-            input: inputBlocks,
-            response_format: {
-              type: "text",
-              mime_type: "application/json",
-              schema: EXAM_JSON_SCHEMA
+          client.interactions.create(
+            {
+              model: modelName,
+              store: false,
+              input: inputBlocks,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: EXAM_JSON_SCHEMA
+              }
+            },
+            {
+              retries: { strategy: "none" },
+              timeout_ms: attemptTimeoutMs
             }
-          }),
+          ),
           attemptTimeoutMs,
           modelName
         );
@@ -461,6 +478,9 @@ export default async function handler(req, res) {
         const status = Number(
           modelErr?.status || modelErr?.error?.httpMeta?.response?.status || 0
         );
+        if (status === 429 || /rate limit|quota|resource_exhausted/i.test(String(modelErr?.message || ""))) {
+          EXHAUSTED_MODELS.set(modelName, Date.now() + EXHAUSTED_MODEL_TTL_MS);
+        }
         console.warn(
           `[parse-pdf-ai] Model ${modelName} failed (status=${status}):`,
           modelErr?.message || modelErr

@@ -25,6 +25,9 @@ const aiSolverRateLimitCache = createInMemoryRateLimitCache({
   maxEntries: 500
 });
 
+const EXHAUSTED_SOLVER_MODELS = new Map();
+const EXHAUSTED_MODEL_TTL_MS = 10 * 60 * 1000;
+
 async function enforceAiSolverRateLimit(authUser) {
   const nowMs = Date.now();
   const projectId = authUser.projectId || "default";
@@ -265,14 +268,21 @@ export default async function handler(req, res) {
       });
     };
 
+    const nowMs = Date.now();
+    const activeCandidates = MODEL_CANDIDATES.filter((m) => {
+      const until = EXHAUSTED_SOLVER_MODELS.get(m);
+      return !until || until <= nowMs;
+    });
+    const candidatesToTry = activeCandidates.length > 0 ? activeCandidates : MODEL_CANDIDATES;
+
     const requestStartMs = Date.now();
     const TOTAL_BUDGET_MS = 53_000;
     let interaction = null;
-    let usedModel = MODEL_CANDIDATES[0];
+    let usedModel = candidatesToTry[0];
     let lastModelErr = null;
 
-    for (let idx = 0; idx < MODEL_CANDIDATES.length; idx++) {
-      const modelName = MODEL_CANDIDATES[idx];
+    for (let idx = 0; idx < candidatesToTry.length; idx++) {
+      const modelName = candidatesToTry[idx];
       const remainingMs = TOTAL_BUDGET_MS - (Date.now() - requestStartMs);
       if (remainingMs < 8_000) {
         if (!lastModelErr) {
@@ -283,21 +293,27 @@ export default async function handler(req, res) {
         }
         break;
       }
-      const hasFallback = idx < MODEL_CANDIDATES.length - 1;
+      const hasFallback = idx < candidatesToTry.length - 1;
       const attemptTimeoutMs = hasFallback ? Math.min(36_000, remainingMs) : remainingMs;
 
       try {
         interaction = await withTimeout(
-          client.interactions.create({
-            model: modelName,
-            store: false,
-            input: inputBlocks,
-            response_format: {
-              type: "text",
-              mime_type: "application/json",
-              schema: SOLVE_JSON_SCHEMA
+          client.interactions.create(
+            {
+              model: modelName,
+              store: false,
+              input: inputBlocks,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: SOLVE_JSON_SCHEMA
+              }
+            },
+            {
+              retries: { strategy: "none" },
+              timeout_ms: attemptTimeoutMs
             }
-          }),
+          ),
           attemptTimeoutMs,
           modelName
         );
@@ -306,6 +322,12 @@ export default async function handler(req, res) {
         break;
       } catch (modelErr) {
         lastModelErr = modelErr;
+        const status = Number(
+          modelErr?.status || modelErr?.error?.httpMeta?.response?.status || 0
+        );
+        if (status === 429 || /rate limit|quota|resource_exhausted/i.test(String(modelErr?.message || ""))) {
+          EXHAUSTED_SOLVER_MODELS.set(modelName, Date.now() + EXHAUSTED_MODEL_TTL_MS);
+        }
         if (!isRetryableModelError(modelErr)) {
           throw modelErr;
         }
