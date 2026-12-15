@@ -8,7 +8,6 @@ import {
   getExamDraft,
   saveExamDraft,
   submitExamAndGrade,
-  deleteExamDraft,
   verifyExamSession
 } from "../services/firebaseApi";
 import {
@@ -28,13 +27,11 @@ import {
   RefreshCwIcon,
   EyeIcon,
   XIcon,
-  ArrowLeftIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   FlagIcon,
   CheckCircleIcon,
   XCircleIcon,
-  TrashIcon,
   GridIcon,
   SendIcon,
   BookOpenIcon,
@@ -1630,47 +1627,7 @@ export function ExamTake({ token, examId, me, onClose }) {
     overlayRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleExit = async () => {
-    proctor.suppressBriefly(5000);
-    const ok = await confirm({
-      title: "Rời phòng thi?",
-      description: "Bản nháp lưu gần nhất được giữ lại. Thời gian vẫn tiếp tục tính khi bạn quay lại.",
-      confirmLabel: "Thoát phòng thi",
-      cancelLabel: "Ở lại làm tiếp",
-      variant: "danger"
-    });
-    if (ok) {
-      await safeExitFullscreen();
-      onClose(false);
-    }
-  };
-
   const toggleFlag = (qId) => setFlagged((prev) => ({ ...prev, [qId]: !prev[qId] }));
-
-  const clearDraft = async () => {
-    const ok = await confirm({
-      title: "Xóa toàn bộ bài làm nháp?",
-      description: "Mọi lựa chọn của cả 3 phần sẽ được đặt lại và thời gian tính lại từ đầu.",
-      confirmLabel: "Đặt lại bài làm",
-      cancelLabel: "Hủy",
-      variant: "danger"
-    });
-    if (!ok) return;
-    try {
-      await deleteExamDraft(examId, me.id);
-      removeLocalDraft();
-      isDraftDirtyRef.current = false;
-      setAnswers({});
-      latestAnswers.current = {};
-      setTimeLeft(data ? data.exam.duration * 60 : null);
-      setLastSavedText("");
-      toast.info("Đã xóa bản nháp và đặt lại thời gian.");
-    } catch {
-      removeLocalDraft();
-      setAnswers({});
-      toast.warning("Đã xóa lựa chọn trên màn hình.");
-    }
-  };
 
   const goToNextUnanswered = () => {
     if (!data) return;
@@ -1808,10 +1765,6 @@ export function ExamTake({ token, examId, me, onClose }) {
       <header className="exam-room-topbar">
         <div className={`exam-room-topbar-inner ${isSplitReadingActive ? "is-wide" : ""}`}>
           <div className="exam-room-title-group">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleExit}>
-              <ArrowLeftIcon size={15} />
-              <span>Thoát</span>
-            </button>
             <h1 className="exam-room-title" title={data.exam.title}>
               {data.exam.title}
             </h1>
@@ -2229,19 +2182,13 @@ export function ExamTake({ token, examId, me, onClose }) {
               <SendIcon size={16} />
               <span>{isSubmitting ? "Đang nộp bài…" : "Nộp bài"}</span>
             </button>
-            <div className="split-equal">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm btn-block"
-                onClick={goToNextUnanswered}
-              >
-                Câu chưa xong
-              </button>
-              <button type="button" className="btn btn-danger btn-sm btn-block" onClick={clearDraft}>
-                <TrashIcon size={14} />
-                <span>Xóa nháp</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-block"
+              onClick={goToNextUnanswered}
+            >
+              Câu chưa xong
+            </button>
           </div>
         </aside>
       </div>
