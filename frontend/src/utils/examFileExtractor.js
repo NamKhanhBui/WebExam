@@ -23,6 +23,10 @@ import {
   isTimeoutOrOverloadError,
   splitFailedBatch
 } from "./pdfAiChunking.js";
+import {
+  chunkQuestionsForSolving,
+  applyAiSolvedAnswersToQuestions
+} from "../../api/_aiSolverLogic.js";
 
 const WEB_IMAGE_MIMES = {
   png: "image/png",
@@ -1344,6 +1348,204 @@ export async function parseExamFileWithAI(file, options = {}) {
     fileType: "pdf",
     totalPages,
     processedPages: targetPages,
+    poweredBy
+  };
+}
+
+async function callSolveQuestionsAiEndpoint(idToken, payload) {
+  let resp;
+  try {
+    resp = await fetch("/api/solve-questions-ai", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch {
+    throw new Error("Không thể kết nối trình giải đề AI. Kiểm tra mạng và thử lại.");
+  }
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    if (resp.status === 401) {
+      const err = new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+      err.status = 401;
+      throw err;
+    }
+    if (resp.status === 403) {
+      const err = new Error(
+        "Tài khoản hiện tại không có quyền dùng trình giải đề AI. Đăng nhập bằng tài khoản Giáo viên hoặc Quản trị viên."
+      );
+      err.status = 403;
+      throw err;
+    }
+    if (resp.status === 504) {
+      const err = new Error(
+        data?.error || "Lượt giải vượt giới hạn 60 giây của máy chủ."
+      );
+      err.status = 504;
+      err.code = data?.code || "AI_TIMEOUT";
+      throw err;
+    }
+    const err = new Error(
+      data?.error || "Không thể giải đáp án bằng AI lúc này. Kiểm tra kết nối và thử lại."
+    );
+    err.status = resp.status;
+    err.code = data?.code || "AI_ERROR";
+    throw err;
+  }
+  return data;
+}
+
+/**
+ * Gửi các câu hỏi chưa có đáp án lên /api/solve-questions-ai theo từng lô nhỏ (mặc định 5 câu/lượt),
+ * kèm ảnh minh họa/đồ thị đã cắt (nếu có) để AI tự giải đáp án và lời giải chuẩn KaTeX.
+ * Tự động tách nhỏ lô khi gặp 504/timeout và không bao giờ ghi đè đáp án đã có sẵn.
+ */
+export async function solveQuestionsWithAI(questions = [], options = {}) {
+  const list = Array.isArray(questions) ? questions : [];
+  const {
+    indices = null,
+    subject = "",
+    gradeLevel = "12",
+    batchSize = 5,
+    onProgress = null
+  } = options || {};
+
+  const targetIndices = Array.isArray(indices)
+    ? indices.filter((i) => Number.isInteger(i) && i >= 0 && i < list.length)
+    : list
+        .map((q, idx) => {
+          const isInvalidSa =
+            q?.question_type === "short_answer" &&
+            (!q.short_answer || !/^-?[0-9]+([.,][0-9]+)?$/.test(String(q.short_answer).trim()));
+          return !q?.answerDetected || isInvalidSa ? idx : -1;
+        })
+        .filter((i) => i >= 0);
+
+  if (targetIndices.length === 0) {
+    return { questions: list.slice(), solvedCount: 0, skippedCount: 0, poweredBy: null };
+  }
+
+  const { auth } = await import("../firebase.js");
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  let idToken = "";
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    throw new Error("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.");
+  }
+
+  const allowedImgMimes = new Set(["image/png", "image/jpeg", "image/webp"]);
+  const preparedItems = [];
+  for (const idx of targetIndices) {
+    const q = list[idx];
+    const item = {
+      index: idx,
+      question_type: q.question_type || "multiple_choice",
+      passage: q.passage || null,
+      text: q.text || "",
+      options: Array.isArray(q.options)
+        ? q.options.map((o) => ({ code: o.code, text: o.text || "" }))
+        : [],
+      image_note: q.image_note || q.imageNote || null
+    };
+
+    if (
+      q.localImageBlob &&
+      typeof q.localImageBlob.arrayBuffer === "function" &&
+      q.localImageBlob.size <= 1.2 * 1024 * 1024
+    ) {
+      const mime = String(q.localImageBlob.type || "image/jpeg").toLowerCase();
+      if (allowedImgMimes.has(mime)) {
+        try {
+          const ab = await q.localImageBlob.arrayBuffer();
+          item.imageBase64 = arrayBufferToBase64(ab);
+          item.imageMimeType = mime;
+        } catch {
+          // Tiếp tục giải bằng text nếu không đọc được blob cục bộ
+        }
+      }
+    }
+    preparedItems.push(item);
+  }
+
+  const queue = [...chunkQuestionsForSolving(preparedItems, batchSize)];
+  const totalTarget = preparedItems.length;
+  let solvedSoFar = 0;
+  let completedSteps = 0;
+  const allSolutions = [];
+  let poweredBy = "gemini-4-hydrogen";
+
+  while (queue.length > 0) {
+    const batch = queue.shift();
+    const totalEstimatedSteps = completedSteps + queue.length + 1;
+    const pct = Math.min(92, Math.max(8, Math.round((solvedSoFar / totalTarget) * 90)));
+
+    onProgress?.({
+      currentBatch: completedSteps + 1,
+      totalBatches: totalEstimatedSteps,
+      solvedSoFar,
+      totalTarget,
+      percent: pct,
+      message: `AI đang giải ${batch.length} câu hỏi (lượt ${completedSteps + 1}/${totalEstimatedSteps} · ${solvedSoFar}/${totalTarget} câu)…`
+    });
+
+    let batchRes;
+    try {
+      batchRes = await callSolveQuestionsAiEndpoint(idToken, {
+        subject,
+        gradeLevel,
+        questions: batch
+      });
+    } catch (batchErr) {
+      const splitBatches =
+        isTimeoutOrOverloadError(batchErr) && batch.length > 1
+          ? [batch.slice(0, Math.ceil(batch.length / 2)), batch.slice(Math.ceil(batch.length / 2))]
+          : null;
+      if (splitBatches) {
+        queue.unshift(...splitBatches);
+        onProgress?.({
+          currentBatch: completedSteps + 1,
+          totalBatches: completedSteps + queue.length,
+          solvedSoFar,
+          totalTarget,
+          percent: pct,
+          message: "Lượt giải nhiều câu phức tạp vượt 60 giây, đang tự động tách nhỏ để giải tiếp…"
+        });
+        continue;
+      }
+      throw batchErr;
+    }
+
+    completedSteps += 1;
+    if (batchRes?.poweredBy) poweredBy = batchRes.poweredBy;
+    if (Array.isArray(batchRes?.solutions) && batchRes.solutions.length > 0) {
+      allSolutions.push(...batchRes.solutions);
+      solvedSoFar += batch.length;
+    } else {
+      solvedSoFar += batch.length;
+    }
+  }
+
+  const merged = applyAiSolvedAnswersToQuestions(list, allSolutions);
+  onProgress?.({
+    currentBatch: completedSteps,
+    totalBatches: completedSteps,
+    solvedSoFar: totalTarget,
+    totalTarget,
+    percent: 100,
+    message: `Hoàn tất: AI đã giải ${merged.solvedCount}/${totalTarget} câu hỏi.`
+  });
+
+  return {
+    ...merged,
     poweredBy
   };
 }

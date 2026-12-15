@@ -11,6 +11,7 @@ import {
   revokeQuestionsPreviewUrls
 } from "../utils/examFigureCropper";
 import { parsePageRangeSpec } from "../utils/pdfAiChunking";
+import { solveQuestionsWithAI } from "../utils/examFileExtractor";
 import {
   TrashIcon,
   UploadIcon,
@@ -35,6 +36,7 @@ const SOURCE_LABELS = {
   answer_table: "Nhận diện: Bảng đáp án riêng",
   solution: "Nhận diện: Lời giải chi tiết",
   ai: "Nhận diện: AI",
+  ai_solved: "Đáp án do AI giải (cần rà soát)",
   manual: "Đã chỉnh tay",
   missing: "Chưa rõ đáp án"
 };
@@ -362,6 +364,8 @@ export function ImportedQuestionsEditor({
   onChange,
   fileName,
   sourceFile = null,
+  subject = "",
+  gradeLevel = "12",
   hasComplexMathType = false,
   onSwitchToAi = null,
   switchingToAi = false,
@@ -375,6 +379,9 @@ export function ImportedQuestionsEditor({
   const [activePasteIdx, setActivePasteIdx] = useState(null);
   const [uploadingIdx, setUploadingIdx] = useState(null);
   const [cropTargetIdx, setCropTargetIdx] = useState(null);
+  const [solvingAi, setSolvingAi] = useState(false);
+  const [solvingIdx, setSolvingIdx] = useState(null);
+  const [solveProgress, setSolveProgress] = useState(null);
   const [openPassageMap, setOpenPassageMap] = useState({});
   const [openImageMap, setOpenImageMap] = useState({});
   const [openExpMap, setOpenExpMap] = useState({});
@@ -515,6 +522,43 @@ export function ImportedQuestionsEditor({
     return () => window.removeEventListener("paste", onWindowPaste);
   }, [activePasteIdx, onUploadImage, questions]);
 
+  const handleSolveWithAI = async (targetIndices = null) => {
+    if (solvingAi || switchingToAi) return;
+    setSolvingAi(true);
+    setSolvingIdx(Array.isArray(targetIndices) && targetIndices.length === 1 ? targetIndices[0] : null);
+    setSolveProgress({
+      percent: 8,
+      message:
+        Array.isArray(targetIndices) && targetIndices.length === 1
+          ? `AI đang giải câu ${targetIndices[0] + 1}…`
+          : `AI đang giải ${missingCount} câu chưa có đáp án…`
+    });
+    try {
+      const result = await solveQuestionsWithAI(questions, {
+        indices: targetIndices,
+        subject,
+        gradeLevel,
+        onProgress: (info) => setSolveProgress(info)
+      });
+      onChange(result.questions);
+      if (result.solvedCount > 0) {
+        toast.success(
+          `AI đã giải ${result.solvedCount} câu hỏi kèm lời giải. Rà soát lại đáp án trước khi lưu.`
+        );
+      } else {
+        toast.info("Không có câu hỏi nào được bổ sung đáp án mới.");
+      }
+    } catch (err) {
+      toast.error(
+        err?.message || "Không thể giải đáp án bằng AI lúc này. Kiểm tra kết nối và thử lại."
+      );
+    } finally {
+      setSolvingAi(false);
+      setSolvingIdx(null);
+      setSolveProgress(null);
+    }
+  };
+
   const handleRequestClear = async () => {
     if (!onClear) return;
     if (questions.length > 0) {
@@ -561,6 +605,21 @@ export function ImportedQuestionsEditor({
         </div>
 
         <div className="row-wrap">
+          {missingCount > 0 ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={solvingAi || switchingToAi}
+              aria-busy={solvingAi ? "true" : undefined}
+              onClick={() => handleSolveWithAI(null)}
+            >
+              <span>
+                {solvingAi && solvingIdx === null
+                  ? "AI đang giải đáp án…"
+                  : `Giải đáp án bằng AI (${missingCount} câu)`}
+              </span>
+            </button>
+          ) : null}
           {checkCount > 0 || filterMode === "missing" ? (
             <div className="segmented" role="group" aria-label="Lọc câu hỏi cần kiểm tra">
               <button
@@ -587,6 +646,20 @@ export function ImportedQuestionsEditor({
           ) : null}
         </div>
       </div>
+
+      {solvingAi && solveProgress ? (
+        <div className="upload-zone-alert" role="status" aria-live="polite">
+          <div className="stack-xs" style={{ width: "100%" }}>
+            <span className="page-sub">{solveProgress.message}</span>
+            <div className="analytics-progress-track">
+              <div
+                className="analytics-progress-fill"
+                style={{ width: `${solveProgress.percent || 10}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {hasComplexMathType && sourceFile && onSwitchToAi ? (
         <div className="upload-zone-alert" role="status">
@@ -655,11 +728,30 @@ export function ImportedQuestionsEditor({
                   {q.needsMathCheck ? (
                     <span className="tag tag-warning">Cần kiểm tra lại công thức</span>
                   ) : null}
-                  <span className={`tag ${needsAttention ? "tag-warning" : "tag-success"}`}>
+                  <span
+                    className={`tag ${
+                      needsAttention
+                        ? "tag-warning"
+                        : q.answerSource === "ai_solved"
+                          ? "tag-accent"
+                          : "tag-success"
+                    }`}
+                  >
                     {isInvalidSa ? "Nhập đáp số Phần III (tối đa 4 ký tự)" : sourceLabel}
                   </span>
                 </div>
                 <div className="row-wrap">
+                  {needsAttention ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={solvingAi || switchingToAi}
+                      aria-label={`Giải câu ${idx + 1} bằng AI`}
+                      onClick={() => handleSolveWithAI([idx])}
+                    >
+                      {solvingAi && solvingIdx === idx ? "Đang giải…" : "Giải câu này bằng AI"}
+                    </button>
+                  ) : null}
                   {!hasPassage && !openPassageMap[idx] ? (
                     <button
                       type="button"
@@ -1231,6 +1323,8 @@ export function ExamFileImportModal({
             onChange={onChangeQuestions}
             fileName={fileName}
             sourceFile={sourceFile}
+            subject={destinationSubject}
+            gradeLevel={gradeLevel}
             hasComplexMathType={hasComplexMathType}
             onSwitchToAi={onSwitchToAi}
             switchingToAi={switchingToAi}

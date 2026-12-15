@@ -1997,6 +1997,8 @@ export function TeacherPanel({ token, me, refresh }) {
               onChange={setImportedQuestions}
               fileName={importedFileName}
               sourceFile={importedSourceFile}
+              subject={form.subject}
+              gradeLevel={form.grade_level}
               hasComplexMathType={importedComplexMathPdf}
               onSwitchToAi={(f) => handleExamFileSelected(f, true)}
               switchingToAi={parsingMode === "ai"}
