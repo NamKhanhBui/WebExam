@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { LogOutIcon, MenuIcon, XIcon } from "../components/Icons";
 import { useAuth } from "../context/AuthContext";
@@ -26,8 +26,44 @@ export function PortalShell({
   const { brand } = useBrand();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
+  const [railTooltip, setRailTooltip] = useState(null);
+  const tooltipTimerRef = useRef(null);
   const location = useLocation();
   const navigate = useNavigate();
+
+  const clearTooltipTimer = useCallback(() => {
+    if (tooltipTimerRef.current) {
+      clearTimeout(tooltipTimerRef.current);
+      tooltipTimerRef.current = null;
+    }
+  }, []);
+
+  const showRailTooltip = useCallback(
+    (label, targetEl, autoHideMs = 0) => {
+      if (!label || !targetEl) return;
+      clearTooltipTimer();
+      const rect = targetEl.getBoundingClientRect();
+      setRailTooltip({
+        label,
+        top: Math.round(rect.top + rect.height / 2),
+        left: Math.round(rect.right + 10)
+      });
+      if (autoHideMs > 0) {
+        tooltipTimerRef.current = setTimeout(() => {
+          setRailTooltip(null);
+          tooltipTimerRef.current = null;
+        }, autoHideMs);
+      }
+    },
+    [clearTooltipTimer]
+  );
+
+  const hideRailTooltip = useCallback(() => {
+    clearTooltipTimer();
+    setRailTooltip(null);
+  }, [clearTooltipTimer]);
+
+  useEffect(() => clearTooltipTimer, [clearTooltipTimer]);
 
   useEffect(() => {
     setLogoError(false);
@@ -115,8 +151,12 @@ export function PortalShell({
           <Link
             to={homePath}
             className="az-rail-logo"
-            title={brand.schoolName || portalName}
             aria-label={brand.schoolName || portalName}
+            onMouseEnter={(e) => showRailTooltip(brand.schoolName || portalName, e.currentTarget)}
+            onMouseLeave={hideRailTooltip}
+            onFocus={(e) => showRailTooltip(brand.schoolName || portalName, e.currentTarget)}
+            onBlur={hideRailTooltip}
+            onClick={(e) => showRailTooltip(brand.schoolName || portalName, e.currentTarget, 1500)}
           >
             {brand.logoUrl && !logoError ? (
               <img
@@ -155,8 +195,12 @@ export function PortalShell({
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                title={item.label}
                 aria-label={item.label}
+                onMouseEnter={(e) => showRailTooltip(item.label, e.currentTarget)}
+                onMouseLeave={hideRailTooltip}
+                onFocus={(e) => showRailTooltip(item.label, e.currentTarget)}
+                onBlur={hideRailTooltip}
+                onClick={(e) => showRailTooltip(item.label, e.currentTarget, 1500)}
                 className={({ isActive }) => {
                   const active = customActive !== null ? customActive : isActive;
                   return `az-rail-item ${active ? "is-active" : ""}`;
@@ -174,14 +218,27 @@ export function PortalShell({
             type="button"
             className="az-rail-item az-rail-logout"
             onClick={handleLogout}
-            title="Đăng xuất"
             aria-label="Đăng xuất"
+            onMouseEnter={(e) => showRailTooltip("Đăng xuất", e.currentTarget)}
+            onMouseLeave={hideRailTooltip}
+            onFocus={(e) => showRailTooltip("Đăng xuất", e.currentTarget)}
+            onBlur={hideRailTooltip}
           >
             <LogOutIcon size={20} />
             <span className="az-rail-label">Đăng xuất</span>
           </button>
         </div>
       </aside>
+
+      {railTooltip ? (
+        <div
+          className="az-rail-tooltip"
+          role="tooltip"
+          style={{ top: railTooltip.top, left: railTooltip.left }}
+        >
+          {railTooltip.label}
+        </div>
+      ) : null}
 
       {/* Rounded White Workspace Canvas */}
       <div className="az-canvas">
