@@ -55,6 +55,7 @@ import {
   extractPassageGroups,
   findPassageGroupForQuestion,
   resolveDisplayedPassageGroup,
+  resolveAutoSplitReading,
   clampSplitRatio,
   shuffleSectionQuestions
 } from "../utils/englishReadingLayout";
@@ -1158,6 +1159,7 @@ export function ExamTake({ token, examId, me, onClose }) {
   const [submittedResult, setSubmittedResult] = useState(null);
   const [reviewingSubmitted, setReviewingSubmitted] = useState(false);
   const [pinnedPassageId, setPinnedPassageId] = useState(null);
+  const [dismissedPassageId, setDismissedPassageId] = useState(null);
   const [selectedPassageId, setSelectedPassageId] = useState(null);
   const [activeQuestionId, setActiveQuestionId] = useState(null);
   const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);
@@ -1167,6 +1169,8 @@ export function ExamTake({ token, examId, me, onClose }) {
   const overlayRef = useRef(null);
   const splitContainerRef = useRef(null);
   const questionPaneRef = useRef(null);
+  const suppressObserverUntilRef = useRef(0);
+  const prevSplitActiveRef = useRef(false);
   const latestAnswers = useRef(answers);
   const latestTimeLeft = useRef(timeLeft);
   const latestViolations = useRef([]);
@@ -1246,20 +1250,32 @@ export function ExamTake({ token, examId, me, onClose }) {
   );
 
   const hasEnglishPassages = isEnglishReadingExam && passageGroups.length > 0;
-  // Chỉ chia màn hình 3 phần (Bài đọc | Làm bài | Phiếu trả lời) khi học sinh chủ động ghim một bài đọc.
-  // Khi ở các câu không phải bài đọc hoặc chưa ghim, giữ nguyên giao diện 2 phần (Làm bài | Phiếu trả lời).
-  const isSplitReadingActive = hasEnglishPassages && Boolean(pinnedPassageId);
+  // Tự động nhận diện: khi câu đang làm thuộc bài đọc -> chia 3 phần (Bài đọc | Làm bài | Phiếu trả lời).
+  // Khi không phải bài đọc (hoặc học sinh chủ động bấm Bỏ ghim cho bài đó) -> giữ giao diện 2 phần bình thường.
+  const effectiveActiveQuestionId =
+    activeQuestionId ?? currentSection?.items?.[0]?.id ?? null;
 
-  const displayedPassageGroup = useMemo(
+  const autoSplitState = useMemo(
     () =>
-      resolveDisplayedPassageGroup({
+      resolveAutoSplitReading({
+        hasEnglishPassages,
         groups: passageGroups,
+        activeQuestionId: effectiveActiveQuestionId,
         pinnedPassageId,
-        selectedPassageId,
-        activeQuestionId
+        dismissedPassageId
       }),
-    [passageGroups, pinnedPassageId, selectedPassageId, activeQuestionId]
+    [hasEnglishPassages, passageGroups, effectiveActiveQuestionId, pinnedPassageId, dismissedPassageId]
   );
+
+  const isSplitReadingActive = autoSplitState.isSplitActive;
+  const displayedPassageGroup =
+    autoSplitState.activeGroup ||
+    resolveDisplayedPassageGroup({
+      groups: passageGroups,
+      pinnedPassageId,
+      selectedPassageId,
+      activeQuestionId: effectiveActiveQuestionId
+    });
 
   const passageGroupByStartIndex = useMemo(() => {
     const map = new Map();
@@ -1267,18 +1283,33 @@ export function ExamTake({ token, examId, me, onClose }) {
     return map;
   }, [passageGroups]);
 
-  // Reset trạng thái bài đọc khi đổi phần thi
+  // Reset trạng thái bài đọc khi đổi phần thi hoặc tải xong đề mới
   useEffect(() => {
+    const firstId = currentSection?.items?.[0]?.id ?? null;
     setPinnedPassageId(null);
+    setDismissedPassageId(null);
     setSelectedPassageId(null);
-    setActiveQuestionId(null);
+    setActiveQuestionId(firstId);
     setMobilePassageOpen(false);
-  }, [sectionIdx, examId]);
+  }, [sectionIdx, examId, currentSection?.value, currentSection?.items?.length]);
 
-  // Đồng bộ bài đọc bên trái theo câu hỏi đang hiển thị trong khung nhìn bên phải
+  // Giữ đúng vị trí câu đang làm khi bố cục tự chuyển giữa 2 phần và 3 phần (chống nhảy cuộn)
   useEffect(() => {
-    if (!isSplitReadingActive || !examActive) return;
-    const rootEl = questionPaneRef.current;
+    if (prevSplitActiveRef.current === isSplitReadingActive) return;
+    prevSplitActiveRef.current = isSplitReadingActive;
+    suppressObserverUntilRef.current = Date.now() + 280;
+    if (!effectiveActiveQuestionId) return;
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`question-${effectiveActiveQuestionId}`)
+        ?.scrollIntoView({ behavior: "auto", block: "start" });
+    });
+  }, [isSplitReadingActive, effectiveActiveQuestionId]);
+
+  // Theo dõi câu hỏi đang nằm trong khung nhìn ở CẢ chế độ 2 phần và 3 phần để tự động bật/tắt khung bài đọc
+  useEffect(() => {
+    if (!hasEnglishPassages || !examActive) return;
+    const rootEl = isSplitReadingActive ? questionPaneRef.current : overlayRef.current;
     if (!rootEl || typeof IntersectionObserver === "undefined") return;
 
     const nodes = rootEl.querySelectorAll("[data-question-id]");
@@ -1286,6 +1317,7 @@ export function ExamTake({ token, examId, me, onClose }) {
 
     const observer = new IntersectionObserver(
       (entries) => {
+        if (Date.now() < suppressObserverUntilRef.current) return;
         const visible = entries
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
@@ -1294,8 +1326,10 @@ export function ExamTake({ token, examId, me, onClose }) {
         if (!rawId) return;
         const matched = (currentSection?.items || []).find((item) => String(item.id) === rawId);
         if (!matched) return;
-        if (findPassageGroupForQuestion(passageGroups, matched.id)) {
-          setActiveQuestionId(matched.id);
+        setActiveQuestionId((prev) => (prev === matched.id ? prev : matched.id));
+        const grp = findPassageGroupForQuestion(passageGroups, matched.id);
+        setPinnedPassageId((prev) => (prev && grp && prev === grp.id ? prev : null));
+        if (grp) {
           setSelectedPassageId(null);
         }
       },
@@ -1308,7 +1342,7 @@ export function ExamTake({ token, examId, me, onClose }) {
 
     nodes.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [isSplitReadingActive, examActive, currentSection, passageGroups]);
+  }, [hasEnglishPassages, isSplitReadingActive, examActive, currentSection, passageGroups]);
 
   // Kéo thanh chia tỷ lệ giữa bài đọc (trái) và câu hỏi (giữa) trong bố cục 3 phần
   const handleStartSplitResize = useCallback((event) => {
@@ -1351,19 +1385,23 @@ export function ExamTake({ token, examId, me, onClose }) {
 
   const handlePinPassage = useCallback((group) => {
     if (!group) return;
+    setDismissedPassageId(null);
     setPinnedPassageId(group.id);
     setSelectedPassageId(group.id);
     setPaletteOpen(false);
   }, []);
 
   const handleUnpinPassage = useCallback(() => {
+    const currentId = displayedPassageGroup?.id || pinnedPassageId || null;
+    setDismissedPassageId(currentId);
     setPinnedPassageId(null);
     setSelectedPassageId(null);
     setMobilePassageOpen(false);
-  }, []);
+  }, [displayedPassageGroup?.id, pinnedPassageId]);
 
   const handleSelectPassageTab = useCallback((group) => {
     if (!group) return;
+    setDismissedPassageId(null);
     setPinnedPassageId(group.id);
     setSelectedPassageId(group.id);
   }, []);
@@ -1371,7 +1409,12 @@ export function ExamTake({ token, examId, me, onClose }) {
   const handleFocusQuestionContext = useCallback(
     (qId) => {
       setActiveQuestionId(qId);
-      if (findPassageGroupForQuestion(passageGroups, qId)) {
+      const grp = findPassageGroupForQuestion(passageGroups, qId);
+      if (grp) {
+        setSelectedPassageId(null);
+        setPinnedPassageId((prev) => (prev && prev === grp.id ? prev : null));
+      } else {
+        setPinnedPassageId(null);
         setSelectedPassageId(null);
       }
     },

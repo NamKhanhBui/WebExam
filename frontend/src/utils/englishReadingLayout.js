@@ -112,6 +112,45 @@ export function resolveDisplayedPassageGroup({
 }
 
 /**
+ * Tự động xác định trạng thái chia 3 màn hình (Bài đọc | Làm bài | Phiếu trả lời) hay 2 màn hình:
+ * - Khi học sinh đang ở câu thuộc một bài đọc -> tự động chia 3 phần với bài đọc đó.
+ * - Khi học sinh ở câu lẻ (không phải bài đọc) -> giữ 2 phần bình thường.
+ * - Nếu học sinh chủ động bấm "Bỏ ghim" cho bài đọc hiện tại (`dismissedPassageId`) -> tạm về 2 phần
+ *   cho bài đó cho tới khi bấm "Ghim bài đọc" lại hoặc chuyển sang bài đọc khác.
+ */
+export function resolveAutoSplitReading({
+  hasEnglishPassages = false,
+  groups = [],
+  activeQuestionId = null,
+  pinnedPassageId = null,
+  dismissedPassageId = null
+} = {}) {
+  if (!hasEnglishPassages || !Array.isArray(groups) || groups.length === 0) {
+    return { isSplitActive: false, activeGroup: null };
+  }
+
+  if (pinnedPassageId) {
+    const pinned = groups.find((g) => g.id === pinnedPassageId);
+    if (pinned) {
+      return { isSplitActive: true, activeGroup: pinned };
+    }
+  }
+
+  const activeGroup =
+    activeQuestionId != null ? findPassageGroupForQuestion(groups, activeQuestionId) : null;
+
+  if (!activeGroup) {
+    return { isSplitActive: false, activeGroup: null };
+  }
+
+  if (dismissedPassageId && dismissedPassageId === activeGroup.id) {
+    return { isSplitActive: false, activeGroup };
+  }
+
+  return { isSplitActive: true, activeGroup };
+}
+
+/**
  * Giới hạn tỷ lệ chiều rộng khung bài đọc trong khoảng an toàn [0.35, 0.65].
  */
 export function clampSplitRatio(ratio) {

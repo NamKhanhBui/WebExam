@@ -9,6 +9,7 @@ import {
   findPassageGroupForQuestion,
   resolveDisplayedPassageGroup,
   clampSplitRatio,
+  resolveAutoSplitReading,
   shuffleArray,
   shuffleQuestionsPreservingPassages,
   shuffleSectionQuestions
@@ -304,6 +305,69 @@ assert.equal(clampSplitRatio(NaN), DEFAULT_SPLIT_RATIO);
     saOrders.add(out.map((q) => q.id).join(","));
   }
   assert.ok(saOrders.size > 3, "Part III short_answer questions must shuffle");
+
+  // 8. Tự động nhận diện chia 3 phần khi đến bài đọc, giữ 2 phần khi ở câu không phải bài đọc
+  {
+    const autoGroups = extractPassageGroups([
+      { id: "a1", passage: null },
+      { id: "a2", passage: null },
+      { id: "r1", passage: "Reading passage 1..." },
+      { id: "r2", passage: "Reading passage 1..." },
+      { id: "r3", passage: "Reading passage 2..." },
+      { id: "r4", passage: "Reading passage 2..." }
+    ]);
+
+    // Câu lẻ không phải bài đọc -> giữ 2 phần
+    assert.deepEqual(
+      resolveAutoSplitReading({ hasEnglishPassages: true, groups: autoGroups, activeQuestionId: "a1" }),
+      { isSplitActive: false, activeGroup: null }
+    );
+
+    // Chuyển sang câu thuộc Bài đọc 1 -> tự động chia 3 phần với Bài đọc 1
+    const s1 = resolveAutoSplitReading({ hasEnglishPassages: true, groups: autoGroups, activeQuestionId: "r1" });
+    assert.equal(s1.isSplitActive, true);
+    assert.equal(s1.activeGroup?.id, "passage-0");
+
+    // Chuyển sang Bài đọc 2 -> tự động đổi sang Bài đọc 2 (vẫn 3 phần)
+    const s2 = resolveAutoSplitReading({ hasEnglishPassages: true, groups: autoGroups, activeQuestionId: "r3" });
+    assert.equal(s2.isSplitActive, true);
+    assert.equal(s2.activeGroup?.id, "passage-1");
+
+    // Quay lại câu lẻ -> tự động về 2 phần
+    const sBack = resolveAutoSplitReading({ hasEnglishPassages: true, groups: autoGroups, activeQuestionId: "a2" });
+    assert.equal(sBack.isSplitActive, false);
+    assert.equal(sBack.activeGroup, null);
+
+    // Học sinh chủ động bấm "Bỏ ghim" ở Bài đọc 1 -> tạm về 2 phần ở Bài đọc 1, nhưng sang Bài đọc 2 lại tự bật 3 phần
+    const sDismissed = resolveAutoSplitReading({
+      hasEnglishPassages: true,
+      groups: autoGroups,
+      activeQuestionId: "r2",
+      dismissedPassageId: "passage-0"
+    });
+    assert.equal(sDismissed.isSplitActive, false);
+    assert.equal(sDismissed.activeGroup?.id, "passage-0");
+
+    const sNextAfterDismiss = resolveAutoSplitReading({
+      hasEnglishPassages: true,
+      groups: autoGroups,
+      activeQuestionId: "r4",
+      dismissedPassageId: "passage-0"
+    });
+    assert.equal(sNextAfterDismiss.isSplitActive, true);
+    assert.equal(sNextAfterDismiss.activeGroup?.id, "passage-1");
+
+    // Ghim thủ công Bài đọc 1 -> mở 3 phần ngay cả khi dismissedPassageId đang đặt
+    const sManualPin = resolveAutoSplitReading({
+      hasEnglishPassages: true,
+      groups: autoGroups,
+      activeQuestionId: "r2",
+      pinnedPassageId: "passage-0",
+      dismissedPassageId: "passage-0"
+    });
+    assert.equal(sManualPin.isSplitActive, true);
+    assert.equal(sManualPin.activeGroup?.id, "passage-0");
+  }
 }
 
 console.log("PASS: englishReadingLayout.test.mjs (all assertions passed)");
