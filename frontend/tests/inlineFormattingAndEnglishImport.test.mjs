@@ -56,6 +56,25 @@ async function runTests() {
         ]
       }
     ]);
+
+    // Sửa lỗi thiếu dấu cách giữa "The word" và từ in đậm/gạch chân (VD: "The word**<u>fictitious</u>**", "The word**<u>it</u>**")
+    // nhưng vẫn giữ nguyên gạch chân chữ cái trong từ phát âm (VD: "c<u>a</u>t")
+    const glued = tokenizeInlineFormatting("The word**<u>fictitious</u>** in paragraph 2 mostly means ______.");
+    assert.deepEqual(glued, [
+      { type: "text", value: "The word " },
+      {
+        type: "bold",
+        children: [{ type: "underline", children: [{ type: "text", value: "fictitious" }] }]
+      },
+      { type: "text", value: " in paragraph 2 mostly means ______." }
+    ]);
+
+    const phonics = tokenizeInlineFormatting("c<u>a</u>t");
+    assert.deepEqual(phonics, [
+      { type: "text", value: "c" },
+      { type: "underline", children: [{ type: "text", value: "a" }] },
+      { type: "text", value: "t" }
+    ]);
     passed++;
   }
 

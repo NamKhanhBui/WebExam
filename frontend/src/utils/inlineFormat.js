@@ -157,9 +157,19 @@ function parseTokens(str, activeTypes) {
   return tokens;
 }
 
+// Tự động chèn dấu cách bị thiếu do lỗi gõ trong file Word gốc (VD: "The word**<u>fictitious</u>**" -> "The word **<u>fictitious</u>**")
+// Không ảnh hưởng tới câu phát âm gạch chân chữ cái trong từ (VD: "c<u>a</u>t")
+export function fixGluedStyledWordSpacing(input) {
+  if (!input) return "";
+  return String(input).replace(
+    /(\b(?:the\s+)?(?:word|phrase|term|pronoun|expression))(?=(?:\*\*|<u>)+[A-Za-z])/gi,
+    "$1 "
+  );
+}
+
 export function tokenizeInlineFormatting(input) {
   if (input === null || input === undefined) return [];
-  const str = String(input);
+  const str = fixGluedStyledWordSpacing(String(input));
   if (!str) return [];
   return parseTokens(str, new Set());
 }

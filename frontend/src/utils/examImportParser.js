@@ -122,7 +122,13 @@ export function preserveInlineStyleMarkers(input) {
     out += `${lead}${wrapped}${trail}`;
   }
 
-  return out.replace(/[ \t]+/g, " ").trim();
+  return out
+    .replace(
+      /(\b(?:the\s+)?(?:word|phrase|term|pronoun|expression))(?=(?:\*\*|<u>)+[A-Za-z])/gi,
+      "$1 "
+    )
+    .replace(/[ \t]+/g, " ")
+    .trim();
 }
 
 // Tách bỏ tiền tố "Question 6." / "Câu 1:" khỏi rawLine mà vẫn bảo toàn ⟦B⟧ / ⟦UL⟧ ở phần nội dung phía sau
