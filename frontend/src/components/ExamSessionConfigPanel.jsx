@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { useBrand } from "../context/BrandContext";
 import {
   normalizeTargetClasses,
   parseIsoTimestampMs
@@ -39,7 +38,6 @@ export function ExamSessionConfigPanel({
   disabled = false,
   idPrefix = "session"
 }) {
-  const { brand } = useBrand();
   const [extraClassInput, setExtraClassInput] = useState("");
 
   const cfg = {
@@ -56,8 +54,6 @@ export function ExamSessionConfigPanel({
       : "immediately"
   };
 
-  const brandClasses = normalizeTargetClasses(brand?.classList || []);
-  const allKnownClasses = Array.from(new Set([...brandClasses, ...cfg.target_classes]));
   const isAllClasses = cfg.target_classes.length === 0;
   const rangeError = getScheduleRangeError(cfg.start_at, cfg.end_at);
 
@@ -159,30 +155,28 @@ export function ExamSessionConfigPanel({
           >
             Tất cả lớp trong khối
           </button>
-          {allKnownClasses.map((cls) => {
-            const active = cfg.target_classes.includes(cls);
-            return (
-              <button
-                key={cls}
-                type="button"
-                className={`btn btn-sm ${active ? "btn-primary" : "btn-secondary"}`}
-                aria-pressed={active}
-                disabled={disabled}
-                onClick={() => toggleClass(cls)}
-              >
-                <span>{cls}</span>
-                {active ? <XIcon size={13} /> : null}
-              </button>
-            );
-          })}
+          {cfg.target_classes.map((cls) => (
+            <button
+              key={cls}
+              type="button"
+              className="btn btn-sm btn-primary"
+              aria-pressed="true"
+              disabled={disabled}
+              onClick={() => toggleClass(cls)}
+              title={`Bỏ chọn lớp ${cls}`}
+            >
+              <span>{cls}</span>
+              <XIcon size={13} />
+            </button>
+          ))}
         </div>
         <div className="row-wrap" style={{ marginTop: "6px" }}>
           <input
             id={`${idPrefix}-extra-classes`}
             type="text"
             className="field-input"
-            style={{ maxWidth: "260px" }}
-            placeholder="Ví dụ: 12A1, 12A2"
+            style={{ maxWidth: "280px" }}
+            placeholder="Nhập mã lớp (cách nhau bằng dấu phẩy)"
             aria-label="Nhập thêm mã lớp giao đề"
             value={extraClassInput}
             disabled={disabled}
