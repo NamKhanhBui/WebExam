@@ -15,7 +15,8 @@ import {
   isTimeoutOrOverloadError,
   splitFailedBatch,
   formatCompactPageSpec,
-  buildPartialStopInfo
+  buildPartialStopInfo,
+  stripVariationMarkdownTable
 } from "../src/utils/pdfAiChunking.js";
 import { repairJsonEscapedLatex } from "../api/_latexRepair.js";
 
@@ -406,7 +407,39 @@ function runTests() {
   assert.equal(userAbortedPartial.resumeRange, "5-8");
   assert.ok(userAbortedPartial.message.includes("chủ động dừng"));
 
-  console.log("pdfAiChunking.test.mjs: 15 test suites passed.");
+  // Suite 16: Loại bỏ bảng biến thiên Markdown bị AI sinh thừa khi đã cắt ảnh bảng biến thiên gốc,
+  // nhưng vẫn giữ nguyên bảng số liệu thống kê hợp lệ
+  const bbtMarkdown = [
+    "Cho hàm số $y = f(x)$ có bảng biến thiên như sau:",
+    "| $x$ | $-\\infty$ | $1$ | $3$ | $+\\infty$ |",
+    "| --- | --- | --- | --- | --- |",
+    "| $y'$ | | $-$ | $0$ | $+$ |",
+    "| $y$ | $+\\infty$ | $\\searrow$ | $-9$ | $\\nearrow$ |",
+    "",
+    "Hàm số đã cho nghịch biến trên khoảng nào dưới đây?"
+  ].join("\n");
+  const strippedBbt = stripVariationMarkdownTable(bbtMarkdown, {
+    hasFigure: true,
+    imageNote: "Bảng biến thiên"
+  });
+  assert.equal(
+    strippedBbt,
+    "Cho hàm số $y = f(x)$ có bảng biến thiên như sau:\n\nHàm số đã cho nghịch biến trên khoảng nào dưới đây?"
+  );
+
+  const statsTable = [
+    "Cho bảng tần số ghép nhóm sau:",
+    "| Nhóm | $[40;50)$ | $[50;60)$ | $[60;70)$ |",
+    "| --- | --- | --- | --- |",
+    "| Tần số | $5$ | $8$ | $7$ |",
+    "Tính số trung bình cộng."
+  ].join("\n");
+  assert.equal(
+    stripVariationMarkdownTable(statsTable, { hasFigure: false }),
+    statsTable
+  );
+
+  console.log("pdfAiChunking.test.mjs: 16 test suites passed.");
 }
 
 runTests();

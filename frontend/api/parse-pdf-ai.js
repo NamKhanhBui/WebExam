@@ -12,6 +12,7 @@ import {
 } from "./_firebaseAdmin.js";
 import { sanitizePromptFileName } from "./_mediaSecurityLogic.js";
 import { repairJsonEscapedLatex } from "./_latexRepair.js";
+import { stripVariationMarkdownTable } from "../src/utils/pdfAiChunking.js";
 import {
   AI_PARSER_RATE_LIMIT,
   hashScopedKey,
@@ -192,12 +193,13 @@ Quy tắc BẮT BUỘC:
    - Hình học & Giải tích: vectơ $\\overrightarrow{AB}$, độ dài $|\\overrightarrow{MA}+\\overrightarrow{MB}+\\overrightarrow{MC}|$, góc $\\widehat{ABC}$ hoặc $(\\overrightarrow{AD}, \\overrightarrow{GE})$, cung lượng giác $\\overset{\\frown}{AB}$, giới hạn một bên $\\lim_{x \\to 1^+}$, tích phân xác định $\\int_{a}^{b} f(x)\\,dx$.
    - Vật lí & Hóa học: đồng vị hạt nhân $^{235}_{92}\\text{U}$, phương trình phản ứng có điều kiện $\\xrightarrow{t^\\circ,\\,\\text{xt}}$.
    - Không bỏ sót công thức nào ở cả đề bài lẫn phương án A, B, C, D, a), b), c), d).
-3. Bảng số liệu & bảng tần số ghép nhóm (KHÔNG phải bảng biến thiên):
+3. Bảng số liệu & bảng tần số ghép nhóm (KHÔNG phải bảng biến thiên / bảng xét dấu):
    - Khi câu hỏi chứa bảng số liệu thống kê, bảng tần số ghép nhóm, bảng giá trị (nhiều dòng/cột chữ và số), BẮT BUỘC trích xuất thành bảng Markdown chuẩn ngay trong trường text (có dòng tiêu đề, dòng phân cách |---|---| và các dòng dữ liệu), giữ nguyên công thức KaTeX trong từng ô (VD: $| [40;50) | [50;60) | [60;70) |$).
    - Nếu trong ô bảng có dấu giá trị tuyệt đối, viết $\\lvert x \\rvert$ thay vì ký tự | để không phá cấu trúc cột bảng.
    - Với bảng số liệu thuần chữ/số đã trích thành Markdown table đầy đủ, KHÔNG cần cắt ảnh (đặt figure_box = null trừ khi câu hỏi còn kèm thêm hình vẽ/biểu đồ riêng).
+   - TUYỆT ĐỐI KHÔNG vẽ lại Bảng biến thiên (có hàng $x, y', y$ và mũi tên lên/xuống) hay Bảng xét dấu đạo hàm thành bảng Markdown trong trường text — thay vào đó chỉ giữ lời dẫn câu hỏi và trả figure_box bao trọn Bảng biến thiên gốc trong đề để hệ thống cắt ảnh gốc.
 4. Hình vẽ minh họa, đồ thị, biểu đồ cột & BẢNG BIẾN THIÊN:
-   - Khi câu hỏi có hình vẽ, đồ thị hàm số, BẢNG BIẾN THIÊN (có mũi tên lên/xuống), bảng xét dấu đạo hàm, biểu đồ cột, hình học không gian, hình phẳng, mạch điện hoặc sơ đồ: BẮT BUỘC trả tọa độ khung bao figure_box theo hệ quy chiếu chuẩn 0..1000: { page, ymin, xmin, ymax, xmax }.
+   - Khi câu hỏi có hình vẽ, đồ thị hàm số, BẢNG BIẾN THIÊN (có mũi tên lên/xuống), bảng xét dấu đạo hàm, biểu đồ cột, hình học không gian, hình phẳng, mạch điện hoặc sơ đồ: BẮT BUỘC trả tọa độ khung bao figure_box theo hệ quy chiếu chuẩn 0..1000: { page, ymin, xmin, ymax, xmax } để cắt trực tiếp hình/bảng biến thiên có sẵn trong đề, KHÔNG vẽ lại bằng Markdown hay ASCII art vào trường text.
    - Giá trị "page" BẮT BUỘC là số trang thực tế được ghi ở nhãn "--- TRANG N ---" ngay phía trên ảnh trang chứa hình vẽ đó (hoặc số trang 1-based của PDF).
    - Khung figure_box phải bao trọn toàn bộ hình vẽ/bảng biến thiên/biểu đồ gồm cả viền bảng, nhãn trục tọa độ ($Ox, Oy$), tiêu đề biểu đồ, tên đỉnh ($S, A, B, C, D...$), ký hiệu thông số, nhưng BẮT BUỘC đặt ymin và ymax nằm gọn trong khoảng trắng sát mép hình/viền bảng — TUYỆT ĐỐI KHÔNG chườm lên dòng đề bài phía trên (VD: "Cho hàm số... có bảng biến thiên như sau:") hay dòng câu hỏi / phương án phía dưới (VD: "Giá trị cực đại của hàm số là:").
    - ĐẶC BIỆT: Nếu câu hỏi có 4 hình vẽ/đồ thị nằm ở 4 phương án A, B, C, D (VD: "Hình vẽ nào dưới đây là đồ thị của hàm số..."), hãy đặt figure_box bao trọn CẢ 4 HÌNH kèm nhãn A., B., C., D. của chúng, và điền text cho 4 options lần lượt là "Hình A", "Hình B", "Hình C", "Hình D".
@@ -527,10 +529,16 @@ export default async function handler(req, res) {
               : detected && options.some((o) => o.is_correct);
 
         const qNumRaw = Math.floor(Number(q.question_number));
-        const cleanText = repairJsonEscapedLatex(String(q.text || ""))
+        const figureBox = sanitizeFigureBox(q.figure_box, allowedPages);
+        const imageNote = q.image_note ? String(q.image_note).trim() : null;
+        const cleanTextRaw = repairJsonEscapedLatex(String(q.text || ""))
           .trim()
           .replace(/^(?:(?:Câu|Cau|Question|Bài|Bai)\s+\d+\s*(?:[:.)\-–—]+|\s+(?=[A-ZÀ-Ỹ])))\s*/i, "")
           .trim();
+        const cleanText = stripVariationMarkdownTable(cleanTextRaw, {
+          hasFigure: Boolean(figureBox),
+          imageNote: imageNote || ""
+        });
         return {
           question_type: qType,
           question_number: Number.isFinite(qNumRaw) && qNumRaw >= 1 ? qNumRaw : null,
@@ -540,9 +548,9 @@ export default async function handler(req, res) {
           options,
           short_answer: shortAns,
           explanation: q.explanation ? repairJsonEscapedLatex(String(q.explanation)).trim() : null,
-          image_note: q.image_note ? String(q.image_note).trim() : null,
-          imageNote: q.image_note ? String(q.image_note).trim() : null,
-          figure_box: sanitizeFigureBox(q.figure_box, allowedPages),
+          image_note: imageNote,
+          imageNote,
+          figure_box: figureBox,
           answerDetected: finalDetected,
           answerSource: finalDetected ? "ai" : "missing"
         };

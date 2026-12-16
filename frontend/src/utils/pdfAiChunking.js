@@ -245,6 +245,76 @@ export function stripLeadingQuestionPrefix(rawText) {
 }
 
 /**
+ * Loại bỏ bảng Markdown vẽ lại Bảng biến thiên / Bảng xét dấu bị AI sinh thừa vào trường `text`
+ * khi câu hỏi đã (hoặc sẽ) dùng ảnh Bảng biến thiên cắt trực tiếp từ đề gốc.
+ * Giữ nguyên 100% các bảng số liệu thống kê / bảng tần số ghép nhóm hợp lệ.
+ */
+export function stripVariationMarkdownTable(rawText, { hasFigure = false, imageNote = "" } = {}) {
+  const text = String(rawText ?? "");
+  if (!text.includes("|")) return text;
+
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const isTableLine = (line) => {
+    const t = line.trim();
+    return t.startsWith("|") && t.endsWith("|") && t.length >= 3;
+  };
+  const isDividerLine = (line) => {
+    const cells = line
+      .trim()
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((c) => c.trim());
+    return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+  };
+
+  const mentionsVariation = /bảng\s+(?:biến\s+thiên|xét\s+dấu)/i.test(`${text}\n${imageNote || ""}`);
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    if (isTableLine(lines[i]) && i + 1 < lines.length && isTableLine(lines[i + 1]) && isDividerLine(lines[i + 1])) {
+      const start = i;
+      i += 2;
+      while (i < lines.length && isTableLine(lines[i])) {
+        i += 1;
+      }
+      const blockLines = lines.slice(start, i);
+      const blockText = blockLines.join("\n");
+      const firstCells = blockLines
+        .filter((_, idx) => idx !== 1)
+        .map((ln) =>
+          ln
+            .trim()
+            .replace(/^\|/, "")
+            .split("|")[0]
+            .replace(/\$/g, "")
+            .trim()
+        );
+
+      const hasArrows = /\\(?:searrow|nearrow|downarrow|uparrow)|[↘↗↓↑]/.test(blockText);
+      const hasXRow = firstCells.some((c) => /^x$/i.test(c));
+      const hasDerivativeRow = firstCells.some((c) => /^(?:y'|[fgh]'\s*\(x\))$/i.test(c));
+      const isVariationTable = hasArrows || (hasXRow && hasDerivativeRow);
+
+      if (isVariationTable && (hasFigure || mentionsVariation)) {
+        continue;
+      }
+      out.push(...blockLines);
+      continue;
+    }
+
+    out.push(lines[i]);
+    i += 1;
+  }
+
+  return out
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
  * Chuẩn hóa mã đáp án Phần I (VD: "Chọn C.", "B", "d)" -> "C", "B", "D").
  */
 export function normalizeMcAnswerCode(raw) {
