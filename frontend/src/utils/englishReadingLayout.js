@@ -176,3 +176,24 @@ export function shuffleQuestionsPreservingPassages(items = [], rng = Math.random
 
   return shuffledBlocks.flatMap((block) => block.items);
 }
+
+/**
+ * Đảo câu hỏi và các phương án / ý nhỏ trong cùng một phần thi (áp dụng cho cả đề thi và đề luyện tập):
+ * - Phần I (multiple_choice): đảo câu (giữ liền khối bài đọc nếu có) + đảo 4 phương án A, B, C, D.
+ * - Phần II (true_false): đảo câu + đảo thứ tự 4 ý Đúng/Sai a, b, c, d.
+ * - Phần III (short_answer): đảo thứ tự các câu trả lời ngắn.
+ */
+export function shuffleSectionQuestions(
+  filteredQuestions = [],
+  questionType = "multiple_choice",
+  rng = Math.random
+) {
+  const ordered = shuffleQuestionsPreservingPassages(filteredQuestions, rng);
+  if (questionType === "multiple_choice" || questionType === "true_false") {
+    return ordered.map((q) => ({
+      ...q,
+      options: shuffleArray(q.options || [], rng)
+    }));
+  }
+  return ordered;
+}

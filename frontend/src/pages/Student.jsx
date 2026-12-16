@@ -56,8 +56,7 @@ import {
   findPassageGroupForQuestion,
   resolveDisplayedPassageGroup,
   clampSplitRatio,
-  shuffleArray,
-  shuffleQuestionsPreservingPassages
+  shuffleSectionQuestions
 } from "../utils/englishReadingLayout";
 import {
   useExamProctor,
@@ -1101,13 +1100,14 @@ function TrueFalseSheet({ question, value, onChange, disabled = false }) {
   };
   return (
     <div className="tf-list" role="group" aria-label="Chọn Đúng hoặc Sai cho từng ý">
-      {(question.options || []).map((o) => {
+      {(question.options || []).map((o, idx) => {
         const cur = map[o.code];
+        const displayCode = String.fromCharCode(97 + idx);
         return (
           <div key={o.id || o.code} className="tf-row">
             <div className="tf-statement">
               <span className="option-keycap" aria-hidden="true">
-                {o.code}
+                {displayCode}
               </span>
               <span className="option-text">
                 <MathText text={o.text} />
@@ -1118,7 +1118,7 @@ function TrueFalseSheet({ question, value, onChange, disabled = false }) {
                 type="button"
                 className={`tf-choice ${cur === true ? "is-true-selected" : ""}`}
                 aria-pressed={cur === true}
-                aria-label={`Ý ${o.code}: Đúng`}
+                aria-label={`Ý ${displayCode}: Đúng`}
                 disabled={disabled}
                 onClick={() => setOne(o.code, true)}
               >
@@ -1128,7 +1128,7 @@ function TrueFalseSheet({ question, value, onChange, disabled = false }) {
                 type="button"
                 className={`tf-choice ${cur === false ? "is-false-selected" : ""}`}
                 aria-pressed={cur === false}
-                aria-label={`Ý ${o.code}: Sai`}
+                aria-label={`Ý ${displayCode}: Sai`}
                 disabled={disabled}
                 onClick={() => setOne(o.code, false)}
               >
@@ -1447,11 +1447,9 @@ export function ExamTake({ token, examId, me, onClose }) {
       const all = r.questions || [];
       const sections = QUESTION_TYPES.map((t) => {
         const filtered = all.filter((q) => (q.question_type || "multiple_choice") === t.value);
-        // Đảo thứ tự các bài/khối câu hỏi và đảo các câu trong CÙNG 1 bài đọc (không trộn chéo giữa các bài đọc)
-        const ordered = shuffleQuestionsPreservingPassages(filtered);
-        const items = ordered.map((q) =>
-          t.value === "multiple_choice" ? { ...q, options: shuffleArray(q.options || []) } : q
-        );
+        // Đảo câu hỏi & các ý nhỏ trong cùng phần thi (Phần I: câu + A/B/C/D; Phần II: câu + ý a/b/c/d; Phần III: câu)
+        // Với đề có bài đọc (như Tiếng Anh), các câu chỉ đảo trong CÙNG 1 bài đọc.
+        const items = shuffleSectionQuestions(filtered, t.value);
         return { ...t, items };
       }).filter((s) => s.items.length > 0);
 

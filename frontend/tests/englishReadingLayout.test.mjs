@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { gradeQuestionsGdpt2018Server } from "../api/_examLogic.js";
 import {
   DEFAULT_SPLIT_RATIO,
   MIN_SPLIT_RATIO,
@@ -9,7 +10,8 @@ import {
   resolveDisplayedPassageGroup,
   clampSplitRatio,
   shuffleArray,
-  shuffleQuestionsPreservingPassages
+  shuffleQuestionsPreservingPassages,
+  shuffleSectionQuestions
 } from "../src/utils/englishReadingLayout.js";
 
 // 1. Nhận diện đúng môn Tiếng Anh (chỉ kích hoạt cho môn Tiếng Anh)
@@ -114,7 +116,7 @@ assert.equal(clampSplitRatio(NaN), DEFAULT_SPLIT_RATIO);
 {
   // Bộ sinh số giả ngẫu nhiên xác định (deterministic PRNG) để test ổn định 100%
   function makeRng(seed) {
-    let s = seed >>> 0;
+    let s = (seed * 2654435761) >>> 0;
     return () => {
       s = (s * 1664525 + 1013904223) >>> 0;
       return s / 4294967296;
@@ -222,6 +224,86 @@ assert.equal(clampSplitRatio(NaN), DEFAULT_SPLIT_RATIO);
   const shuffledOpts = shuffleArray(opts, makeRng(42));
   assert.deepEqual(opts, ["A", "B", "C", "D"]);
   assert.deepEqual([...shuffledOpts].sort(), ["A", "B", "C", "D"]);
+
+  // 7. Đảo đầy đủ cả 3 phần GDPT 2018 (Phần I: đảo câu + 4 phương án; Phần II: đảo câu + 4 ý a/b/c/d; Phần III: đảo câu)
+  // và kiểm chứng chấm điểm chính xác 100% sau khi đảo ý Đúng/Sai
+  const tfQuestions = [
+    {
+      id: "tf1",
+      question_type: "true_false",
+      text: "Cho hàm số f(x) = x^2.",
+      options: [
+        { id: "tf1_a", code: "a", text: "f(0) = 0", is_correct: true },
+        { id: "tf1_b", code: "b", text: "f(1) = 2", is_correct: false },
+        { id: "tf1_c", code: "c", text: "f(-1) = 1", is_correct: true },
+        { id: "tf1_d", code: "d", text: "f(2) = 5", is_correct: false }
+      ]
+    },
+    {
+      id: "tf2",
+      question_type: "true_false",
+      text: "Cho hàm số g(x) = 2x + 1.",
+      options: [
+        { id: "tf2_a", code: "a", text: "g(0) = 1", is_correct: true },
+        { id: "tf2_b", code: "b", text: "g(1) = 3", is_correct: true },
+        { id: "tf2_c", code: "c", text: "g(-1) = 0", is_correct: false },
+        { id: "tf2_d", code: "d", text: "g(2) = 4", is_correct: false }
+      ]
+    },
+    {
+      id: "tf3",
+      question_type: "true_false",
+      text: "Cho hàm số h(x) = x - 3.",
+      options: [
+        { id: "tf3_a", code: "a", text: "h(3) = 0", is_correct: true },
+        { id: "tf3_b", code: "b", text: "h(0) = -3", is_correct: true },
+        { id: "tf3_c", code: "c", text: "h(1) = 2", is_correct: false },
+        { id: "tf3_d", code: "d", text: "h(4) = 1", is_correct: true }
+      ]
+    }
+  ];
+
+  const tfQuestionOrders = new Set();
+  const tf1StmtOrders = new Set();
+  for (let seed = 1; seed <= 25; seed++) {
+    const shuffledTf = shuffleSectionQuestions(tfQuestions, "true_false", makeRng(seed));
+    assert.equal(shuffledTf.length, 3);
+    tfQuestionOrders.add(shuffledTf.map((q) => q.id).join(","));
+
+    const tf1 = shuffledTf.find((q) => q.id === "tf1");
+    assert.ok(tf1);
+    assert.deepEqual(tf1.options.map((o) => o.code).sort(), ["a", "b", "c", "d"]);
+    tf1StmtOrders.add(tf1.options.map((o) => o.code).join(","));
+
+    // Giả lập học sinh trả lời đúng từng ý dựa theo o.code gốc (giống TrueFalseSheet)
+    const studentAnswers = {};
+    for (const q of shuffledTf) {
+      studentAnswers[q.id] = {};
+      for (const opt of q.options) {
+        studentAnswers[q.id][opt.code] = opt.is_correct;
+      }
+    }
+    const graded = gradeQuestionsGdpt2018Server(tfQuestions, studentAnswers);
+    assert.equal(graded.score, 10, `Seed ${seed}: shuffled true/false answers must grade 10/10`);
+    assert.equal(graded.raw_earned, 3, `Seed ${seed}: earned points must be 3/3`);
+  }
+  assert.ok(tfQuestionOrders.size > 2, "Part II true/false questions must shuffle");
+  assert.ok(tf1StmtOrders.size > 4, "Part II true/false sub-statements (a-d) must shuffle");
+
+  // Phần III Trả lời ngắn cũng đảo thứ tự câu
+  const saQuestions = [
+    { id: "sa1", question_type: "short_answer", text: "SA 1", options: [] },
+    { id: "sa2", question_type: "short_answer", text: "SA 2", options: [] },
+    { id: "sa3", question_type: "short_answer", text: "SA 3", options: [] },
+    { id: "sa4", question_type: "short_answer", text: "SA 4", options: [] }
+  ];
+  const saOrders = new Set();
+  for (let seed = 1; seed <= 20; seed++) {
+    const out = shuffleSectionQuestions(saQuestions, "short_answer", makeRng(seed));
+    assert.equal(out.length, 4);
+    saOrders.add(out.map((q) => q.id).join(","));
+  }
+  assert.ok(saOrders.size > 3, "Part III short_answer questions must shuffle");
 }
 
 console.log("PASS: englishReadingLayout.test.mjs (all assertions passed)");
