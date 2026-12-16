@@ -7,7 +7,9 @@ import {
   extractPassageGroups,
   findPassageGroupForQuestion,
   resolveDisplayedPassageGroup,
-  clampSplitRatio
+  clampSplitRatio,
+  shuffleArray,
+  shuffleQuestionsPreservingPassages
 } from "../src/utils/englishReadingLayout.js";
 
 // 1. Nhận diện đúng môn Tiếng Anh (chỉ kích hoạt cho môn Tiếng Anh)
@@ -107,5 +109,119 @@ assert.equal(clampSplitRatio(0.5), 0.5);
 assert.equal(clampSplitRatio(0.1), MIN_SPLIT_RATIO);
 assert.equal(clampSplitRatio(0.9), MAX_SPLIT_RATIO);
 assert.equal(clampSplitRatio(NaN), DEFAULT_SPLIT_RATIO);
+
+// 6. Đảo thứ tự bài đọc & câu hỏi trong đề Tiếng Anh (chỉ đảo câu hỏi trong CÙNG 1 bài đọc)
+{
+  // Bộ sinh số giả ngẫu nhiên xác định (deterministic PRNG) để test ổn định 100%
+  function makeRng(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  const engExamQuestions = [
+    // Khối câu lẻ (Sắp xếp câu)
+    { id: "s1", passage: null, text: "Arrange 1" },
+    { id: "s2", passage: "", text: "Arrange 2" },
+    { id: "s3", passage: null, text: "Arrange 3" },
+    { id: "s4", passage: null, text: "Arrange 4" },
+    // Bài đọc 1 (4 câu)
+    { id: "p1-1", passage: "Passage One: Australia social media ban...", text: "P1 Q1" },
+    { id: "p1-2", passage: "Passage One: Australia social media ban...", text: "P1 Q2" },
+    { id: "p1-3", passage: "  Passage One: Australia social media ban...  ", text: "P1 Q3" },
+    { id: "p1-4", passage: "Passage One: Australia social media ban...", text: "P1 Q4" },
+    // Bài đọc 2 (4 câu)
+    { id: "p2-1", passage: "Passage Two: Res nullius and American bison...", text: "P2 Q1" },
+    { id: "p2-2", passage: "Passage Two: Res nullius and American bison...", text: "P2 Q2" },
+    { id: "p2-3", passage: "Passage Two: Res nullius and American bison...", text: "P2 Q3" },
+    { id: "p2-4", passage: "Passage Two: Res nullius and American bison...", text: "P2 Q4" },
+    // Bài đọc 3 (3 câu)
+    { id: "p3-1", passage: "Passage Three: Parking regulations update...", text: "P3 Q1" },
+    { id: "p3-2", passage: "Passage Three: Parking regulations update...", text: "P3 Q2" },
+    { id: "p3-3", passage: "Passage Three: Parking regulations update...", text: "P3 Q3" }
+  ];
+
+  const originalIds = engExamQuestions.map((q) => q.id);
+  const blockOrdersSeen = new Set();
+  const p1OrdersSeen = new Set();
+  const standaloneOrdersSeen = new Set();
+
+  for (let seed = 1; seed <= 30; seed++) {
+    const shuffled = shuffleQuestionsPreservingPassages(engExamQuestions, makeRng(seed));
+
+    // Không làm thay đổi mảng gốc và giữ đủ toàn bộ câu hỏi
+    assert.deepEqual(engExamQuestions.map((q) => q.id), originalIds);
+    assert.equal(shuffled.length, engExamQuestions.length);
+    assert.deepEqual(
+      shuffled.map((q) => q.id).sort(),
+      [...originalIds].sort()
+    );
+
+    // Sau khi đảo, extractPassageGroups PHẢI gom đúng 3 bài đọc liền mạch (không bị xé lẻ hay trộn chéo)
+    const shuffledGroups = extractPassageGroups(shuffled);
+    assert.equal(shuffledGroups.length, 3, `Seed ${seed}: must still have exactly 3 contiguous passage groups`);
+
+    // Kiểm tra từng bài đọc chỉ chứa đúng tập câu hỏi của bài đọc đó
+    for (const grp of shuffledGroups) {
+      if (grp.text.startsWith("Passage One:")) {
+        assert.deepEqual([...grp.questionIds].sort(), ["p1-1", "p1-2", "p1-3", "p1-4"]);
+        p1OrdersSeen.add(grp.questionIds.join(","));
+      } else if (grp.text.startsWith("Passage Two:")) {
+        assert.deepEqual([...grp.questionIds].sort(), ["p2-1", "p2-2", "p2-3", "p2-4"]);
+      } else if (grp.text.startsWith("Passage Three:")) {
+        assert.deepEqual([...grp.questionIds].sort(), ["p3-1", "p3-2", "p3-3"]);
+      } else {
+        assert.fail(`Unexpected passage group: ${grp.text}`);
+      }
+    }
+
+    // Kiểm tra các câu lẻ không có bài đọc vẫn nằm liền nhau thành 1 khối và có đảo thứ tự
+    const standaloneIndices = shuffled
+      .map((q, idx) => (!q.passage || !String(q.passage).trim() ? idx : -1))
+      .filter((idx) => idx !== -1);
+    assert.equal(standaloneIndices.length, 4);
+    assert.equal(
+      standaloneIndices[standaloneIndices.length - 1] - standaloneIndices[0],
+      3,
+      `Seed ${seed}: standalone block must remain contiguous`
+    );
+    standaloneOrdersSeen.add(standaloneIndices.map((idx) => shuffled[idx].id).join(","));
+
+    // Ghi nhận thứ tự các bài (block order)
+    const blockSignature = shuffledGroups.map((g) => g.text.slice(0, 12)).join("|") + `@s${standaloneIndices[0]}`;
+    blockOrdersSeen.add(blockSignature);
+  }
+
+  // Xác nhận thực sự có đảo: thứ tự các bài thay đổi, thứ tự câu trong Bài đọc 1 thay đổi, thứ tự câu lẻ thay đổi
+  assert.ok(blockOrdersSeen.size > 5, `Expected multiple block orders, got ${blockOrdersSeen.size}`);
+  assert.ok(p1OrdersSeen.size > 5, `Expected multiple internal orders within Passage 1, got ${p1OrdersSeen.size}`);
+  assert.ok(standaloneOrdersSeen.size > 5, `Expected multiple internal orders within standalone questions, got ${standaloneOrdersSeen.size}`);
+
+  // Đề không có bài đọc (như Toán/Lý/Hóa) vẫn đảo bình thường toàn bộ câu
+  const mathQuestions = [
+    { id: "m1", passage: null },
+    { id: "m2", passage: null },
+    { id: "m3", passage: null },
+    { id: "m4", passage: null },
+    { id: "m5", passage: null }
+  ];
+  const mathOrders = new Set();
+  for (let seed = 1; seed <= 15; seed++) {
+    const out = shuffleQuestionsPreservingPassages(mathQuestions, makeRng(seed));
+    assert.equal(out.length, 5);
+    mathOrders.add(out.map((q) => q.id).join(","));
+  }
+  assert.ok(mathOrders.size > 3, "Non-passage exam should shuffle freely");
+
+  // Biên: mảng rỗng & 1 câu & shuffleArray không mutate mảng gốc
+  assert.deepEqual(shuffleQuestionsPreservingPassages([]), []);
+  assert.deepEqual(shuffleQuestionsPreservingPassages([{ id: "only" }]), [{ id: "only" }]);
+  const opts = ["A", "B", "C", "D"];
+  const shuffledOpts = shuffleArray(opts, makeRng(42));
+  assert.deepEqual(opts, ["A", "B", "C", "D"]);
+  assert.deepEqual([...shuffledOpts].sort(), ["A", "B", "C", "D"]);
+}
 
 console.log("PASS: englishReadingLayout.test.mjs (all assertions passed)");

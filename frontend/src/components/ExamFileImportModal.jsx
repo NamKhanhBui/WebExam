@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { MathText } from "./MathText";
+import { RichTextToolbar } from "./RichTextToolbar";
+import { hasRichFormatting } from "../utils/inlineFormat";
 import { QuestionMedia } from "./QuestionMedia";
 import { useFeedback } from "./Feedback";
 import { FigureRegionCropModal } from "./FigureRegionCropModal";
@@ -840,21 +842,37 @@ export function ImportedQuestionsEditor({
                     <label className="field-label" htmlFor={`imp-q-passage-${idx}`}>
                       Đoạn văn / Ngữ liệu đọc hiểu
                     </label>
-                    {!hasPassage ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() =>
-                          setOpenPassageMap((prev) => {
-                            const next = { ...prev };
-                            delete next[idx];
-                            return next;
-                          })
-                        }
-                      >
-                        Ẩn
-                      </button>
-                    ) : null}
+                    <div className="row-wrap">
+                      <RichTextToolbar
+                        targetId={`imp-q-passage-${idx}`}
+                        ariaLabel="Định dạng chữ đoạn văn"
+                        onApply={(nextVal) => {
+                          const oldVal = q.passage;
+                          onChange(
+                            questions.map((item, k) =>
+                              k === idx || (oldVal && item.passage === oldVal)
+                                ? { ...item, passage: nextVal }
+                                : item
+                            )
+                          );
+                        }}
+                      />
+                      {!hasPassage ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            setOpenPassageMap((prev) => {
+                              const next = { ...prev };
+                              delete next[idx];
+                              return next;
+                            })
+                          }
+                        >
+                          Ẩn
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <textarea
                     id={`imp-q-passage-${idx}`}
@@ -875,15 +893,30 @@ export function ImportedQuestionsEditor({
                     }}
                   />
                   <span className="field-help">
-                    Nội dung chỉnh sửa được áp dụng đồng thời cho các câu dùng chung đoạn văn này.
+                    Nội dung chỉnh sửa được áp dụng đồng thời cho các câu dùng chung đoạn văn này. Bôi đen chữ rồi bấm B / U / B+U để in đậm hoặc gạch chân từ cần hỏi.
                   </span>
+                  {hasRichFormatting(q.passage) ? (
+                    <div className="math-preview-box">
+                      <span className="page-sub">Xem trước đoạn văn:</span>
+                      <MathText text={q.passage} />
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
               <div className="field">
-                <label className="sr-only" htmlFor={`imp-q-text-${idx}`}>
-                  Nội dung câu {idx + 1}
-                </label>
+                <div className="auth-row">
+                  <label className="field-label" htmlFor={`imp-q-text-${idx}`}>
+                    Nội dung câu {idx + 1}
+                  </label>
+                  <RichTextToolbar
+                    targetId={`imp-q-text-${idx}`}
+                    ariaLabel={`Định dạng chữ câu ${idx + 1}`}
+                    onApply={(nextVal) =>
+                      updateAt(idx, (cur) => ({ ...cur, text: nextVal }))
+                    }
+                  />
+                </div>
                 <textarea
                   id={`imp-q-text-${idx}`}
                   className="field-textarea"
@@ -892,7 +925,7 @@ export function ImportedQuestionsEditor({
                     updateAt(idx, (cur) => ({ ...cur, text: e.target.value }))
                   }
                 />
-                {/[$\\]|\n\|/.test(q.text || "") ? (
+                {hasRichFormatting(q.text) ? (
                   <div className="math-preview-box">
                     <MathText text={q.text} />
                   </div>

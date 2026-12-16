@@ -119,3 +119,60 @@ export function clampSplitRatio(ratio) {
   if (!Number.isFinite(num)) return DEFAULT_SPLIT_RATIO;
   return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, num));
 }
+
+/**
+ * Đảo ngẫu nhiên một mảng bằng thuật toán Fisher-Yates (không làm thay đổi mảng gốc).
+ */
+export function shuffleArray(items = [], rng = Math.random) {
+  const arr = Array.isArray(items) ? [...items] : [];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Đảo thứ tự câu hỏi theo từng khối bài:
+ * - Các câu hỏi dùng chung 1 đoạn văn (`passage`) luôn đi liền nhau thành 1 khối bài đọc
+ *   và CHỈ đảo thứ tự câu hỏi trong CÙNG bài đọc đó (không trộn chéo giữa các bài đọc khác nhau).
+ * - Các câu hỏi lẻ không có đoạn văn (VD: sắp xếp câu, ngữ pháp...) đứng liền nhau thành khối
+ *   và được đảo thứ tự câu bên trong khối.
+ * - Thứ tự các bài đọc và khối câu lẻ cũng được đảo ngẫu nhiên giữa các lượt làm bài.
+ */
+export function shuffleQuestionsPreservingPassages(items = [], rng = Math.random) {
+  if (!Array.isArray(items) || items.length <= 1) {
+    return Array.isArray(items) ? [...items] : [];
+  }
+
+  const blocks = [];
+  const passageBlockMap = new Map();
+  let currentStandaloneBlock = null;
+
+  for (const q of items) {
+    const passageText = String(q?.passage || "").trim();
+    if (passageText) {
+      currentStandaloneBlock = null;
+      let block = passageBlockMap.get(passageText);
+      if (!block) {
+        block = { kind: "passage", passageText, items: [] };
+        passageBlockMap.set(passageText, block);
+        blocks.push(block);
+      }
+      block.items.push(q);
+    } else {
+      if (!currentStandaloneBlock) {
+        currentStandaloneBlock = { kind: "standalone", items: [] };
+        blocks.push(currentStandaloneBlock);
+      }
+      currentStandaloneBlock.items.push(q);
+    }
+  }
+
+  const shuffledBlocks = shuffleArray(blocks, rng).map((block) => ({
+    ...block,
+    items: shuffleArray(block.items, rng)
+  }));
+
+  return shuffledBlocks.flatMap((block) => block.items);
+}

@@ -210,7 +210,8 @@ Quy tắc BẮT BUỘC:
    - Với câu hỏi chưa có đáp án trên cùng trang (vì đáp án nằm ở trang cuối của tệp), đặt answer_detected = false trong questions (hệ thống sẽ tự ghép từ answer_key của các trang cuối).
    - Điền last_context là trạng thái ở cuối trang cuối cùng của lượt này ({ mode: "questions" | "answer_key", question_type, question_number }) để lượt kế tiếp biết ngữ cảnh nối tiếp nếu 1 câu (hoặc lời giải 1 câu Phần II) bị tách ngang sang trang sau.
 6. Đoạn văn đọc hiểu / bài điền từ (Reading Passage, Advertisement, Leaflet... trong môn Tiếng Anh / Ngữ văn):
-   - Nếu nhiều câu hỏi dùng chung 1 đoạn văn (VD: "Read the following passage... from 1 to 10"), BẮT BUỘC chép đầy đủ toàn bộ đoạn văn đó vào trường passage của TỪNG câu hỏi thuộc phạm vi đó để khi học sinh làm bài luôn nhìn thấy đoạn văn.`;
+   - Nếu nhiều câu hỏi dùng chung 1 đoạn văn (VD: "Read the following passage... from 1 to 10"), BẮT BUỘC chép đầy đủ toàn bộ đoạn văn đó vào trường passage của TỪNG câu hỏi thuộc phạm vi đó để khi học sinh làm bài luôn nhìn thấy đoạn văn.
+   - ĐẶC BIỆT QUAN TRỌNG (định dạng in đậm và gạch chân): BẮT BUỘC giữ nguyên các từ, cụm từ, ký hiệu vị trí ([I], [II], [III], [IV]) hoặc câu được in đậm bằng **...** và được gạch chân bằng <u>...</u> (nếu vừa in đậm vừa gạch chân thì viết **<u>...</u>**) trong CẢ trường passage lẫn trường text của câu hỏi — đặc biệt cho dạng bài Tiếng Anh tìm từ đồng nghĩa (closest in meaning), trái nghĩa (OPPOSITE in meaning), từ quy chiếu (refers to) và câu gạch chân cần diễn giải lại (paraphrases the underlined sentence).`;
 
 function sanitizeShort(val) {
   if (val === null || val === undefined) return "";

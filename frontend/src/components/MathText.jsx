@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import katex from "katex";
 import { repairJsonEscapedLatex } from "../../api/_latexRepair.js";
+import { tokenizeInlineFormatting } from "../utils/inlineFormat.js";
 
 // Tách chuỗi hỗn hợp văn bản tiếng Việt + công thức LaTeX ($$...$$, \[...\], $...$, \(...\))
 function tokenizeMath(input) {
@@ -80,7 +81,7 @@ function renderTextWithPlaceholders(value, keyPrefix) {
   });
 }
 
-function renderInlineMathSegment(segment, keyPrefix) {
+function renderMathOnlySegment(segment, keyPrefix) {
   const tokens = tokenizeMath(segment);
   return tokens.map((tok, idx) => {
     if (tok.type === "text") {
@@ -116,6 +117,36 @@ function renderInlineMathSegment(segment, keyPrefix) {
       />
     );
   });
+}
+
+function renderFormattedNodes(nodes, keyPrefix) {
+  return nodes.map((node, idx) => {
+    const k = `${keyPrefix}-f-${idx}`;
+    if (node.type === "bold") {
+      return (
+        <strong key={k} className="rt-bold">
+          {renderFormattedNodes(node.children, k)}
+        </strong>
+      );
+    }
+    if (node.type === "underline") {
+      return (
+        <u key={k} className="rt-underline">
+          {renderFormattedNodes(node.children, k)}
+        </u>
+      );
+    }
+    return (
+      <React.Fragment key={k}>
+        {renderMathOnlySegment(node.value, k)}
+      </React.Fragment>
+    );
+  });
+}
+
+function renderInlineMathSegment(segment, keyPrefix) {
+  const formatted = tokenizeInlineFormatting(segment);
+  return renderFormattedNodes(formatted, keyPrefix);
 }
 
 function splitMarkdownTableRow(line) {

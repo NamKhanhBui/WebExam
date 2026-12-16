@@ -29,6 +29,138 @@ export function stripStyleMarkers(input) {
     .trim();
 }
 
+// Chuyển ⟦B⟧ và ⟦UL⟧ từ tệp Word/PDF thành cú pháp **in đậm** và <u>gạch chân</u> để hiển thị cho học sinh
+// (loại bỏ HL/CLR/IMG/MATH_WARN và đẩy khoảng trắng thừa ra ngoài dấu định dạng)
+export function preserveInlineStyleMarkers(input) {
+  if (!input) return "";
+  const cleaned = String(input)
+    .replace(/⟦\/?(?:HL|CLR)⟧|⟦IMG(?:_UNSUPPORTED)?:[^⟧]+⟧|⟦IMG_CHART⟧|⟦MATH_WARN⟧/g, "")
+    .replace(/\u00A0/g, " ");
+
+  if (!cleaned.includes("⟦B⟧") && !cleaned.includes("⟦UL⟧")) {
+    return cleaned.replace(/[ \t]+/g, " ").trim();
+  }
+
+  const normalized = coalesceAdjacentStyleMarkers(cleaned);
+  const parts = normalized.split(/(⟦\/?(?:B|UL)⟧)/g);
+  const runs = [];
+  let boldDepth = 0;
+  let ulDepth = 0;
+
+  for (const part of parts) {
+    if (!part) continue;
+    if (part === "⟦B⟧") {
+      boldDepth++;
+    } else if (part === "⟦/B⟧") {
+      boldDepth = Math.max(0, boldDepth - 1);
+    } else if (part === "⟦UL⟧") {
+      ulDepth++;
+    } else if (part === "⟦/UL⟧") {
+      ulDepth = Math.max(0, ulDepth - 1);
+    } else {
+      const bold = boldDepth > 0;
+      const ul = ulDepth > 0;
+      const last = runs[runs.length - 1];
+      if (last && last.bold === bold && last.ul === ul) {
+        last.text += part;
+      } else {
+        runs.push({ text: part, bold, ul });
+      }
+    }
+  }
+
+  // Gộp khoảng trắng đơn giữa 2 đoạn cùng kiểu định dạng (VD: "Whether" + " " + "heavier" đều đậm+gạch chân)
+  const merged = [];
+  for (let i = 0; i < runs.length; i++) {
+    const cur = runs[i];
+    const prev = merged[merged.length - 1];
+    const next = runs[i + 1];
+    if (
+      prev &&
+      next &&
+      (prev.bold || prev.ul) &&
+      prev.bold === next.bold &&
+      prev.ul === next.ul &&
+      !cur.bold &&
+      !cur.ul &&
+      /^[ \t]+$/.test(cur.text)
+    ) {
+      prev.text += cur.text + next.text;
+      i++;
+      continue;
+    }
+    if (prev && prev.bold === cur.bold && prev.ul === cur.ul) {
+      prev.text += cur.text;
+    } else {
+      merged.push({ ...cur });
+    }
+  }
+
+  let out = "";
+  for (const seg of merged) {
+    if (!seg.bold && !seg.ul) {
+      out += seg.text;
+      continue;
+    }
+    const leadMatch = seg.text.match(/^([ \t]*)/);
+    const trailMatch = seg.text.match(/([ \t]*)$/);
+    const lead = leadMatch ? leadMatch[1] : "";
+    const trail = trailMatch ? trailMatch[1] : "";
+    const core = seg.text.slice(lead.length, seg.text.length - trail.length);
+    if (!core) {
+      out += seg.text;
+      continue;
+    }
+    let wrapped = core;
+    if (seg.bold && seg.ul) {
+      wrapped = `**<u>${core}</u>**`;
+    } else if (seg.bold) {
+      wrapped = `**${core}**`;
+    } else if (seg.ul) {
+      wrapped = `<u>${core}</u>`;
+    }
+    out += `${lead}${wrapped}${trail}`;
+  }
+
+  return out.replace(/[ \t]+/g, " ").trim();
+}
+
+// Tách bỏ tiền tố "Question 6." / "Câu 1:" khỏi rawLine mà vẫn bảo toàn ⟦B⟧ / ⟦UL⟧ ở phần nội dung phía sau
+function extractQuestionRemainderKeepingStyles(rawLine, cleanRemainder) {
+  if (!cleanRemainder) return "";
+  const s = String(rawLine || "");
+  if (!s.includes("⟦B⟧") && !s.includes("⟦UL⟧")) {
+    return cleanRemainder;
+  }
+  const TAGS = "(?:⟦\\/?(?:HL|UL|CLR|B)⟧)*";
+  const prefixRe = new RegExp(
+    `^\\s*${TAGS}(?:(?:C(?:â|a)u|Question|B(?:à|a)i)${TAGS}\\s*${TAGS}\\d{1,3}${TAGS}(?:\\s*\\([^)]*\\))?${TAGS}\\s*[:.]?${TAGS}\\s*|\\d{1,3}${TAGS}[\\.\\)]${TAGS}\\s+)`,
+    "i"
+  );
+  const m = s.match(prefixRe);
+  if (!m) return preserveInlineStyleMarkers(rawLine);
+
+  const prefix = m[0];
+  let rest = s.slice(prefix.length);
+
+  // Bảo toàn các thẻ ⟦B⟧ / ⟦UL⟧ được mở trong phần prefix nhưng chưa đóng trước khi sang phần nội dung
+  const openStack = [];
+  const tagRe = /⟦(\/?)(B|UL)⟧/g;
+  let tm;
+  while ((tm = tagRe.exec(prefix)) !== null) {
+    if (tm[1] !== "/") {
+      openStack.push(tm[2]);
+    } else {
+      const idx = openStack.lastIndexOf(tm[2]);
+      if (idx !== -1) openStack.splice(idx, 1);
+    }
+  }
+  if (openStack.length > 0) {
+    rest = openStack.map((t) => `⟦${t}⟧`).join("") + rest;
+  }
+  return preserveInlineStyleMarkers(rest);
+}
+
 // Gộp các run style liền kề bị Word (w:rsidR) hoặc PDF tách nhỏ (VD: ⟦B⟧A⟦/B⟧⟦B⟧.⟦/B⟧ -> ⟦B⟧A.⟦/B⟧)
 // Không gộp qua khoảng trống >= 2 dấu cách để bảo toàn ranh giới giữa các phương án A/B/C/D cùng dòng
 export function coalesceAdjacentStyleMarkers(line) {
@@ -993,13 +1125,15 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
           }
         }
 
+        const formattedRemainder = extractQuestionRemainderKeepingStyles(rawLine, remainder);
+
         current = {
           localNum: qNum,
           globalNum: rawQuestions.length + 1,
           part: activePart,
           question_type: activePart,
           passage: attachedPassage,
-          textLines: remainder ? [remainder] : [],
+          textLines: formattedRemainder ? [formattedRemainder] : [],
           options: [],
           inlineAnswer: null,
           explanationLines: [],
@@ -1013,10 +1147,10 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
       }
     }
 
-    // Nếu đang gom nội dung đoạn văn đọc hiểu thì giữ nguyên từng đoạn (kể cả khi chưa gặp Question 1)
+    // Nếu đang gom nội dung đoạn văn đọc hiểu thì giữ nguyên từng đoạn kèm định dạng in đậm/gạch chân (kể cả khi chưa gặp Question 1)
     if (collectingPassage) {
       if (!isExamMetaHeaderLine(clean)) {
-        passageLines.push(clean);
+        passageLines.push(preserveInlineStyleMarkers(rawLine));
       }
       continue;
     }
@@ -1072,7 +1206,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
       const lastOpt = current.options[current.options.length - 1];
       lastOpt.text = `${lastOpt.text} ${clean}`.trim();
     } else {
-      current.textLines.push(clean);
+      current.textLines.push(preserveInlineStyleMarkers(rawLine));
     }
   }
   flushCurrent();

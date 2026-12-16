@@ -70,6 +70,8 @@ import {
   TableSkeleton
 } from "../components/Feedback";
 import { MathText } from "../components/MathText";
+import { RichTextToolbar } from "../components/RichTextToolbar";
+import { hasRichFormatting } from "../utils/inlineFormat";
 import { QuestionMedia } from "../components/QuestionMedia";
 import {
   ExamSessionConfigPanel,
@@ -1101,22 +1103,28 @@ export function ExamQuestionEditor({ token, me, examId, onClose, readOnly = fals
                       <label className="field-label" htmlFor={`edit-passage-${q.id}`}>
                         Đoạn văn / Ngữ liệu đọc hiểu (lưu khi rời ô)
                       </label>
-                      {!hasPassage ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenPassageIds((prev) => {
-                              const next = { ...prev };
-                              delete next[q.id];
-                              return next;
-                            });
-                          }}
-                        >
-                          Ẩn
-                        </button>
-                      ) : null}
+                      <div className="row-wrap">
+                        <RichTextToolbar
+                          targetId={`edit-passage-${q.id}`}
+                          ariaLabel="Định dạng chữ đoạn văn"
+                        />
+                        {!hasPassage ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenPassageIds((prev) => {
+                                const next = { ...prev };
+                                delete next[q.id];
+                                return next;
+                              });
+                            }}
+                          >
+                            Ẩn
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                     <textarea
                       id={`edit-passage-${q.id}`}
@@ -1126,21 +1134,33 @@ export function ExamQuestionEditor({ token, me, examId, onClose, readOnly = fals
                       defaultValue={q.passage || ""}
                       onBlur={(e) => handleUpdatePassage(q.id, q.passage, e.target.value)}
                     />
+                    {hasRichFormatting(q.passage) ? (
+                      <div className="math-preview-box">
+                        <span className="page-sub">Xem trước đoạn văn:</span>
+                        <MathText text={q.passage} />
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
                 <div className="field">
-                  <label className="sr-only" htmlFor={`edit-q-${q.id}`}>
-                    Nội dung câu {i + 1}
-                  </label>
+                  <div className="auth-row">
+                    <label className="field-label" htmlFor={`edit-q-${q.id}`}>
+                      Nội dung câu {i + 1}
+                    </label>
+                    <RichTextToolbar
+                      targetId={`edit-q-${q.id}`}
+                      ariaLabel={`Định dạng chữ câu ${i + 1}`}
+                    />
+                  </div>
                   <textarea
                     id={`edit-q-${q.id}`}
                     className="field-textarea"
                     defaultValue={q.text}
                     onBlur={(e) => handleUpdateQuestionText(q.id, e.target.value)}
                   />
-                  {/[$\\]/.test(q.text || "") ? (
+                  {hasRichFormatting(q.text) ? (
                     <div className="math-preview-box">
-                      <span className="page-sub">Xem trước công thức:</span>
+                      <span className="page-sub">Xem trước nội dung:</span>
                       <MathText text={q.text} />
                     </div>
                   ) : null}
@@ -3238,9 +3258,16 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
 
               <form className="stack-md" onSubmit={handleSave}>
                 <div className="field">
-                  <label className="field-label" htmlFor="bank-question-passage">
-                    Đoạn văn / Ngữ liệu đọc hiểu (tùy chọn)
-                  </label>
+                  <div className="auth-row">
+                    <label className="field-label" htmlFor="bank-question-passage">
+                      Đoạn văn / Ngữ liệu đọc hiểu (tùy chọn)
+                    </label>
+                    <RichTextToolbar
+                      targetId="bank-question-passage"
+                      ariaLabel="Định dạng chữ đoạn văn"
+                      onApply={(nextVal) => setPassage(nextVal)}
+                    />
+                  </div>
                   <textarea
                     id="bank-question-passage"
                     className="field-textarea passage-textarea"
@@ -3249,14 +3276,27 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
                     value={passage}
                     onChange={(e) => setPassage(e.target.value)}
                   />
+                  {hasRichFormatting(passage) ? (
+                    <div className="math-preview-box" aria-live="polite">
+                      <span className="page-sub">Xem trước đoạn văn:</span>
+                      <MathText text={passage} />
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="field">
-                  <label className="field-label" htmlFor="bank-question-text">
-                    {questionType === "true_false"
-                      ? "Đề dẫn chung cho 4 mệnh đề Đúng / Sai"
-                      : "Nội dung câu hỏi"}
-                  </label>
+                  <div className="auth-row">
+                    <label className="field-label" htmlFor="bank-question-text">
+                      {questionType === "true_false"
+                        ? "Đề dẫn chung cho 4 mệnh đề Đúng / Sai"
+                        : "Nội dung câu hỏi"}
+                    </label>
+                    <RichTextToolbar
+                      targetId="bank-question-text"
+                      ariaLabel="Định dạng chữ câu hỏi"
+                      onApply={(nextVal) => setQText(nextVal)}
+                    />
+                  </div>
                   <textarea
                     id="bank-question-text"
                     className="field-textarea"
@@ -3266,11 +3306,11 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
                     required
                   />
                   <span className="field-help">
-                    Hỗ trợ công thức LaTeX đặt trong dấu $...$ hoặc $$...$$.
+                    Hỗ trợ LaTeX ($...$), in đậm (**chữ**), gạch chân (&lt;u&gt;chữ&lt;/u&gt;) hoặc bôi đen rồi bấm B / U / B+U.
                   </span>
-                  {/[$\\]/.test(qText) ? (
+                  {hasRichFormatting(qText) ? (
                     <div className="math-preview-box" aria-live="polite">
-                      <span className="page-sub">Xem trước công thức:</span>
+                      <span className="page-sub">Xem trước nội dung:</span>
                       <MathText text={qText} />
                     </div>
                   ) : null}

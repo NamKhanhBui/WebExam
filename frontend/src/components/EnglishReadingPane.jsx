@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { MathText } from "./MathText";
-import { BookOpenIcon, XIcon, ArrowRightIcon } from "./Icons";
+import { BookOpenIcon, XIcon, ArrowRightIcon, PinIcon } from "./Icons";
 
 const FONT_SIZE_CLASSES = ["reading-font-sm", "reading-font-md", "reading-font-lg"];
 
@@ -14,6 +14,7 @@ export function EnglishReadingPane({
   activeGroup = null,
   onSelectGroup,
   onJumpToQuestions,
+  onUnpin,
   onCloseMobile,
   className = ""
 }) {
@@ -68,6 +69,19 @@ export function EnglishReadingPane({
                 A+
               </button>
             </div>
+
+            {onUnpin ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm reading-unpin-btn reading-desktop-only-flex"
+                onClick={onUnpin}
+                aria-label="Bỏ ghim bài đọc và quay lại giao diện 2 cột"
+                title="Bỏ ghim bài đọc (quay lại 2 cột)"
+              >
+                <PinIcon size={14} filled />
+                <span>Bỏ ghim</span>
+              </button>
+            ) : null}
 
             {onCloseMobile ? (
               <button
