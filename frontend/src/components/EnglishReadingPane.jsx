@@ -96,31 +96,6 @@ export function EnglishReadingPane({
             ) : null}
           </div>
         </div>
-
-        {groups.length > 1 ? (
-          <div className="reading-pane-tabs" role="tablist" aria-label="Danh sách bài đọc trong phần thi">
-            {groups.map((group) => {
-              const selected = group.id === activeGroup.id;
-              return (
-                <button
-                  key={group.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  className={`reading-tab-btn ${selected ? "is-active" : ""}`}
-                  onClick={() => onSelectGroup?.(group)}
-                >
-                  <span>{group.title}</span>
-                  <span className="reading-tab-range num">
-                    {group.endIndex > group.startIndex
-                      ? `${group.startIndex + 1}–${group.endIndex + 1}`
-                      : `${group.startIndex + 1}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
       </div>
 
       <div ref={bodyRef} className={`reading-pane-body ${fontClass}`}>
