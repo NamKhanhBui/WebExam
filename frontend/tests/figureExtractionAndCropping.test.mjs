@@ -3,7 +3,10 @@ import JSZip from "jszip";
 import {
   normalizeFigureBox,
   computePaddedCropRect,
-  computeCleanCropBoundsFromRowStats
+  computeCleanCropBoundsFromRowStats,
+  isDocxSourceFile,
+  canCropFromSourceFile,
+  listDocxImagePathsFromZip
 } from "../src/utils/examFigureCropper.js";
 import { extractFromDocxBuffer } from "../src/utils/examFileExtractor.js";
 import { parseExamDocument } from "../src/utils/examImportParser.js";
@@ -204,7 +207,42 @@ async function runTests() {
   const case3Clean = computeCleanCropBoundsFromRowStats(case3Rows, 800, 320);
   assert.ok(case3Clean.sy + case3Clean.sh >= 280, "Centered figure caption should be preserved");
 
-  console.log("figureExtractionAndCropping.test.mjs: 3 test suites passed.");
+  // ===============================================================
+  // Suite 4: DOCX crop source detection, media listing & sourceMediaPath
+  // ===============================================================
+  assert.equal(isDocxSourceFile({ name: "de_toan_12.docx", type: "" }), true);
+  assert.equal(
+    isDocxSourceFile({
+      name: "exam",
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    }),
+    true
+  );
+  assert.equal(isDocxSourceFile({ name: "de_toan_12.doc", type: "application/msword" }), false);
+  assert.equal(canCropFromSourceFile({ name: "de_toan_12.docx", type: "" }), true);
+  assert.equal(canCropFromSourceFile({ name: "de_toan_12.pdf", type: "application/pdf" }), true);
+  assert.equal(canCropFromSourceFile({ name: "de_toan_12.png", type: "image/png" }), true);
+  assert.equal(canCropFromSourceFile({ name: "de_toan_12.txt", type: "text/plain" }), false);
+
+  const mockZip = new JSZip();
+  mockZip.file("word/media/image10.png", TINY_PNG_BYTES);
+  mockZip.file("word/media/image2.jpg", TINY_PNG_BYTES);
+  mockZip.file("word/media/image1.svg", "<svg/>");
+  mockZip.file("word/media/legacy.wmf", TINY_PNG_BYTES);
+  mockZip.file("word/media/old.emf", TINY_PNG_BYTES);
+  mockZip.file("word/document.xml", "<w:document/>");
+  assert.deepEqual(listDocxImagePathsFromZip(mockZip), [
+    "word/media/image1.svg",
+    "word/media/image2.jpg",
+    "word/media/image10.png"
+  ]);
+
+  assert.equal(parsed.questions[0].sourceMediaPath, "word/media/graph1.png");
+  assert.equal(parsed.questions[1].sourceMediaPath, "word/media/circuit2.png");
+  assert.equal(parsed.questions[2].sourceMediaPath, null);
+  assert.equal(parsed.questions[3].sourceMediaPath, null);
+
+  console.log("figureExtractionAndCropping.test.mjs: 4 test suites passed.");
 }
 
 runTests().catch((err) => {

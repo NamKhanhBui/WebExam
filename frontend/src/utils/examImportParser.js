@@ -1038,6 +1038,9 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
         if (entry?.blob && !targetQ.localImageBlob) {
           targetQ.localImageBlob = entry.blob;
           targetQ.localPreviewUrl = entry.previewUrl || null;
+          if (entry.targetPath) {
+            targetQ.sourceMediaPath = entry.targetPath;
+          }
         }
       }
       if (hasChartMarker && !targetQ.localImageBlob && !targetQ.imageNote) {
@@ -1145,6 +1148,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
           explanationLines: [],
           localImageBlob: null,
           localPreviewUrl: null,
+          sourceMediaPath: null,
           imageNote: null,
           needsMathCheck: false
         };
@@ -1299,6 +1303,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
         explanation: explanation || null,
         localImageBlob: rq.localImageBlob || null,
         localPreviewUrl: rq.localPreviewUrl || null,
+        sourceMediaPath: rq.sourceMediaPath || null,
         image_note: rq.imageNote || null,
         imageNote: rq.imageNote || null,
         needsMathCheck: Boolean(rq.needsMathCheck),
@@ -1370,6 +1375,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
         explanation: explanation || null,
         localImageBlob: rq.localImageBlob || null,
         localPreviewUrl: rq.localPreviewUrl || null,
+        sourceMediaPath: rq.sourceMediaPath || null,
         image_note: rq.imageNote || null,
         imageNote: rq.imageNote || null,
         needsMathCheck: Boolean(rq.needsMathCheck),
@@ -1449,6 +1455,7 @@ export function parseExamDocument({ lines = [], tables = [], mediaMap = {} }) {
       explanation: explanation || null,
       localImageBlob: rq.localImageBlob || null,
       localPreviewUrl: rq.localPreviewUrl || null,
+      sourceMediaPath: rq.sourceMediaPath || null,
       image_note: rq.imageNote || null,
       imageNote: rq.imageNote || null,
       needsMathCheck: Boolean(rq.needsMathCheck),

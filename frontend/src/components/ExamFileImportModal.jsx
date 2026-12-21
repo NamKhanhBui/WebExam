@@ -8,6 +8,7 @@ import { FigureRegionCropModal } from "./FigureRegionCropModal";
 import {
   canCropFromSourceFile,
   getPdfPageCount,
+  isDocxSourceFile,
   isPdfSourceFile,
   revokePreviewUrl,
   revokeQuestionsPreviewUrls
@@ -420,6 +421,7 @@ export function ImportedQuestionsEditor({
   const { toast, confirm } = useFeedback();
 
   const canCropSource = canCropFromSourceFile(sourceFile);
+  const isDocxSource = isDocxSourceFile(sourceFile);
   const mcCount = questions.filter((q) => q.question_type === "multiple_choice").length;
   const tfCount = questions.filter((q) => q.question_type === "true_false").length;
   const saCount = questions.filter((q) => q.question_type === "short_answer").length;
@@ -531,13 +533,14 @@ export function ImportedQuestionsEditor({
         ...cur,
         localImageBlob: blob,
         localPreviewUrl: previewUrl,
+        sourceMediaPath: figureBox?.mediaPath || cur?.sourceMediaPath || null,
         image_url: null,
         imageUrl: null,
         figure_box: figureBox
       };
     });
     setCropTargetIdx(null);
-    toast.success("Đã gắn hình cắt từ trang đề vào câu hỏi.");
+    toast.success("Đã gắn hình cắt vào câu hỏi.");
   };
 
   useEffect(() => {
@@ -797,7 +800,7 @@ export function ImportedQuestionsEditor({
                       className="btn btn-secondary btn-sm"
                       onClick={() => setCropTargetIdx(idx)}
                     >
-                      Chọn vùng hình từ trang đề
+                      {isDocxSource ? "Chọn hình từ tệp Word" : "Chọn vùng hình từ trang đề"}
                     </button>
                   ) : null}
                   {onUploadImage && !showImageBox ? (
@@ -945,7 +948,7 @@ export function ImportedQuestionsEditor({
                       {isPasteActive ? " (Đang chọn: nhấn Ctrl + V để dán ảnh)" : ""}
                     </span>
                     <div className="row-wrap">
-                      {canCropSource ? (
+                      {canCropSource || previewSrc ? (
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -955,7 +958,13 @@ export function ImportedQuestionsEditor({
                             setCropTargetIdx(idx);
                           }}
                         >
-                          {hasMedia ? "Cắt lại từ trang đề" : "Chọn vùng hình từ trang đề"}
+                          {hasMedia
+                            ? isDocxSource || !canCropSource
+                              ? "Cắt lại vùng ảnh"
+                              : "Cắt lại từ trang đề"
+                            : isDocxSource
+                              ? "Chọn hình từ tệp Word"
+                              : "Chọn vùng hình từ trang đề"}
                         </button>
                       ) : null}
                       {onUploadImage ? (
@@ -1028,7 +1037,9 @@ export function ImportedQuestionsEditor({
                   ) : (
                     <span className="page-sub">
                       {canCropSource
-                        ? "Bấm Chọn vùng hình từ trang đề, hoặc dán ảnh trực tiếp bằng Ctrl + V / chọn tệp PNG, JPG, WEBP, SVG."
+                        ? isDocxSource
+                          ? "Bấm Chọn hình từ tệp Word, hoặc dán ảnh trực tiếp bằng Ctrl + V / chọn tệp PNG, JPG, WEBP, SVG."
+                          : "Bấm Chọn vùng hình từ trang đề, hoặc dán ảnh trực tiếp bằng Ctrl + V / chọn tệp PNG, JPG, WEBP, SVG."
                         : "Bấm vào khung này rồi nhấn Ctrl + V để dán ảnh chụp màn hình, hoặc chọn tệp PNG, JPG, WEBP, SVG."}
                     </span>
                   )}
@@ -1212,6 +1223,25 @@ export function ImportedQuestionsEditor({
         sourceFile={sourceFile}
         initialPage={
           cropTargetIdx !== null ? questions[cropTargetIdx]?.figure_box?.page || 1 : 1
+        }
+        initialMediaPath={
+          cropTargetIdx !== null ? questions[cropTargetIdx]?.sourceMediaPath || "" : ""
+        }
+        fallbackImageSrc={
+          cropTargetIdx !== null
+            ? questions[cropTargetIdx]?.localPreviewUrl ||
+              questions[cropTargetIdx]?.image_url ||
+              questions[cropTargetIdx]?.imageUrl ||
+              ""
+            : ""
+        }
+        preferFallbackImage={
+          cropTargetIdx !== null
+            ? Boolean(
+                questions[cropTargetIdx]?.image_url ||
+                  questions[cropTargetIdx]?.imageUrl
+              )
+            : false
         }
         questionNumber={cropTargetIdx !== null ? cropTargetIdx + 1 : 1}
         onCropped={handleApplyCroppedRegion}

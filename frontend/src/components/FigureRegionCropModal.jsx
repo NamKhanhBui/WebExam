@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import {
+  isDocxSourceFile,
+  loadDocxCropArchive,
+  renderDocxMediaToDataUrl,
+  renderImageUrlToDataUrl,
   renderPdfPageToDataUrl,
   cropRegionFromDataUrl
 } from "../utils/examFigureCropper";
@@ -14,10 +18,19 @@ export function FigureRegionCropModal({
   open,
   sourceFile,
   initialPage = 1,
+  initialMediaPath = "",
+  fallbackImageSrc = "",
+  preferFallbackImage = false,
   questionNumber = 1,
   onCropped,
   onClose
 }) {
+  const isDocx = isDocxSourceFile(sourceFile);
+  const hasFallbackImage = Boolean(fallbackImageSrc);
+  const [sourceMode, setSourceMode] = useState(isDocx ? "docx" : sourceFile ? "pdf" : "current");
+  const [docxCount, setDocxCount] = useState(0);
+  const [docxReady, setDocxReady] = useState(false);
+  const docxArchiveRef = useRef({ file: null, archive: null });
   const [pageNum, setPageNum] = useState(Math.max(1, Number(initialPage) || 1));
   const [totalPages, setTotalPages] = useState(1);
   const [pageData, setPageData] = useState(null);
@@ -33,31 +46,132 @@ export function FigureRegionCropModal({
   const dragStartRef = useRef(null);
   const selectionRef = useRef(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setPageNum(Math.max(1, Number(initialPage) || 1));
+  const resetSelection = () => {
     setSelection(null);
     setDragStart(null);
     dragStartRef.current = null;
     selectionRef.current = null;
-  }, [open, initialPage]);
+  };
 
   useEffect(() => {
-    if (!open || !sourceFile) return undefined;
+    if (!open) return undefined;
+    resetSelection();
+    setLoadError("");
+    setPageData(null);
+
+    if (!isDocx) {
+      docxArchiveRef.current = { file: null, archive: null };
+      setDocxCount(0);
+      setDocxReady(true);
+      setPageNum(Math.max(1, Number(initialPage) || 1));
+      setSourceMode(sourceFile ? "pdf" : "current");
+      return undefined;
+    }
+
     let active = true;
+    setDocxReady(false);
+    setLoadingPage(true);
+
+    const ensureArchive = async () => {
+      if (docxArchiveRef.current.file === sourceFile && docxArchiveRef.current.archive) {
+        return docxArchiveRef.current.archive;
+      }
+      const archive = await loadDocxCropArchive(sourceFile);
+      docxArchiveRef.current = { file: sourceFile, archive };
+      return archive;
+    };
+
+    ensureArchive()
+      .then((archive) => {
+        if (!active) return;
+        const paths = archive?.paths || [];
+        setDocxCount(paths.length);
+        setTotalPages(Math.max(1, paths.length));
+
+        const targetLower = String(initialMediaPath || "").toLowerCase();
+        const matchIdx = targetLower
+          ? paths.findIndex((p) => String(p).toLowerCase() === targetLower)
+          : -1;
+
+        if (preferFallbackImage && hasFallbackImage) {
+          setSourceMode("current");
+          setPageNum(1);
+        } else if (matchIdx >= 0) {
+          setSourceMode("docx");
+          setPageNum(matchIdx + 1);
+        } else if (hasFallbackImage) {
+          setSourceMode("current");
+          setPageNum(1);
+        } else if (paths.length > 0) {
+          setSourceMode("docx");
+          setPageNum(1);
+        } else {
+          setSourceMode("docx");
+          setPageNum(1);
+          setLoadingPage(false);
+          setLoadError(
+            "Tệp Word này không chứa ảnh tương thích web (PNG/JPG/WEBP/SVG). Chọn hoặc dán ảnh thay thế để cắt vùng hình."
+          );
+        }
+        setDocxReady(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDocxCount(0);
+        setDocxReady(true);
+        if (hasFallbackImage) {
+          setSourceMode("current");
+          setPageNum(1);
+        } else {
+          setLoadingPage(false);
+          setLoadError(
+            err?.message || "Không thể đọc danh sách ảnh từ tệp Word. Thử chọn ảnh thay thế."
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open, sourceFile, isDocx, initialPage, initialMediaPath, hasFallbackImage, preferFallbackImage]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    if (isDocx && !docxReady) return undefined;
+
+    let active = true;
+    resetSelection();
     setLoadingPage(true);
     setLoadError("");
-    setSelection(null);
-    setDragStart(null);
-    dragStartRef.current = null;
-    selectionRef.current = null;
 
-    renderPdfPageToDataUrl(sourceFile, pageNum, 1.8)
+    const loadCurrentView = async () => {
+      if (sourceMode === "current") {
+        if (!hasFallbackImage) {
+          throw new Error("Không tìm thấy ảnh hiện tại để cắt lại vùng ảnh.");
+        }
+        return renderImageUrlToDataUrl(fallbackImageSrc);
+      }
+      if (sourceMode === "docx") {
+        const archive = docxArchiveRef.current.archive;
+        if (!archive || (archive.paths || []).length === 0) {
+          throw new Error(
+            "Tệp Word này không chứa ảnh tương thích web (PNG/JPG/WEBP/SVG). Bạn có thể dán hoặc chọn ảnh mới."
+          );
+        }
+        return renderDocxMediaToDataUrl(archive, pageNum);
+      }
+      if (!sourceFile) {
+        throw new Error("Không tìm thấy tệp đề gốc để cắt hình.");
+      }
+      return renderPdfPageToDataUrl(sourceFile, pageNum, 1.8);
+    };
+
+    loadCurrentView()
       .then((res) => {
         if (!active) return;
         setPageData(res);
         setTotalPages(res.totalPages || 1);
-        if (res.pageNumber && res.pageNumber !== pageNum) {
+        if (res.pageNumber && res.pageNumber !== pageNum && sourceMode !== "current") {
           setPageNum(res.pageNumber);
         }
       })
@@ -65,7 +179,7 @@ export function FigureRegionCropModal({
         if (!active) return;
         setPageData(null);
         setLoadError(
-          err?.message || "Không thể hiển thị trang đề gốc. Thử chọn tệp ảnh thay thế."
+          err?.message || "Không thể hiển thị ảnh nguồn. Thử chọn tệp ảnh thay thế."
         );
       })
       .finally(() => {
@@ -75,7 +189,7 @@ export function FigureRegionCropModal({
     return () => {
       active = false;
     };
-  }, [open, sourceFile, pageNum]);
+  }, [open, sourceFile, sourceMode, isDocx, docxReady, pageNum, fallbackImageSrc, hasFallbackImage]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -165,7 +279,8 @@ export function FigureRegionCropModal({
         blob,
         previewUrl,
         figureBox: {
-          page: pageNum,
+          page: sourceMode === "pdf" ? pageNum : 1,
+          mediaPath: sourceMode === "docx" ? pageData?.mediaPath || null : null,
           ymin: Math.round(selection.ymin),
           xmin: Math.round(selection.xmin),
           ymax: Math.round(selection.ymax),
@@ -193,7 +308,11 @@ export function FigureRegionCropModal({
         <div className="modal-head">
           <div>
             <h2 id="figure-crop-modal-title">
-              Chọn vùng hình từ trang đề — Câu {questionNumber}
+              {sourceMode === "docx"
+                ? `Chọn vùng hình từ tệp Word — Câu ${questionNumber}`
+                : sourceMode === "current"
+                  ? `Cắt lại vùng ảnh — Câu ${questionNumber}`
+                  : `Chọn vùng hình từ trang đề — Câu ${questionNumber}`}
             </h2>
             <p className="page-sub">
               Kéo chuột khoanh vùng hình vẽ, đồ thị hoặc sơ đồ cần gắn vào câu hỏi rồi bấm Cắt và gắn vào câu hỏi.
@@ -211,31 +330,66 @@ export function FigureRegionCropModal({
         </div>
 
         <div className="modal-scroll stack-md">
-          {totalPages > 1 ? (
+          {isDocx && hasFallbackImage && docxCount > 0 ? (
             <div className="well auth-row">
-              <span className="field-label">Trang đề gốc</span>
+              <span className="field-label">Nguồn ảnh để cắt</span>
               <div className="row-wrap">
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={loadingPage || cropping || pageNum <= 1}
-                  onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+                  className={`btn btn-sm ${sourceMode === "current" ? "btn-primary" : "btn-secondary"}`}
+                  disabled={cropping}
+                  onClick={() => setSourceMode("current")}
                 >
-                  <ChevronLeftIcon size={15} />
-                  <span>Trang trước</span>
+                  Ảnh hiện tại
                 </button>
-                <span className="tag num">
-                  Trang {pageNum} / {totalPages}
-                </span>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={loadingPage || cropping || pageNum >= totalPages}
-                  onClick={() => setPageNum((p) => Math.min(totalPages, p + 1))}
+                  className={`btn btn-sm ${sourceMode === "docx" ? "btn-primary" : "btn-secondary"}`}
+                  disabled={cropping}
+                  onClick={() => setSourceMode("docx")}
                 >
-                  <span>Trang sau</span>
-                  <ChevronRightIcon size={15} />
+                  Hình trong tệp Word ({docxCount})
                 </button>
+              </div>
+            </div>
+          ) : null}
+
+          {sourceMode !== "current" && (totalPages > 1 || (sourceMode === "docx" && pageData?.mediaName)) ? (
+            <div className="well auth-row">
+              <span className="field-label">
+                {sourceMode === "docx" ? "Hình trong tệp Word" : "Trang đề gốc"}
+              </span>
+              <div className="row-wrap">
+                {sourceMode === "docx" && pageData?.mediaName ? (
+                  <span className="tag">{pageData.mediaName}</span>
+                ) : null}
+                {totalPages > 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={loadingPage || cropping || pageNum <= 1}
+                      onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+                    >
+                      <ChevronLeftIcon size={15} />
+                      <span>{sourceMode === "docx" ? "Hình trước" : "Trang trước"}</span>
+                    </button>
+                    <span className="tag num">
+                      {sourceMode === "docx"
+                        ? `Hình ${pageNum} / ${totalPages}`
+                        : `Trang ${pageNum} / ${totalPages}`}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={loadingPage || cropping || pageNum >= totalPages}
+                      onClick={() => setPageNum((p) => Math.min(totalPages, p + 1))}
+                    >
+                      <span>{sourceMode === "docx" ? "Hình sau" : "Trang sau"}</span>
+                      <ChevronRightIcon size={15} />
+                    </button>
+                  </>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -260,7 +414,13 @@ export function FigureRegionCropModal({
           >
             {loadingPage ? (
               <div className="stack-sm" style={{ padding: "48px 16px", textAlign: "center" }}>
-                <span className="page-sub">Đang hiển thị trang {pageNum}…</span>
+                <span className="page-sub">
+                  {sourceMode === "docx"
+                    ? `Đang tải hình ${pageNum} từ tệp Word…`
+                    : sourceMode === "current"
+                      ? "Đang tải ảnh hiện tại…"
+                      : `Đang hiển thị trang ${pageNum}…`}
+                </span>
               </div>
             ) : pageData?.dataUrl ? (
               <div
@@ -285,7 +445,13 @@ export function FigureRegionCropModal({
                 <img
                   ref={imgRef}
                   src={pageData.dataUrl}
-                  alt={`Trang ${pageNum} của đề gốc`}
+                  alt={
+                    sourceMode === "docx"
+                      ? `Hình ${pageNum} trong tệp Word`
+                      : sourceMode === "current"
+                        ? `Ảnh minh họa hiện tại của Câu ${questionNumber}`
+                        : `Trang ${pageNum} của đề gốc`
+                  }
                   draggable={false}
                   style={{
                     display: "block",

@@ -37,8 +37,52 @@ export function isImageSourceFile(file) {
   return type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(name);
 }
 
+const DOCX_WEB_IMAGE_MIMES = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  svg: "image/svg+xml"
+};
+
+let jszipPromise = null;
+
+async function loadJsZip() {
+  if (!jszipPromise) {
+    jszipPromise = import("jszip").then((mod) => mod.default || mod);
+  }
+  return jszipPromise;
+}
+
+export function isDocxSourceFile(file) {
+  if (!file) return false;
+  const name = String(file.name || "").toLowerCase();
+  const type = String(file.type || "").toLowerCase();
+  return (
+    name.endsWith(".docx") ||
+    type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
+}
+
+export function getDocxImageMime(path) {
+  const extMatch = String(path || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+  return extMatch ? DOCX_WEB_IMAGE_MIMES[extMatch[1]] || "" : "";
+}
+
+export function listDocxImagePathsFromZip(zip) {
+  if (!zip?.files) return [];
+  return Object.keys(zip.files)
+    .filter((name) => {
+      const entry = zip.files[name];
+      if (!entry || entry.dir) return false;
+      return /^word\/media\//i.test(name) && Boolean(getDocxImageMime(name));
+    })
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+}
+
 export function canCropFromSourceFile(file) {
-  return isPdfSourceFile(file) || isImageSourceFile(file);
+  return isPdfSourceFile(file) || isImageSourceFile(file) || isDocxSourceFile(file);
 }
 
 /**
@@ -144,10 +188,113 @@ function canvasToPngBlob(canvas) {
 function loadImageElement(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    if (/^https?:\/\//i.test(String(src || ""))) {
+      img.crossOrigin = "anonymous";
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("Không thể đọc ảnh nguồn để cắt hình."));
     img.src = src;
   });
+}
+
+function drawImageToWhiteDataUrl(img, mimeType = "") {
+  const rawW = img.naturalWidth || img.width || 0;
+  const rawH = img.naturalHeight || img.height || 0;
+  const isSvg = mimeType === "image/svg+xml";
+  const width = rawW > 0 ? rawW : isSvg ? 800 : 0;
+  const height = rawH > 0 ? rawH : isSvg ? 600 : 0;
+  if (width <= 0 || height <= 0) {
+    throw new Error("Không thể đọc kích thước ảnh để cắt hình.");
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return {
+    dataUrl: canvas.toDataURL("image/png"),
+    width: canvas.width,
+    height: canvas.height
+  };
+}
+
+/**
+ * Đọc danh sách ảnh tương thích web (`word/media/*`) bên trong tệp Word (.docx).
+ */
+export async function loadDocxCropArchive(sourceFile) {
+  if (!isDocxSourceFile(sourceFile)) {
+    throw new Error("Không tìm thấy tệp Word (.docx) hợp lệ để đọc hình.");
+  }
+  const JSZip = await loadJsZip();
+  const arrayBuffer = await sourceFile.arrayBuffer();
+  const zip = await JSZip.loadAsync(arrayBuffer);
+  const paths = listDocxImagePathsFromZip(zip);
+  return { zip, paths };
+}
+
+/**
+ * Render một ảnh trong tệp Word (.docx) theo chỉ số trang (1-based) sang PNG DataURL.
+ */
+export async function renderDocxMediaToDataUrl(archive, pageNumber = 1) {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    throw new Error("Không hỗ trợ xử lý ảnh ngoài trình duyệt.");
+  }
+  const paths = archive?.paths || [];
+  if (!archive?.zip || paths.length === 0) {
+    throw new Error(
+      "Tệp Word này không chứa ảnh raster tương thích web (PNG/JPG/WEBP/SVG). Bạn có thể cắt trực tiếp từ ảnh hiện tại hoặc dán/chọn ảnh mới."
+    );
+  }
+  const safePage = Math.max(1, Math.min(paths.length, Math.floor(Number(pageNumber) || 1)));
+  const mediaPath = paths[safePage - 1];
+  const entry = archive.zip.file(mediaPath);
+  if (!entry) {
+    throw new Error("Không tìm thấy ảnh này trong tệp Word.");
+  }
+  const mimeType = getDocxImageMime(mediaPath) || "image/png";
+  const bytes = await entry.async("uint8array");
+  const blob = new Blob([bytes], { type: mimeType });
+  const srcUrl = URL.createObjectURL(blob);
+  try {
+    const img = await loadImageElement(srcUrl);
+    const { dataUrl, width, height } = drawImageToWhiteDataUrl(img, mimeType);
+    const parts = mediaPath.split("/");
+    return {
+      dataUrl,
+      width,
+      height,
+      pageNumber: safePage,
+      totalPages: paths.length,
+      mediaPath,
+      mediaName: parts[parts.length - 1] || mediaPath
+    };
+  } finally {
+    revokePreviewUrl(srcUrl);
+  }
+}
+
+/**
+ * Render một URL ảnh bất kỳ (local blob, data URL hoặc URL có CORS) sang PNG DataURL để cắt vùng.
+ */
+export async function renderImageUrlToDataUrl(imageUrl) {
+  if (typeof window === "undefined" || typeof document === "undefined" || !imageUrl) {
+    throw new Error("Không tìm thấy ảnh hiện tại để cắt lại vùng ảnh.");
+  }
+  const img = await loadImageElement(imageUrl);
+  try {
+    const { dataUrl, width, height } = drawImageToWhiteDataUrl(img);
+    return {
+      dataUrl,
+      width,
+      height,
+      pageNumber: 1,
+      totalPages: 1
+    };
+  } catch {
+    throw new Error("Không thể cắt trực tiếp ảnh từ liên kết ngoài do giới hạn bảo mật trình duyệt. Hãy tải ảnh về rồi chọn lại.");
+  }
 }
 
 async function renderPdfPageToCanvas(pdf, pageNumber, scale = 2.2) {
