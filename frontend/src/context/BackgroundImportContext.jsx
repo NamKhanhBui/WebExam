@@ -10,6 +10,7 @@ import React, {
 import { useLocation, useNavigate } from "react-router-dom";
 import { parseExamFile, parseExamFileWithAI } from "../utils/examFileExtractor";
 import { revokeQuestionsPreviewUrls } from "../utils/examFigureCropper";
+import { formatBatchFileName, runBatchExamImport } from "../utils/multiFileImport";
 import { validateTeacherExamSubject } from "../utils/examSubjectDetector";
 import { useFeedback } from "../components/Feedback";
 import { useAuth } from "./AuthContext";
@@ -96,6 +97,7 @@ export function BackgroundImportProvider({ children }) {
   const startBankImport = useCallback(
     async ({
       file,
+      files,
       useAi = false,
       aiOptions = {},
       assignedSubjects = null,
@@ -103,7 +105,8 @@ export function BackgroundImportProvider({ children }) {
       lockedSubject = "",
       returnPath = "/teacher/question-bank"
     }) => {
-      if (!file) return { started: false };
+      const fileList = Array.isArray(files) && files.length > 0 ? files : file ? [file] : [];
+      if (fileList.length === 0) return { started: false };
       if (abortControllerRef.current) {
         toast.warning("Đang có một tiến trình quét PDF khác chạy ngầm. Đợi hoàn tất hoặc dừng trước khi quét tệp mới.");
         return { started: false };
@@ -117,13 +120,14 @@ export function BackgroundImportProvider({ children }) {
       revokeQuestionsPreviewUrls(questionsRef.current);
       setPreviewOpen(false);
 
+      const batchLabel = formatBatchFileName(fileList);
       setBankJob({
         ...INITIAL_BANK_JOB,
         id: nextId,
         status: "running",
         mode: useAi ? "ai" : "local",
-        fileName: file.name || "Tệp đề thi",
-        sourceFile: file,
+        fileName: batchLabel || "Tệp đề thi",
+        sourceFile: fileList.length === 1 ? fileList[0] : null,
         progress: useAi
           ? {
               stage: "init",
@@ -135,106 +139,118 @@ export function BackgroundImportProvider({ children }) {
               stage: "local",
               percent: 30,
               extractedSoFar: 0,
-              message: "Đang đọc tệp Word / PDF trực tiếp…"
+              message:
+                fileList.length > 1
+                  ? `Đang đọc ${fileList.length} tệp Word / PDF…`
+                  : "Đang đọc tệp Word / PDF trực tiếp…"
             },
         returnPath,
         startedAt: Date.now()
       });
 
       try {
-        const result = useAi
-          ? await parseExamFileWithAI(file, {
-              ...aiOptions,
-              signal: controller.signal,
-              onProgress: (info) => {
-                if (jobIdRef.current !== nextId) return;
-                setBankJob((prev) =>
-                  prev.id === nextId && prev.status === "running"
-                    ? { ...prev, progress: info }
-                    : prev
-                );
-              }
-            })
-          : await parseExamFile(file);
+        const batch = await runBatchExamImport({
+          files: fileList,
+          useAi,
+          aiOptions,
+          parseFile: parseExamFile,
+          parseFileWithAI: parseExamFileWithAI,
+          validateFile: (curFile, curQs) =>
+            validateTeacherExamSubject({
+              assignedSubjects,
+              selectedSubject: lockedSubject || selectedSubject,
+              fileName: curFile.name,
+              questions: curQs
+            }),
+          onProgress: (info) => {
+            if (jobIdRef.current !== nextId) return;
+            setBankJob((prev) =>
+              prev.id === nextId && prev.status === "running"
+                ? { ...prev, progress: info }
+                : prev
+            );
+          },
+          revokeQuestions: revokeQuestionsPreviewUrls,
+          signal: controller.signal,
+          getCancelMode: () => cancelModeRef.current
+        });
 
         if (jobIdRef.current !== nextId) {
-          revokeQuestionsPreviewUrls(result?.questions || []);
+          revokeQuestionsPreviewUrls(batch.questions || []);
           return { started: true, ignored: true };
         }
 
-        if (cancelModeRef.current === "discard") {
-          revokeQuestionsPreviewUrls(result?.questions || []);
+        if (batch.discarded) {
           setBankJob(INITIAL_BANK_JOB);
-          return { started: true, discarded: true };
+          toast.info("Đã hủy quá trình đọc tệp bằng AI.");
+          return { started: true, aborted: true };
         }
 
-        if (!result?.questions || result.questions.length === 0) {
-          setBankJob((prev) =>
-            prev.id === nextId
-              ? {
-                  ...INITIAL_BANK_JOB,
-                  id: nextId,
-                  status: "error",
-                  mode: prev.mode,
-                  fileName: prev.fileName,
-                  returnPath,
-                  error:
-                    "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF / Ảnh bằng AI'."
-                }
-              : prev
-          );
-          toast.warning(
-            "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF / Ảnh bằng AI'."
-          );
-          return { started: true, empty: true };
+        if (batch.scannedPdfFile && batch.questions.length === 0) {
+          const msg = batch.failed[0]?.reason || "Tệp PDF này là bản scan ảnh.";
+          setBankJob({
+            ...INITIAL_BANK_JOB,
+            id: nextId,
+            status: "idle",
+            scannedPdfFile: batch.scannedPdfFile,
+            returnPath
+          });
+          toast.warning(msg);
+          return { started: true, scannedPdf: true };
         }
 
-        const bankSubjectCheck = validateTeacherExamSubject({
-          assignedSubjects,
-          selectedSubject: lockedSubject || selectedSubject,
-          fileName: file.name,
-          questions: result.questions
-        });
-
-        if (!bankSubjectCheck.allowed) {
-          revokeQuestionsPreviewUrls(result.questions);
+        if (batch.questions.length === 0) {
+          const msg =
+            batch.failed.length === 1
+              ? batch.failed[0].reason
+              : batch.failed.length > 1
+                ? `Không thể đọc câu hỏi từ ${batch.failed.length} tệp đã chọn. ${batch.failed[0].fileName}: ${batch.failed[0].reason}`
+                : "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF / Ảnh bằng AI'.";
+          const isRejected = batch.failed.some((f) => f.code === "SUBJECT_REJECTED");
           setBankJob({
             ...INITIAL_BANK_JOB,
             id: nextId,
             status: "error",
             mode: useAi ? "ai" : "local",
-            fileName: file.name,
+            fileName: batchLabel,
             returnPath,
-            error: bankSubjectCheck.reason
+            error: msg
           });
-          toast.error(bankSubjectCheck.reason);
-          return { started: true, rejected: true };
+          if (isRejected) toast.error(msg);
+          else toast.warning(msg);
+          return { started: true, empty: true, rejected: isRejected };
         }
 
-        const suggestedSubject =
-          !lockedSubject && bankSubjectCheck.suggestedSubject
-            ? bankSubjectCheck.suggestedSubject
-            : "";
+        const suggestedSubject = !lockedSubject && batch.suggestedSubject ? batch.suggestedSubject : "";
+        const partialNotice = batch.partial
+          ? batch.partial
+          : batch.failed.length > 0
+            ? {
+                message: `Đã bỏ qua ${batch.failed.length} tệp lỗi: ${batch.failed
+                  .map((f) => `${f.fileName} (${f.reason})`)
+                  .join("; ")}`
+              }
+            : null;
 
         setBankJob({
           ...INITIAL_BANK_JOB,
           id: nextId,
           status: "ready",
           mode: useAi ? "ai" : "local",
-          fileName: result.fileName || file.name,
-          sourceFile: file,
+          fileName: batch.fileName || batchLabel,
+          sourceFile: batch.sourceFile,
           progress: {
             stage: "done",
             percent: 100,
-            extractedSoFar: result.questions.length,
-            message: result.partial
-              ? `Đã dừng giữa chừng và giữ lại ${result.questions.length} câu hỏi.`
-              : `Hoàn tất trích xuất ${result.questions.length} câu hỏi.`
+            extractedSoFar: batch.questions.length,
+            message: partialNotice
+              ? `Đã hoàn tất và giữ lại ${batch.questions.length} câu hỏi.`
+              : `Hoàn tất trích xuất ${batch.questions.length} câu hỏi.`
           },
-          questions: result.questions,
-          hasComplexMathPdf: !useAi && Boolean(result.pdfMeta?.hasComplexMathType),
-          partial: result.partial || null,
-          stats: result.stats || null,
+          questions: batch.questions,
+          hasComplexMathPdf: batch.hasComplexMathPdf,
+          partial: partialNotice,
+          stats: batch.stats,
           suggestedSubject,
           returnPath,
           startedAt: Date.now()
@@ -245,47 +261,32 @@ export function BackgroundImportProvider({ children }) {
           setPreviewOpen(true);
         }
 
-        if (result.partial) {
+        if (partialNotice) {
           toast.warning(
             isOnBankPage
-              ? result.partial.message
-              : `Quét ngầm dừng giữa chừng (${result.questions.length} câu đã giữ lại). Bấm "Xem trước & Lưu" ở góc màn hình.`
+              ? partialNotice.message
+              : `Quét ngầm hoàn tất với cảnh báo (${batch.questions.length} câu đã giữ lại). Bấm "Xem trước & Lưu" ở góc màn hình.`
           );
         } else if (!isOnBankPage) {
           toast.success(
-            `Đã quét xong ${result.questions.length} câu từ "${file.name}". Bấm "Xem trước & Lưu" ở góc màn hình để lưu vào ngân hàng.`
+            `Đã quét xong ${batch.questions.length} câu từ "${batch.fileName}". Bấm "Xem trước & Lưu" ở góc màn hình để lưu vào ngân hàng.`
           );
         }
 
-        return { started: true, count: result.questions.length, partial: result.partial || null };
+        return {
+          started: true,
+          count: batch.questions.length,
+          partial: partialNotice
+        };
       } catch (err) {
         if (jobIdRef.current !== nextId) return { started: true, ignored: true };
-
-        if (err?.name === "AbortError" || err?.code === "IMPORT_ABORTED") {
-          setBankJob(INITIAL_BANK_JOB);
-          toast.info("Đã hủy quá trình đọc tệp bằng AI.");
-          return { started: true, aborted: true };
-        }
-
-        if (!useAi && err?.code === "PDF_SCANNED_IMAGE") {
-          setBankJob({
-            ...INITIAL_BANK_JOB,
-            id: nextId,
-            status: "idle",
-            scannedPdfFile: file,
-            returnPath
-          });
-          toast.warning(err.message);
-          return { started: true, scannedPdf: true };
-        }
-
         const msg = err?.message || "Không thể đọc tệp đề thi. Kiểm tra lại tệp và thử lại.";
         setBankJob({
           ...INITIAL_BANK_JOB,
           id: nextId,
           status: "error",
           mode: useAi ? "ai" : "local",
-          fileName: file.name,
+          fileName: batchLabel,
           returnPath,
           error: msg
         });

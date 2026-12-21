@@ -33,6 +33,7 @@ import {
 import { parseExamFile, parseExamFileWithAI } from "../utils/examFileExtractor";
 import { stripLeadingQuestionPrefix } from "../utils/pdfAiChunking";
 import { revokeQuestionsPreviewUrls } from "../utils/examFigureCropper";
+import { runBatchExamImport } from "../utils/multiFileImport";
 import { validateTeacherExamSubject } from "../utils/examSubjectDetector";
 import {
   filterBankQuestionsBySemester,
@@ -1851,7 +1852,14 @@ export function TeacherPanel({ token, me, refresh }) {
     }
   };
 
-  const handleExamFileSelected = async (file, useAi = false, aiOptions = {}) => {
+  const handleExamFileSelected = async (fileOrFiles, useAi = false, aiOptions = {}) => {
+    const fileList = Array.isArray(fileOrFiles)
+      ? fileOrFiles.filter(Boolean)
+      : fileOrFiles
+        ? [fileOrFiles]
+        : [];
+    if (fileList.length === 0) return;
+
     const controller = useAi ? new AbortController() : null;
     if (controller) {
       examAiAbortRef.current = controller;
@@ -1859,7 +1867,16 @@ export function TeacherPanel({ token, me, refresh }) {
     }
     setParsingMode(useAi ? "ai" : "local");
     setAiProgress(
-      useAi ? { stage: "init", percent: 5, extractedSoFar: 0, message: "Đang khởi tạo trình đọc đề AI…" } : null
+      useAi || fileList.length > 1
+        ? {
+            stage: useAi ? "init" : "local",
+            percent: useAi ? 5 : 20,
+            extractedSoFar: 0,
+            message: useAi
+              ? "Đang khởi tạo trình đọc đề AI…"
+              : `Đang đọc ${fileList.length} tệp Word / PDF…`
+          }
+        : null
     );
     setScannedPdfFile(null);
     setImportedPartialNotice(null);
@@ -1867,56 +1884,83 @@ export function TeacherPanel({ token, me, refresh }) {
     setSubjectGuardError("");
     setDetectedSubjectBadge("");
     try {
-      const result = useAi
-        ? await parseExamFileWithAI(file, {
-            ...aiOptions,
-            signal: controller?.signal,
-            onProgress: (info) => setAiProgress(info)
-          })
-        : await parseExamFile(file);
-      if (useAi && examCancelModeRef.current === "discard") {
-        revokeQuestionsPreviewUrls(result?.questions || []);
+      const batch = await runBatchExamImport({
+        files: fileList,
+        useAi,
+        aiOptions,
+        parseFile: parseExamFile,
+        parseFileWithAI: parseExamFileWithAI,
+        validateFile: (curFile, curQs) =>
+          validateTeacherExamSubject({
+            assignedSubjects,
+            selectedSubject: lockedSubject || form.subject,
+            title: fileList.length === 1 ? form.title : "",
+            fileName: curFile.name,
+            questions: curQs
+          }),
+        onProgress: (info) => setAiProgress(info),
+        revokeQuestions: revokeQuestionsPreviewUrls,
+        signal: controller?.signal,
+        getCancelMode: () => examCancelModeRef.current
+      });
+
+      if (batch.discarded) {
         toast.info("Đã hủy quá trình đọc tệp bằng AI.");
         return;
       }
-      if (!result.questions || result.questions.length === 0) {
-        toast.warning(
-          "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'."
-        );
+
+      if (batch.scannedPdfFile && batch.questions.length === 0) {
+        setScannedPdfFile(batch.scannedPdfFile);
+        toast.warning(batch.failed[0]?.reason || "Tệp PDF này là bản scan ảnh.");
         return;
       }
 
-      const subjectCheck = validateTeacherExamSubject({
-        assignedSubjects,
-        selectedSubject: lockedSubject || form.subject,
-        title: form.title,
-        fileName: file.name,
-        questions: result.questions
-      });
-      if (!subjectCheck.allowed) {
-        revokeQuestionsPreviewUrls(result.questions);
-        setSubjectGuardError(subjectCheck.reason);
-        toast.error(subjectCheck.reason);
+      if (batch.questions.length === 0) {
+        const errMsg =
+          batch.failed.length === 1
+            ? batch.failed[0].reason
+            : batch.failed.length > 1
+              ? `Không thể đọc câu hỏi từ ${batch.failed.length} tệp đã chọn. ${batch.failed[0].fileName}: ${batch.failed[0].reason}`
+              : "Không tìm thấy câu hỏi đúng cấu trúc trong tệp này. Kiểm tra lại định dạng câu hỏi hoặc thử 'Đọc PDF scan / Ảnh bằng AI'.";
+        if (batch.failed.some((f) => f.code === "SUBJECT_REJECTED")) {
+          setSubjectGuardError(errMsg);
+          toast.error(errMsg);
+        } else {
+          toast.warning(errMsg);
+        }
         return;
       }
-      if (subjectCheck.detection?.detectedSubject) {
-        setDetectedSubjectBadge(subjectCheck.detection.detectedSubject);
-        if (!lockedSubject && subjectCheck.suggestedSubject && subjectCheck.suggestedSubject !== form.subject) {
+
+      if (batch.detectedSubject) {
+        setDetectedSubjectBadge(batch.detectedSubject);
+        if (!lockedSubject && batch.suggestedSubject && batch.suggestedSubject !== form.subject) {
           setForm((prev) => ({
             ...prev,
-            subject: subjectCheck.suggestedSubject,
-            duration: resolveDurationForSubject(prev, subjectCheck.suggestedSubject)
+            subject: batch.suggestedSubject,
+            duration: resolveDurationForSubject(prev, batch.suggestedSubject)
           }));
         }
       }
+
+      const partialNotice = batch.partial
+        ? batch.partial
+        : batch.failed.length > 0
+          ? {
+              message: `Đã bỏ qua ${batch.failed.length} tệp lỗi: ${batch.failed
+                .map((f) => `${f.fileName} (${f.reason})`)
+                .join("; ")}`
+            }
+          : null;
+
       revokeQuestionsPreviewUrls(importedQuestions);
-      setImportedQuestions(result.questions);
-      setImportedFileName(result.fileName);
-      setImportedSourceFile(file);
-      setImportedComplexMathPdf(!useAi && Boolean(result.pdfMeta?.hasComplexMathType));
-      setImportedPartialNotice(result.partial || null);
-      if (!form.title.trim()) {
-        const baseTitle = file.name
+      setImportedQuestions(batch.questions);
+      setImportedFileName(batch.fileName);
+      setImportedSourceFile(batch.sourceFile);
+      setImportedComplexMathPdf(batch.hasComplexMathPdf);
+      setImportedPartialNotice(partialNotice);
+
+      if (!form.title.trim() && batch.succeeded.length === 1) {
+        const baseTitle = batch.succeeded[0].fileName
           .replace(/\.(docx|pdf|png|jpe?g|webp)$/i, "")
           .replace(/[_-]+/g, " ")
           .trim();
@@ -1925,31 +1969,25 @@ export function TeacherPanel({ token, me, refresh }) {
           setFieldErrors((prev) => (prev.title ? { ...prev, title: "" } : prev));
         }
       }
-      const missing = result.stats?.missingAnswers || 0;
-      const figCount =
-        result.stats?.extractedFigures ||
-        result.questions.filter((q) => Boolean(q.localImageBlob || q.localPreviewUrl)).length;
+
+      const missing = batch.stats?.missingAnswers || 0;
+      const figCount = batch.stats?.extractedFigures || 0;
       const figSuffix = figCount > 0 ? ` và tự tách ${figCount} hình minh họa` : "";
-      if (result.partial) {
-        toast.warning(result.partial.message);
+      const fileSuffix =
+        batch.succeeded.length > 1 ? ` từ ${batch.succeeded.length} tệp` : "";
+      if (partialNotice) {
+        toast.warning(partialNotice.message);
       } else if (missing > 0) {
         toast.warning(
-          `Đã trích xuất ${result.questions.length} câu hỏi${figSuffix}. Chọn đáp án bổ sung cho ${missing} câu còn thiếu bên dưới.`
+          `Đã trích xuất ${batch.questions.length} câu hỏi${fileSuffix}${figSuffix}. Chọn đáp án bổ sung cho ${missing} câu còn thiếu bên dưới.`
         );
       } else {
         toast.success(
-          `Đã trích xuất ${result.questions.length} câu hỏi${figSuffix}, nhận diện đủ 100% đáp án.`
+          `Đã trích xuất ${batch.questions.length} câu hỏi${fileSuffix}${figSuffix}, nhận diện đủ 100% đáp án.`
         );
       }
     } catch (err) {
-      if (err?.name === "AbortError" || err?.code === "IMPORT_ABORTED") {
-        toast.info("Đã hủy quá trình đọc tệp bằng AI.");
-      } else if (!useAi && err?.code === "PDF_SCANNED_IMAGE") {
-        setScannedPdfFile(file);
-        toast.warning(err.message);
-      } else {
-        toast.error(err?.message || "Không thể đọc tệp đề thi. Kiểm tra lại tệp và thử lại.");
-      }
+      toast.error(err?.message || "Không thể đọc tệp đề thi. Kiểm tra lại tệp và thử lại.");
     } finally {
       if (controller && examAiAbortRef.current === controller) {
         examAiAbortRef.current = null;
@@ -2404,14 +2442,16 @@ export function TeacherPanel({ token, me, refresh }) {
           {importedQuestions.length === 0 ? (
             <ExamUploadDropzone
               onFileSelected={(f) => handleExamFileSelected(f, false)}
+              onFilesSelected={(files) => handleExamFileSelected(files, false)}
               onAiFileSelected={(f, opts) => handleExamFileSelected(f, true, opts)}
+              onAiFilesSelected={(files) => handleExamFileSelected(files, true)}
               onCancelAi={handleCancelExamAi}
               loadingMode={parsingMode}
               aiProgress={aiProgress}
               scannedPdfFile={scannedPdfFile}
               onSwitchToAi={(f) => handleExamFileSelected(f, true)}
-              label="Kéo thả hoặc chọn tệp đề thi Word / PDF"
-              hint="File Word (.docx) đọc trực tiếp chuẩn MathType; file PDF đọc bằng AI theo từng cụm trang để giữ nguyên công thức, bảng biểu và tự cắt hình vẽ."
+              label="Kéo thả hoặc chọn một hoặc nhiều tệp đề thi Word / PDF"
+              hint="Chọn nhiều tệp cùng lúc để gộp tự động câu hỏi. File Word (.docx) đọc trực tiếp chuẩn MathType; file PDF / Ảnh đọc bằng AI để giữ nguyên công thức, bảng biểu và tự cắt hình vẽ."
             />
           ) : (
             <>
@@ -2766,12 +2806,19 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
     }
   }, [lockedSubject, bankJob.status, bankJob.suggestedSubject]);
 
-  const handleBankFileSelected = async (file, useAi = false, aiOptions = {}) => {
+  const handleBankFileSelected = async (fileOrFiles, useAi = false, aiOptions = {}) => {
     if (isReadOnly) return;
+    const files = Array.isArray(fileOrFiles)
+      ? fileOrFiles.filter(Boolean)
+      : fileOrFiles
+        ? [fileOrFiles]
+        : [];
+    if (files.length === 0) return;
     setModalValidationNotice("");
     setModalSubjectError("");
     await startBankImport({
-      file,
+      file: files.length === 1 ? files[0] : null,
+      files,
       useAi,
       aiOptions,
       assignedSubjects,
@@ -3235,15 +3282,17 @@ export function QuestionBankManager({ token, me, readOnly = false }) {
             <>
               <ExamUploadDropzone
                 onFileSelected={(f) => handleBankFileSelected(f, false)}
+                onFilesSelected={(files) => handleBankFileSelected(files, false)}
                 onAiFileSelected={(f, opts) => handleBankFileSelected(f, true, opts)}
+                onAiFilesSelected={(files) => handleBankFileSelected(files, true)}
                 onCancelAi={cancelBankImport}
                 backgroundSupported
                 loadingMode={parsingImportMode}
                 aiProgress={bankAiProgress}
                 scannedPdfFile={scannedPdfFile}
                 onSwitchToAi={(f) => handleBankFileSelected(f, true)}
-                label="Kéo thả hoặc chọn tệp đề thi Word / PDF"
-                hint="Xem trước toàn bộ câu hỏi, kiểm tra đáp án và chọn hoặc đổi môn học đích ngay trước khi lưu vào Ngân hàng câu hỏi."
+                label="Kéo thả hoặc chọn một hoặc nhiều tệp đề thi Word / PDF"
+                hint="Chọn nhiều tệp cùng lúc để gộp vào cùng một bản xem trước, kiểm tra đáp án và lưu một lần vào Ngân hàng câu hỏi."
               />
               {bankJob.status === "ready" && !previewModalOpen && previewQuestions.length > 0 ? (
                 <div className="import-ready-banner" role="status">

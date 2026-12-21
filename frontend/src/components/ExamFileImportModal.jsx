@@ -14,6 +14,7 @@ import {
   revokeQuestionsPreviewUrls
 } from "../utils/examFigureCropper";
 import { parsePageRangeSpec } from "../utils/pdfAiChunking";
+import { classifyDroppedFiles } from "../utils/multiFileImport";
 import { solveQuestionsWithAI } from "../utils/examFileExtractor";
 import {
   TrashIcon,
@@ -67,7 +68,9 @@ function isImageFile(file) {
 
 export function ExamUploadDropzone({
   onFileSelected,
+  onFilesSelected = null,
   onAiFileSelected,
+  onAiFilesSelected = null,
   onCancelAi = null,
   backgroundSupported = false,
   loadingMode = null,
@@ -82,6 +85,7 @@ export function ExamUploadDropzone({
   const [pendingPdf, setPendingPdf] = useState(null); // { file, totalPages }
   const [pageRangeInput, setPageRangeInput] = useState("");
   const [pageRangeError, setPageRangeError] = useState("");
+  const [dropNotice, setDropNotice] = useState("");
   const [inspectingPdf, setInspectingPdf] = useState(false);
 
   const activeMode = loadingMode || (loading ? "local" : null);
@@ -139,13 +143,57 @@ export function ExamUploadDropzone({
     }
   };
 
+  const handleChosenFiles = (fileList, preferredMode = "auto") => {
+    if (isBusy) return;
+    const { mode, accepted, rejected } = classifyDroppedFiles(fileList, preferredMode);
+    if (rejected.length > 0) {
+      const skippedNames = rejected.map((f) => f.name).join(", ");
+      setDropNotice(
+        mode === "ai"
+          ? `Đã bỏ qua tệp không hỗ trợ chế độ AI: ${skippedNames}.`
+          : `Đã bỏ qua tệp không hỗ trợ đọc trực tiếp (dùng nút Đọc PDF / Ảnh bằng AI cho ảnh): ${skippedNames}.`
+      );
+    } else {
+      setDropNotice("");
+    }
+    if (accepted.length === 0) return;
+
+    if (accepted.length === 1) {
+      const single = accepted[0];
+      if (mode === "ai") {
+        setPendingPdf(null);
+        if (isPdfSourceFile(single) && onAiFileSelected) {
+          inspectAndStagePdf(single);
+        } else if (onAiFileSelected) {
+          onAiFileSelected(single);
+        } else if (onFileSelected) {
+          onFileSelected(single);
+        }
+        return;
+      }
+      handleChosenFile(single, false);
+      return;
+    }
+
+    setPendingPdf(null);
+    if (mode === "ai") {
+      if (onAiFilesSelected) onAiFilesSelected(accepted);
+      else if (onAiFileSelected) onAiFileSelected(accepted[0]);
+      else if (onFilesSelected) onFilesSelected(accepted);
+      else if (onFileSelected) onFileSelected(accepted[0]);
+      return;
+    }
+    if (onFilesSelected) onFilesSelected(accepted);
+    else if (onFileSelected) onFileSelected(accepted[0]);
+  };
+
   const handleDrop = (e) => {
     e.preventDefault();
     setDragging(false);
     if (isBusy) return;
-    const f = e.dataTransfer?.files?.[0];
-    if (!f) return;
-    handleChosenFile(f, false);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length === 0) return;
+    handleChosenFiles(files, "auto");
   };
 
   return (
@@ -180,17 +228,18 @@ export function ExamUploadDropzone({
           </span>
           <input
             type="file"
+            multiple
             accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             disabled={isBusy}
             onChange={(e) => {
-              const f = e.target.files?.[0];
+              const files = Array.from(e.target.files || []);
               e.target.value = "";
-              if (f) handleChosenFile(f, false);
+              if (files.length > 0) handleChosenFiles(files, "local");
             }}
             className="sr-only"
           />
         </label>
-        {onAiFileSelected ? (
+        {onAiFileSelected || onAiFilesSelected ? (
           <label
             className="btn btn-primary btn-sm"
             aria-disabled={isBusy ? "true" : undefined}
@@ -199,18 +248,25 @@ export function ExamUploadDropzone({
             <span>{isAiBusy ? "AI đang phân tích đề…" : "Đọc PDF / Ảnh bằng AI"}</span>
             <input
               type="file"
+              multiple
               accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"
               disabled={isBusy}
               onChange={(e) => {
-                const f = e.target.files?.[0];
+                const files = Array.from(e.target.files || []);
                 e.target.value = "";
-                if (f) handleChosenFile(f, true);
+                if (files.length > 0) handleChosenFiles(files, "ai");
               }}
               className="sr-only"
             />
           </label>
         ) : null}
       </div>
+
+      {dropNotice ? (
+        <div className="field-error" role="status">
+          {dropNotice}
+        </div>
+      ) : null}
 
       {pendingPdf && !isAiBusy ? (
         <div className="upload-pdf-config" role="region" aria-label="Tùy chọn nhập tệp PDF">
@@ -312,10 +368,10 @@ export function ExamUploadDropzone({
         </div>
       ) : null}
 
-      {isAiBusy && aiProgress ? (
+      {(isAiBusy || isLocalBusy) && aiProgress ? (
         <div className="upload-ai-progress" role="status" aria-live="polite">
           <div className="upload-ai-progress-head">
-            <span>{aiProgress.message || "AI đang phân tích đề thi…"}</span>
+            <span>{aiProgress.message || (isAiBusy ? "AI đang phân tích đề thi…" : "Đang đọc tệp đề thi…")}</span>
             {Number.isFinite(aiProgress.percent) ? (
               <strong>{Math.max(0, Math.min(100, aiProgress.percent))}%</strong>
             ) : null}
@@ -332,7 +388,7 @@ export function ExamUploadDropzone({
               style={{ width: `${Math.max(6, Math.min(100, Number(aiProgress.percent) || 10))}%` }}
             />
           </div>
-          {backgroundSupported || onCancelAi ? (
+          {isAiBusy && (backgroundSupported || onCancelAi) ? (
             <div className="upload-ai-progress-foot">
               {backgroundSupported ? (
                 <span className="upload-ai-progress-hint">
@@ -360,6 +416,9 @@ export function ExamUploadDropzone({
       ) : null}
 
       <ul className="upload-zone-specs">
+        <li>
+          <strong>Hỗ trợ chọn nhiều tệp cùng lúc:</strong> gộp tự động câu hỏi theo thứ tự tệp, vẫn giữ riêng tệp gốc để cắt lại hình minh họa cho từng câu.
+        </li>
         <li>
           <strong>File Word (.docx):</strong> tự giải mã công thức MathType, OMML, ảnh và bảng trực tiếp.
         </li>
@@ -420,8 +479,10 @@ export function ImportedQuestionsEditor({
   const lastFocusSignalRef = useRef(focusMissingSignal);
   const { toast, confirm } = useFeedback();
 
-  const canCropSource = canCropFromSourceFile(sourceFile);
-  const isDocxSource = isDocxSourceFile(sourceFile);
+  const distinctSourceFiles = new Set(
+    questions.map((q) => q?.sourceFileName).filter(Boolean)
+  );
+  const hasMultipleSourceFiles = distinctSourceFiles.size > 1;
   const mcCount = questions.filter((q) => q.question_type === "multiple_choice").length;
   const tfCount = questions.filter((q) => q.question_type === "true_false").length;
   const saCount = questions.filter((q) => q.question_type === "short_answer").length;
@@ -741,6 +802,9 @@ export function ImportedQuestionsEditor({
           const isUploadingImg = uploadingIdx === idx;
           const hasExplanation = Boolean(q.explanation && String(q.explanation).trim());
           const showExplanation = Boolean(openExpMap[idx]);
+          const qSourceFile = q.sourceFile || sourceFile;
+          const qCanCropSource = canCropFromSourceFile(qSourceFile);
+          const qIsDocxSource = isDocxSourceFile(qSourceFile);
 
           return (
             <article key={idx} className="surface-card stack-sm">
@@ -750,6 +814,11 @@ export function ImportedQuestionsEditor({
                   <span className="tag tag-accent">
                     {meta.partLabel}: {meta.shortLabel}
                   </span>
+                  {hasMultipleSourceFiles && q.sourceFileName ? (
+                    <span className="tag" title={q.sourceFileName}>
+                      {q.sourceFileName}
+                    </span>
+                  ) : null}
                   {hasPassage ? (
                     <span className="tag">
                       {isSharedWithPrev ? "Dùng chung đoạn văn phía trên" : "Có đoạn văn đọc hiểu"}
@@ -794,13 +863,13 @@ export function ImportedQuestionsEditor({
                       + Thêm đoạn văn đọc hiểu
                     </button>
                   ) : null}
-                  {canCropSource && !hasMedia ? (
+                  {qCanCropSource && !hasMedia ? (
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       onClick={() => setCropTargetIdx(idx)}
                     >
-                      {isDocxSource ? "Chọn hình từ tệp Word" : "Chọn vùng hình từ trang đề"}
+                      {qIsDocxSource ? "Chọn hình từ tệp Word" : "Chọn vùng hình từ trang đề"}
                     </button>
                   ) : null}
                   {onUploadImage && !showImageBox ? (
@@ -948,7 +1017,7 @@ export function ImportedQuestionsEditor({
                       {isPasteActive ? " (Đang chọn: nhấn Ctrl + V để dán ảnh)" : ""}
                     </span>
                     <div className="row-wrap">
-                      {canCropSource || previewSrc ? (
+                      {qCanCropSource || previewSrc ? (
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -959,10 +1028,10 @@ export function ImportedQuestionsEditor({
                           }}
                         >
                           {hasMedia
-                            ? isDocxSource || !canCropSource
+                            ? qIsDocxSource || !qCanCropSource
                               ? "Cắt lại vùng ảnh"
                               : "Cắt lại từ trang đề"
-                            : isDocxSource
+                            : qIsDocxSource
                               ? "Chọn hình từ tệp Word"
                               : "Chọn vùng hình từ trang đề"}
                         </button>
@@ -1036,8 +1105,8 @@ export function ImportedQuestionsEditor({
                     />
                   ) : (
                     <span className="page-sub">
-                      {canCropSource
-                        ? isDocxSource
+                      {qCanCropSource
+                        ? qIsDocxSource
                           ? "Bấm Chọn hình từ tệp Word, hoặc dán ảnh trực tiếp bằng Ctrl + V / chọn tệp PNG, JPG, WEBP, SVG."
                           : "Bấm Chọn vùng hình từ trang đề, hoặc dán ảnh trực tiếp bằng Ctrl + V / chọn tệp PNG, JPG, WEBP, SVG."
                         : "Bấm vào khung này rồi nhấn Ctrl + V để dán ảnh chụp màn hình, hoặc chọn tệp PNG, JPG, WEBP, SVG."}
@@ -1220,7 +1289,11 @@ export function ImportedQuestionsEditor({
 
       <FigureRegionCropModal
         open={cropTargetIdx !== null}
-        sourceFile={sourceFile}
+        sourceFile={
+          cropTargetIdx !== null
+            ? questions[cropTargetIdx]?.sourceFile || sourceFile
+            : sourceFile
+        }
         initialPage={
           cropTargetIdx !== null ? questions[cropTargetIdx]?.figure_box?.page || 1 : 1
         }
