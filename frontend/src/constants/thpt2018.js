@@ -64,6 +64,10 @@ export {
 
 export const THPT_SUBJECTS = CANONICAL_THPT_SUBJECTS;
 
+export function getDefaultExamDuration(subject) {
+  return normalizeSubjectName(subject) === "Toán" ? 90 : 50;
+}
+
 export const QUESTION_TYPES = [
   {
     value: "multiple_choice",

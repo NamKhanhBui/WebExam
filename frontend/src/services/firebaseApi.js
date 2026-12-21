@@ -31,7 +31,8 @@ import {
   sanitizeShortAnswer,
   normalizeSubjectList,
   normalizeGradeLevel,
-  normalizeSemester
+  normalizeSemester,
+  getDefaultExamDuration
 } from "../constants/thpt2018";
 import {
   splitQuestionForStorage,
@@ -583,12 +584,14 @@ export async function createExam(payload) {
   const cleanAccessCode = normalizeAccessCode(payload?.access_code);
   const hasAccessCode = Boolean(cleanAccessCode);
 
+  const resolvedSubject = payload.subject || "Toán";
+
   const docRef = await addDoc(collection(db, "exams"), {
     title: String(payload.title || "").trim(),
-    subject: payload.subject || "Toán",
+    subject: resolvedSubject,
     grade_level: normalizeGradeLevel(payload.grade_level),
     semester: normalizeSemester(payload.semester, { allowMixed: true, defaultValue: "1" }),
-    duration: Number(payload.duration) || 50,
+    duration: Number(payload.duration) || getDefaultExamDuration(resolvedSubject),
     anti_cheat_enabled: Boolean(payload.anti_cheat_enabled),
     max_violations: Number(payload.max_violations) || 3,
     exam_mode: sessionCfg.exam_mode,

@@ -91,6 +91,7 @@ import {
   EXAM_SEMESTER_OPTIONS,
   getSemesterLabel,
   THPT_SUBJECTS,
+  getDefaultExamDuration,
   QUESTION_TYPES,
   getQuestionTypeMeta,
   GDPT_2018_PRESETS,
@@ -1660,12 +1661,22 @@ export function ExamManager({
 
 // --- 4. RA ĐỀ THI CHUẨN MA TRẬN GDPT 2018 ---
 export function TeacherPanel({ token, me, refresh }) {
+  const {
+    activeUser,
+    isAdmin,
+    assignedSubjects,
+    subjectsKey,
+    isUnassignedTeacher,
+    isSingleSubjectTeacher,
+    lockedSubject
+  } = useSubjectScope(me);
+  const initialSubject = lockedSubject || (!isAdmin && Array.isArray(assignedSubjects) && assignedSubjects[0]) || "";
   const [form, setForm] = useState({
     title: "",
-    subject: "",
+    subject: initialSubject,
     grade_level: "12",
     semester: "1",
-    duration: 50,
+    duration: getDefaultExamDuration(initialSubject),
     anti_cheat_enabled: false,
     max_violations: 3,
     exam_mode: "practice",
@@ -1677,6 +1688,7 @@ export function TeacherPanel({ token, me, refresh }) {
     has_access_code: false,
     show_answers_mode: "immediately"
   });
+  const durationTouchedRef = useRef(false);
   const [subjects, setSubjects] = useState([]);
   const [bank, setBank] = useState([]);
   const [loadingBank, setLoadingBank] = useState(false);
@@ -1706,15 +1718,13 @@ export function TeacherPanel({ token, me, refresh }) {
   const [subjectGuardError, setSubjectGuardError] = useState("");
   const [detectedSubjectBadge, setDetectedSubjectBadge] = useState("");
   const { toast } = useFeedback();
-  const {
-    activeUser,
-    isAdmin,
-    assignedSubjects,
-    subjectsKey,
-    isUnassignedTeacher,
-    isSingleSubjectTeacher,
-    lockedSubject
-  } = useSubjectScope(me);
+
+  const resolveDurationForSubject = (prev, nextSubject) => {
+    if (!durationTouchedRef.current || Number(prev.duration) === getDefaultExamDuration(prev.subject)) {
+      return getDefaultExamDuration(nextSubject);
+    }
+    return prev.duration;
+  };
 
   const subjectOptions = isAdmin
     ? Array.from(new Set([...THPT_SUBJECTS, ...subjects]))
@@ -1733,10 +1743,24 @@ export function TeacherPanel({ token, me, refresh }) {
   useEffect(() => {
     if (isAdmin) return;
     if (lockedSubject) {
-      setForm((prev) => (prev.subject === lockedSubject ? prev : { ...prev, subject: lockedSubject }));
+      setForm((prev) =>
+        prev.subject === lockedSubject
+          ? prev
+          : {
+              ...prev,
+              subject: lockedSubject,
+              duration: resolveDurationForSubject(prev, lockedSubject)
+            }
+      );
     } else if (Array.isArray(assignedSubjects) && assignedSubjects.length > 0) {
       setForm((prev) =>
-        assignedSubjects.includes(prev.subject) ? prev : { ...prev, subject: assignedSubjects[0] }
+        assignedSubjects.includes(prev.subject)
+          ? prev
+          : {
+              ...prev,
+              subject: assignedSubjects[0],
+              duration: resolveDurationForSubject(prev, assignedSubjects[0])
+            }
       );
     } else {
       setForm((prev) => (prev.subject ? { ...prev, subject: "" } : prev));
@@ -1760,6 +1784,7 @@ export function TeacherPanel({ token, me, refresh }) {
   const applyPreset = (presetId) => {
     const preset = GDPT_2018_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
+    durationTouchedRef.current = true;
     setForm((prev) => ({ ...prev, duration: preset.duration }));
     setRand(preset.mc);
     setRandTf(preset.tf);
@@ -1877,7 +1902,11 @@ export function TeacherPanel({ token, me, refresh }) {
       if (subjectCheck.detection?.detectedSubject) {
         setDetectedSubjectBadge(subjectCheck.detection.detectedSubject);
         if (!lockedSubject && subjectCheck.suggestedSubject && subjectCheck.suggestedSubject !== form.subject) {
-          setForm((prev) => ({ ...prev, subject: subjectCheck.suggestedSubject }));
+          setForm((prev) => ({
+            ...prev,
+            subject: subjectCheck.suggestedSubject,
+            duration: resolveDurationForSubject(prev, subjectCheck.suggestedSubject)
+          }));
         }
       }
       revokeQuestionsPreviewUrls(importedQuestions);
@@ -2019,7 +2048,7 @@ export function TeacherPanel({ token, me, refresh }) {
         ...form,
         subject: targetSubject,
         title: form.title.trim(),
-        duration: Number(form.duration) || 50,
+        duration: Number(form.duration) || getDefaultExamDuration(targetSubject),
         created_by: activeUser?.id || activeUser?.uid || me?.id
       });
 
@@ -2236,7 +2265,12 @@ export function TeacherPanel({ token, me, refresh }) {
                   aria-invalid={fieldErrors.subject ? "true" : undefined}
                   value={form.subject}
                   onChange={(e) => {
-                    setForm({ ...form, subject: e.target.value });
+                    const nextSubject = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      subject: nextSubject,
+                      duration: resolveDurationForSubject(prev, nextSubject)
+                    }));
                     if (fieldErrors.subject) setFieldErrors((prev) => ({ ...prev, subject: "" }));
                   }}
                 >
@@ -2282,7 +2316,10 @@ export function TeacherPanel({ token, me, refresh }) {
               max={180}
               className="field-input num"
               value={form.duration}
-              onChange={(e) => setForm({ ...form, duration: e.target.value })}
+              onChange={(e) => {
+                durationTouchedRef.current = true;
+                setForm({ ...form, duration: e.target.value });
+              }}
             />
           </div>
         </div>

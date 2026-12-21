@@ -282,9 +282,23 @@ router.post("/", checkRole(["teacher", "admin"]), async (req, res) => {
         const parsedMax = Number(max_violations);
         const safeMaxViolations = Number.isInteger(parsedMax) && parsedMax >= 1 && parsedMax <= 20 ? parsedMax : 3;
 
+        const resolvedSubject = subject || "Toán";
+        const normalizedSubject = String(resolvedSubject)
+            .trim()
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/^(to\s+chuyen\s+mon|to\s+bo\s+mon|bo\s+mon|to|mon)\s+/i, "")
+            .replace(/[^a-z0-9]+/g, "_")
+            .replace(/^_+|_+$/g, "");
+        const defaultDuration =
+            normalizedSubject === "toan" || normalizedSubject === "toan_hoc" || normalizedSubject === "math"
+                ? 90
+                : 50;
+
         const r = await pool.query(
             "INSERT INTO exams (title, subject, grade_level, description, created_by, duration, anti_cheat_enabled, max_violations, is_published) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true) RETURNING *",
-            [String(title).trim(), subject || "Toán", grade_level || "12", description || null, created_by, Number(duration) || 50, antiCheat, safeMaxViolations]
+            [String(title).trim(), resolvedSubject, grade_level || "12", description || null, created_by, Number(duration) || defaultDuration, antiCheat, safeMaxViolations]
         );
         res.status(201).json(r.rows[0]);
     } catch (err: any) {
